@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Literal, Protocol, get_args
 
@@ -19,8 +19,7 @@ Feature = Literal[
 
 # Границы `calibrate.segments` и `calibrate.duration_s` (shared/bridge-protocol.schema.json;
 # сумму длин схема выразить не может, её проверяет `protocol.calibrate_problem`).
-# `focus` из контракта здесь нет, пока источники его не выполняют: мост отвечает на него `failed`.
-EEG_STEPS: frozenset[CalibrationStep] = frozenset({"baseline"})
+EEG_STEPS: frozenset[CalibrationStep] = frozenset({"baseline", "focus"})
 EMG_STEPS: frozenset[CalibrationStep] = frozenset({"rest", "contract", "cycle"})
 
 
@@ -47,6 +46,38 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "football": ("eeg", "emg"),
     "pong": ("emg_left", "emg_right"),
 }
+"""Сигналы профиля по умолчанию."""
+
+SIGNAL_SETS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "darts": (PROFILES["darts"],),
+    "football": (PROFILES["football"], ("emg_left", "emg_right"), ("emg",)),
+    "pong": (PROFILES["pong"],),
+}
+"""Допустимые наборы сигналов (`signals` в shared/game-launch.schema.json, сверяется в тестах)."""
+
+
+def resolve_signals(profile: str, requested: Collection[str] | None = None) -> tuple[str, ...]:
+    """Набор сигналов запуска; None - набор профиля по умолчанию. Порядок запроса не важен."""
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile: {profile}")
+    if requested is None:
+        return PROFILES[profile]
+    for allowed in SIGNAL_SETS[profile]:
+        if sorted(requested) == sorted(allowed):
+            return allowed
+    options = "; ".join(",".join(s) for s in SIGNAL_SETS[profile])
+    raise ValueError(
+        f"для профиля {profile} нельзя взять сигналы {','.join(requested)}; допустимо: {options}"
+    )
+
+
+class CalibrationRefused(Exception):
+    """Шаг сейчас выполнить нельзя; сообщение по-русски. Прежняя калибровка не меняется."""
+
+
+BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: покой с открытыми глазами"
+NO_REST_RATIO_REASON = "в baseline не измерено отношение бета/альфа: повторите baseline"
+FOCUS_UNSUPPORTED_REASON = "метод emotions не умеет шаг focus: выберите в настройках метод alpha"
 
 
 @dataclass(frozen=True)
@@ -60,10 +91,23 @@ class Reading:
 
 @dataclass(frozen=True)
 class BurstEvent:
-    """Резкое сокращение: `t_s` на шкале `Clock` источника, `rise` 0…1 только для показа."""
+    """Резкое сокращение: `t_s` на шкале `Clock` источника, `rise` 0…1 только для показа.
+
+    `key` связывает событие с его `StrikeEvent`; уникален в пределах сигнала.
+    """
 
     t_s: float
     rise: float
+    key: int = 0
+
+
+@dataclass(frozen=True)
+class StrikeEvent:
+    """Сила резкого сокращения: пик уровня 0…1 за окно после `BurstEvent` с тем же `key`."""
+
+    t_s: float
+    force: float
+    key: int
 
 
 @dataclass(frozen=True)
@@ -103,7 +147,8 @@ class SignalSource(Protocol):
         segments: tuple[Segment, ...] | None = None,
         duration_s: float | None = None,
     ) -> None:
-        """`segments` — ритм `cycle`, `duration_s` — длина `baseline`; None — по умолчанию."""
+        """`segments` — ритм `cycle`, `duration_s` — длина `baseline` и `focus`; None — по
+        умолчанию. `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
         ...
 
     def calibration_status(self, signal: str) -> CalibrationProgress | None: ...
@@ -112,12 +157,21 @@ class SignalSource(Protocol):
         """События резкого сокращения с прошлого вызова; у сигналов без ЭМГ пусто."""
         ...
 
+    def drain_strikes(self, signal: str) -> list[StrikeEvent]:
+        """Силы сокращений с прошлого вызова. `BurstEvent` с тем же `key` появляется в очереди
+        не позже, поэтому сначала забирают силы, затем сами сокращения."""
+        ...
+
     def is_calibrated(self, signal: str) -> bool:
         """Шкала сигнала готова: ЭМГ имеет `rest` и `peak`, движок ЭЭГ откалиброван.
 
         Эмулятору калибровка не нужна (его значения действительны всегда): он отвечает False,
         а игра различает такой сигнал по `state: emulated`.
         """
+        ...
+
+    def is_focused(self, signal: str) -> bool:
+        """Действует шкала по двум фазам (`baseline` и `focus`); у эмулятора False."""
         ...
 
     def reset(self) -> None: ...

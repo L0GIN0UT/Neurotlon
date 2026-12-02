@@ -17,6 +17,7 @@ from scipy import signal as sps
 from ..source import (
     EMG_STEPS,
     MAX_PENDING_BURSTS,
+    MAX_PENDING_STRIKES,
     SEGMENT_MAX_S,
     SEGMENT_MIN_S,
     SEGMENTS_MAX_COUNT,
@@ -26,6 +27,7 @@ from ..source import (
     CalibrationStep,
     Reading,
     Segment,
+    StrikeEvent,
 )
 from .burst import BurstConfig, BurstDetector
 from .cycle import CycleTimeline, default_segments
@@ -34,6 +36,7 @@ Floats = NDArray[np.float64]
 
 MIN_REST_POINTS = 5
 NO_DATA_GRACE_S = 5.0
+STRIKE_STALL_S = 0.5  # пауза в данных, после которой окно силы недействительно
 PEAK_PERCENTILE = 90.0
 MAD_TO_SIGMA = 1.4826
 WEAK_REASON = "сокращение слабое, нет отличия от покоя"
@@ -165,6 +168,8 @@ class EmgProcessor:
         self._rms = EmgRms(cfg, fs or cfg.fs_nominal)
         self._detector = BurstDetector(burst or BurstConfig(), cfg.rms_step_ms)
         self._bursts: deque[BurstEvent] = deque(maxlen=MAX_PENDING_BURSTS)
+        self._strikes: deque[StrikeEvent] = deque(maxlen=MAX_PENDING_STRIKES)
+        self._pushed_at: float | None = None
         self._contact = True
         self.rest: float | None = None
         self.peak: float | None = None
@@ -196,6 +201,7 @@ class EmgProcessor:
         self.peak = peak
         self._run = None
         self._status = None
+        self._drop_bursts()
 
     def set_fs(self, fs: float) -> None:
         """Фактическая частота устройства отличается от номинальной: пересобрать фильтры."""
@@ -231,9 +237,20 @@ class EmgProcessor:
         self._bursts.clear()
         return out
 
+    def drain_strikes(self) -> list[StrikeEvent]:
+        """Силы резких сокращений с прошлого вызова."""
+        out = list(self._strikes)
+        self._strikes.clear()
+        return out
+
     def _drop_bursts(self) -> None:
         self._detector.reset()
         self._bursts.clear()
+        self._strikes.clear()
+
+    def _drop_strikes(self) -> None:
+        self._detector.cancel_strike()
+        self._strikes.clear()
 
     def _start_settle(self) -> None:
         self._settle_left = round(self.cfg.settle_s * self._rms.fs)
@@ -254,6 +271,7 @@ class EmgProcessor:
             self._status = CalibrationProgress(step, "failed", 0.0, "сначала шаг rest")
             return
         self.peak = None  # любая новая калибровка делает старый максимум недействительным
+        self._drop_strikes()
         timeline: CycleTimeline | None = None
         if step == "rest":
             self.rest = None
@@ -307,6 +325,8 @@ class EmgProcessor:
         if values.size == 0:
             return
         self._last_rms = float(values[-1])
+        self._cancel_stalled_strike(now)
+        self._pushed_at = now
         self._detect_bursts(values, now)
         run = self._run
         if run is not None and run.points is not None:
@@ -328,10 +348,20 @@ class EmgProcessor:
         step_s = self.cfg.rms_step_ms / 1000.0
         for hit in self._detector.push([float(v) for v in levels]):
             behind = values.size - 1 - (hit.index - first)
-            self._bursts.append(BurstEvent(now - behind * step_s, hit.rise))
+            self._bursts.append(BurstEvent(now - behind * step_s, hit.rise, hit.index))
+        for strike in self._detector.take_strikes():
+            behind = values.size - 1 - (strike.index - first)
+            at = now - behind * step_s
+            self._strikes.append(StrikeEvent(at, strike.force, strike.burst_index))
+
+    def _cancel_stalled_strike(self, now: float) -> None:
+        """Данных давно не было: окно силы склеило бы сигнал до и после паузы."""
+        if self._pushed_at is not None and now - self._pushed_at > STRIKE_STALL_S:
+            self._detector.cancel_strike()
 
     def update(self, now: float) -> None:
         """Продвинуть калибровку по времени (вызывать и без данных)."""
+        self._cancel_stalled_strike(now)
         run = self._run
         if run is None:
             return

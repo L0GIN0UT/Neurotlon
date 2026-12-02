@@ -135,10 +135,10 @@ describe('steps', () => {
     expect(secondsLeft(baselineStep({ status: 'running', progress: 0.5 }))).toBe(10)
   })
 
-  it('fills four segments from the overall progress, tense and relax alternating', () => {
+  it('fills four segments from the overall progress, relax and tense alternating', () => {
     const fills = segmentFills(step({ status: 'running', progress: 0.375 }))
     expect(fills.map((f) => f.fill)).toEqual([1, 0.5, 0, 0])
-    expect(fills.map((f) => f.tone)).toEqual(['tense', 'relax', 'tense', 'relax'])
+    expect(fills.map((f) => f.tone)).toEqual(['relax', 'tense', 'relax', 'tense'])
     expect(fills.map((f) => f.current)).toEqual([false, true, false, false])
     expect(segmentFills(step({ status: 'done', progress: 0 })).every((f) => f.fill === 1)).toBe(true)
     expect(segmentFills(step({ status: 'running', progress: Number.NaN })).every((f) => f.fill === 0)).toBe(true)

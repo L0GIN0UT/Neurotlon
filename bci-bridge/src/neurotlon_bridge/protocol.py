@@ -46,6 +46,7 @@ class Hello:
     features: tuple[Feature, ...] | None = None
     eeg_method: EegMethod | None = None
     calibrated: tuple[str, ...] | None = None
+    focused: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 hello["eeg_method"] = msg.eeg_method
             if msg.calibrated is not None:
                 hello["calibrated"] = list(msg.calibrated)
+            if msg.focused is not None:
+                hello["focused"] = list(msg.focused)
             return hello
         case Sample():
             return {
@@ -308,6 +311,13 @@ def decode(line: bytes | str) -> Message | None:
         raise ValueError(f"invalid message: {exc!r}") from exc
 
 
+def _signal_names(raw: object) -> tuple[str, ...] | None:
+    """Список имён сигналов из `hello`; неизвестные пропускаются, не список — None."""
+    if not isinstance(raw, list):
+        return None
+    return tuple(s for s in raw if isinstance(s, str) and s in _SIGNALS)
+
+
 def _decode_hello(data: dict[str, Any]) -> Hello:
     raw = data.get("signals")
     if not isinstance(raw, list):
@@ -330,18 +340,13 @@ def _decode_hello(data: dict[str, Any]) -> Hello:
     eeg_method = (
         cast(EegMethod, method) if isinstance(method, str) and method in _EEG_METHODS else None
     )
-    raw_calibrated = data.get("calibrated")
-    calibrated = (
-        tuple(s for s in raw_calibrated if isinstance(s, str) and s in _SIGNALS)
-        if isinstance(raw_calibrated, list)
-        else None
-    )
     return Hello(
         tuple(items),
         int(_number(data.get("protocol"), "protocol")),
         features,
         eeg_method,
-        calibrated,
+        _signal_names(data.get("calibrated")),
+        _signal_names(data.get("focused")),
     )
 
 

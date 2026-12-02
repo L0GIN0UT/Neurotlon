@@ -76,8 +76,19 @@ def test_csv_writer_header_and_rows_without_personal_data(tmp_path: Path) -> Non
     lines = path.read_text(encoding="utf-8").splitlines()
     assert lines[0] == HEADER
     assert len(lines) == 3
-    assert lines[1].split(",")[1:] == ["1.000", "live", "0.21", "0.5", "1", "ok", "0.1", "0.3"]
-    assert lines[2].split(",")[1:] == ["2.000", "live", "", "", "0", "ptp", "", ""]
+    empty = [""] * 5  # отношения диапазонов в этих строках не заданы
+    assert lines[1].split(",")[1:] == [
+        "1.000",
+        "live",
+        "0.21",
+        "0.5",
+        "1",
+        "ok",
+        "0.1",
+        "0.3",
+        *empty,
+    ]
+    assert lines[2].split(",")[1:] == ["2.000", "live", "", "", "0", "ptp", "", "", *empty]
 
 
 def test_csv_writer_rotates_at_the_size_limit(tmp_path: Path) -> None:

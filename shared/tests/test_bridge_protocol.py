@@ -119,6 +119,8 @@ def test_valid_messages_accepted(message: dict[str, Any]) -> None:
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "calibrated": ["emg", "emg"]},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "calibrated": ["gaze"]},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "calibrated": "emg"},
+        {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "focused": ["gaze"]},
+        {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "focused": "eeg"},
         # eeg_method только если в профиле есть eeg
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "eeg_method": "alpha"},
         {"type": "calibrate", "signal": "emg", "step": "cycle", "segments": [TENSE]},
