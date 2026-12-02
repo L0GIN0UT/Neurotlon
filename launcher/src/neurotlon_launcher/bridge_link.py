@@ -271,6 +271,10 @@ class SocketBridgeLink:
                 self._calibrated.discard(signal)
             self._focused.discard(signal)
             self._progress.pop(signal, None)
+            # сила прежней шкалы больше ничего не значит
+            kept = [s for s in self._strikes if s.signal != signal]
+            self._strikes.clear()
+            self._strikes.extend(kept)
         message: dict[str, Any] = {"type": "calibrate", "signal": signal, "step": step}
         if duration_s is not None:
             message["duration_s"] = duration_s
@@ -281,6 +285,7 @@ class SocketBridgeLink:
             self._calibrated.clear()
             self._focused.clear()
             self._progress.clear()
+            self._strikes.clear()
         return self._send({"type": "reset"})
 
     def close(self) -> None:

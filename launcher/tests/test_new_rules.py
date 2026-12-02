@@ -337,6 +337,19 @@ def test_strikes_reach_the_signal_stream_once() -> None:
         link.close()
 
 
+def test_recalibration_and_reset_forget_the_old_strikes() -> None:
+    link = SocketBridgeLink("127.0.0.1", 1, reconnect_s=60)
+    try:
+        for signal in ("emg_left", "emg_right"):
+            apply(link, {"type": "strike", "signal": signal, "t_ms": 5, "force": 0.7})
+        link.calibrate("emg_left", "cycle")
+        assert [s.signal for s in link.recent(0, 0, 10).strikes] == ["emg_right"]
+        link.reset()
+        assert link.recent(0, 0, 10).strikes == ()
+    finally:
+        link.close()
+
+
 # --- настройки, сигналы, правила ---
 
 
