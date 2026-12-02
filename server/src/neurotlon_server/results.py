@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from neurotlon_contracts.contract import entry_details_problem
 from neurotlon_server.audit import write_audit
 from neurotlon_server.caller import Caller
 from neurotlon_server.errors import ProblemError
@@ -20,6 +21,7 @@ from neurotlon_server.models import (
     Station,
     session_participant,
 )
+from neurotlon_server.rules import SNAKE_MAX, effective_rules
 
 HEARTBEAT_WINDOW = timedelta(seconds=30)
 # A session this much longer than the game is abandoned: a station that lost the game
@@ -38,6 +40,19 @@ IssueCode = Literal[
     "not_opponents",
 ]
 Reason = Literal["participant_refused", "health", "equipment", "no_show", "other"]
+DETAIL_FIELDS = ("components", "sets")
+SetPoints = Annotated[int, Field(ge=0, le=99)]
+SetScore = Annotated[list[SetPoints], Field(min_length=2, max_length=2)]
+Sets = Annotated[list[SetScore], Field(min_length=1, max_length=9)]
+
+
+class Components(BaseModel):
+    """Football: points for the snake and for the goal (`ResultComponents`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snake: int = Field(ge=0, le=SNAKE_MAX)
+    goal: int = Field(ge=0, le=10)
 
 
 class ResultEntry(BaseModel):
@@ -47,6 +62,8 @@ class ResultEntry(BaseModel):
     outcome: Literal["completed", "not_completed"]
     points: int | None = Field(default=None, ge=0, le=1000)
     wins: int | None = Field(default=None, ge=0, le=1)
+    components: Components | None = None
+    sets: Sets | None = None
     reason: Reason | None = None
     comment: str | None = Field(default=None, max_length=200)
 
@@ -55,8 +72,10 @@ class ResultEntry(BaseModel):
         if self.outcome == "completed":
             if self.points is None or self.reason is not None:
                 raise ValueError("completed needs points and no reason")
-        elif self.reason is None or self.points is not None or self.wins is not None:
-            raise ValueError("not_completed needs reason and no points or wins")
+        elif self.reason is None or any(
+            value is not None for value in (self.points, self.wins, self.components, self.sets)
+        ):
+            raise ValueError("not_completed needs reason and no points, wins or details")
         return self
 
 
@@ -97,6 +116,11 @@ def payload_hash(body: ResultSubmission) -> str:
     data = body.model_dump(mode="json", exclude={"finished_at"})
     data["finished_at"] = body.finished_at.astimezone(UTC).isoformat()
     data["entries"] = sorted(data["entries"], key=lambda e: e["participant_code"])
+    # Absent details stay out of the hash: sessions stored before them must still replay.
+    for entry in data["entries"]:
+        for name in DETAIL_FIELDS:
+            if entry[name] is None:
+                del entry[name]
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -243,14 +267,27 @@ def _validate_entries(body: ResultSubmission) -> None:
         raise ProblemError(
             422, "invalid_entries", "Invalid entries", "Wins do not match the discipline rules"
         )
+    problem = entry_details_problem(
+        body.discipline, [e.model_dump(exclude_none=True) for e in body.entries]
+    )
+    if problem:
+        raise ProblemError(422, "invalid_entries", "Invalid entries", problem)
 
 
-def _check_points_limit(db: Session, body: ResultSubmission) -> None:
+def goal_over_limit(discipline: Discipline, goal: int) -> str | None:
+    """Message when the goal part is more than the balls the rules give."""
+    balls = effective_rules(discipline.code, discipline.rules)["goal_balls"]
+    return None if goal <= balls else f"components.goal must not exceed {balls}"
+
+
+def _check_limits(db: Session, body: ResultSubmission) -> None:
     """Only for new writes: a replay of a stored session must not depend on today's limit."""
     discipline = db.get(Discipline, body.discipline)
     assert discipline is not None
     for entry in body.entries:
         message = points_over_limit(body.discipline, entry.points, discipline.max_section_points)
+        if not message and entry.components:
+            message = goal_over_limit(discipline, entry.components.goal)
         if message:
             raise ProblemError(422, "invalid_entries", "Invalid entries", message)
 
@@ -291,6 +328,7 @@ def _audit_after(body: ResultSubmission, warnings: list[dict[str, str]]) -> dict
                 "outcome": e.outcome,
                 "points": e.points,
                 "wins": e.wins,
+                **e.model_dump(include=set(DETAIL_FIELDS), exclude_none=True),
                 "reason": e.reason,
             }
             for e in body.entries
@@ -312,7 +350,7 @@ def submit_result(
 
     session = db.get(GameSession, session_id)
     if session is None or session.payload_hash is None:
-        _check_points_limit(db, body)
+        _check_limits(db, body)
     if session is None:
         session = GameSession(
             session_id=session_id,
@@ -371,6 +409,8 @@ def submit_result(
                 outcome=entry.outcome,
                 points=entry.points,
                 wins=entry.wins,
+                components=entry.components.model_dump() if entry.components else None,
+                sets=entry.sets,
                 reason=entry.reason,
                 comment=entry.comment,
                 status=status,

@@ -29,7 +29,7 @@ paths:
       description: |
         Читается перед каждой сессией и кэшируется на случай потери связи.
         Меняют админ и суперпользователь; новое значение действует со следующей сессии.
-        Поле `rules` сервер пока не отдаёт: действуют значения по умолчанию.
+        `rules` сервер отдаёт всегда и со всеми полями своей дисциплины.
       responses:
         "200":
           description: Настройки
@@ -614,7 +614,6 @@ paths:
       summary: Настройки дисциплин (админка)
       description: |
         Админ, суперпользователь. Меняются через `PATCH /disciplines/{code}`.
-        Поле `rules` сервер пока не хранит и не принимает.
       security:
         - volunteerSession: []
       responses:
@@ -629,6 +628,45 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
+          $ref: "#/components/responses/Problem"
+
+  /disciplines/{code}:
+    patch:
+      operationId: updateDiscipline
+      summary: Изменить настройки дисциплины
+      description: |
+        Админ, суперпользователь. Передаются только меняемые поля; `rules` можно передать
+        частично. Если правила меняют `throws` или `goal_balls`, а лимит секции равен
+        вычисленному по прежним правилам (дартс `60 × throws`, футбол `5 + goal_balls`),
+        лимит переходит к новому. Изменение пишется в аудит; действует со следующей сессии.
+      security:
+        - volunteerSession: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Discipline"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DisciplinePatch"
+      responses:
+        "200":
+          description: Настройки после изменения
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DisciplineSettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "422":
           $ref: "#/components/responses/Problem"
 
   /users:
@@ -702,7 +740,8 @@ paths:
         `outcome` сбрасывает поля другого исхода. На понге `wins: 1` делает игрока
         победителем, а второму игроку матча в той же транзакции ставится `wins: 0`
         (у обоих `version` +1, обе правки в аудите). Снять победу, не назначив
-        другого победителя, нельзя (`422`). `version` растёт на 1,
+        другого победителя, нельзя (`422`). У матча, записанного по сетам, победитель
+        меняется только вместе с `sets`. `version` растёт на 1,
         в аудит пишутся значения до и после и `change_reason`.
       security:
         - volunteerSession: []
@@ -744,9 +783,11 @@ paths:
         Снимок для большого экрана и оверлея OBS; тот же снимок приходит в потоке
         `GET /scoreboard/stream` (SSE, событие `scoreboard`). Всё вычисляется из
         результатов секций, ничего не хранится. Категории и внутренних id нет.
-        `duel_score` — победы команды в понге (один матч = одно очко). `by_discipline` —
-        сумма очков команды в дисциплине (физическая + BCI). `top` — до 5 лучших игроков
-        команды в каждой дисциплине (очки физической + BCI).
+        Командный счёт `score` по `docs/rules.md`: победа в дисциплине даёт команде 1 очко,
+        ничья по 1 обеим, максимум 3; дисциплина без результатов очков не даёт.
+        `by_discipline` — значение команды в дисциплине (физическая и BCI части вместе):
+        дартс — сумма очков, футбол — K = floor(S/5 + G/3), понг — выигранные матчи.
+        `top` — до 5 лучших игроков команды в каждой дисциплине (личные очки).
       security: []
       responses:
         "200":
@@ -868,8 +909,8 @@ paths:
       operationId: exportXlsx
       summary: Сводная таблица в XLSX
       description: |
-        Админ, суперпользователь. Листы «Итоги» и «Участники»; считается
-        тем же кодом, что и табло. Категории в файле нет.
+        Админ, суперпользователь. Листы «Итоги» (очки за дисциплины и значения команд)
+        и «Участники»; считается тем же кодом, что и табло. Категории в файле нет.
       security:
         - volunteerSession: []
       responses:
@@ -1041,7 +1082,7 @@ components:
           minimum: 1
           maximum: 1000
           description: |
-            Лимит очков за секцию (`max_section_points` дисциплины), по умолчанию 10.
+            Лимит очков за секцию (`max_section_points` дисциплины), по умолчанию дартс 180, футбол 8.
             Для дартса и футбола `points` не может быть больше (`invalid_entries`).
             Для понга `null`: там `points` — счёт игры, секция считается по победам.
         rules:
@@ -1078,7 +1119,7 @@ components:
         - discipline: darts
           section: bci
           duration_s: 120
-          max_points: 10
+          max_points: 180
 
     Team:
       type: object
@@ -1257,7 +1298,7 @@ components:
 
     BoardTeam:
       type: object
-      required: [rank, number, name, color, total, duel_score, by_discipline, sections_passed, finished, top]
+      required: [rank, number, name, color, score, by_discipline, discipline_points, football, sections_passed, finished, top]
       additionalProperties: false
       properties:
         rank:
@@ -1271,17 +1312,35 @@ components:
         color:
           type: string
           pattern: "^#[0-9a-fA-F]{6}$"
-        total:
-          type: integer
-        duel_score:
+        score:
           type: integer
           minimum: 0
-          description: Победы команды в понге, один матч — одно очко.
+          maximum: 3
+          description: Очки за дисциплины. Команды с равным счётом делят место.
         by_discipline:
           type: object
-          description: Сумма очков команды по дисциплинам (физическая + BCI).
+          description: "Значение команды (дартс — сумма очков, футбол — K, понг — матчи)."
           additionalProperties:
             type: integer
+        discipline_points:
+          type: object
+          description: Очко команды за каждую дисциплину.
+          additionalProperties:
+            type: integer
+            minimum: 0
+            maximum: 1
+        football:
+          type: object
+          required: [snake, goal]
+          additionalProperties: false
+          description: Суммы S и G, из которых получен K.
+          properties:
+            snake:
+              type: integer
+              minimum: 0
+            goal:
+              type: integer
+              minimum: 0
         sections_passed:
           type: integer
         finished:
@@ -1412,7 +1471,7 @@ components:
           maximum: 1000
           description: |
             Очки за секцию, целое число (дробные — `invalid_entries`). Для дартса и футбола не больше `max_section_points`
-            дисциплины (по умолчанию 10), иначе `invalid_entries`. Для понга —
+            дисциплины (по умолчанию дартс 180, футбол 8), иначе `invalid_entries`. Для понга —
             счёт игры, лимитом не ограничен.
         wins:
           type: integer
@@ -1425,8 +1484,9 @@ components:
         components:
           $ref: "#/components/schemas/ResultComponents"
           description: |
-            Только футбол, необязательно: баллы за змейку и ворота. Их сумма равна `points`.
-            Сервер пока не принимает это поле (`422 invalid_request`).
+            Только футбол, необязательно: баллы за змейку и ворота. Их сумма равна `points`,
+            `goal` не больше `goal_balls` из настроек (`invalid_entries`). Без этого поля
+            результат не входит в командное K.
         sets:
           $ref: "#/components/schemas/ResultSets"
           description: |
@@ -1434,7 +1494,6 @@ components:
             `wins` по-прежнему 0 или 1 (победитель матча). `points` равен сумме своих
             очков по сетам; у двух завершивших `sets` зеркальны, `wins: 1` у выигравшего
             больше сетов.
-            Сервер пока не принимает это поле (`422 invalid_request`).
         reason:
           $ref: "#/components/schemas/NotCompletedReason"
         comment:
@@ -1643,6 +1702,32 @@ components:
               rules:
                 $ref: "#/components/schemas/FootballRules"
 
+    DisciplinePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        game_duration_s:
+          type: integer
+          minimum: 10
+          maximum: 3600
+        physical_duration_s:
+          type: integer
+          minimum: 10
+          maximum: 3600
+        win_points:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        max_section_points:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        rules:
+          type: object
+          minProperties: 1
+          description: Поля `PongRules`, `DartsRules` или `FootballRules` своей дисциплины.
+
     StationInfo:
       type: object
       required: [id, name, discipline, online, last_heartbeat_at, last_state, queue_length]
@@ -1696,6 +1781,8 @@ components:
         - outcome
         - points
         - wins
+        - components
+        - sets
         - reason
         - comment
         - status
@@ -1721,6 +1808,14 @@ components:
           type: [integer, "null"]
         wins:
           type: [integer, "null"]
+        components:
+          oneOf:
+            - $ref: "#/components/schemas/ResultComponents"
+            - type: "null"
+        sets:
+          oneOf:
+            - $ref: "#/components/schemas/ResultSets"
+            - type: "null"
         reason:
           type: [string, "null"]
         comment:
@@ -1764,6 +1859,14 @@ components:
           type: integer
           minimum: 0
           maximum: 1
+        components:
+          $ref: "#/components/schemas/ResultComponents"
+          description: Только футбол; `points` становится суммой.
+        sets:
+          $ref: "#/components/schemas/ResultSets"
+          description: |
+            Только понг; `points` и `wins` следуют из сетов, у соперника в той же
+            транзакции ставятся зеркальные `sets`, `points` и `wins`.
         outcome:
           $ref: "#/components/schemas/Outcome"
         reason:

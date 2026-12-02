@@ -21,9 +21,10 @@ COPY games/pyproject.toml games/pyproject.toml
 COPY shared/python/pyproject.toml shared/python/pyproject.toml
 
 # Dependencies first: this layer is reused while only the source changes.
-RUN uv sync --locked --package neurotlon_server --no-dev --no-install-project
+RUN uv sync --locked --package neurotlon_server --no-dev --no-install-workspace
 
 COPY server/ server/
+COPY shared/python/ shared/python/
 RUN uv sync --locked --package neurotlon_server --no-dev
 
 FROM python:3.12-slim AS runtime

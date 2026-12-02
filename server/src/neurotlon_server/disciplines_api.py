@@ -1,6 +1,6 @@
 """Discipline settings changed during the event (decision 16)."""
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,6 +10,7 @@ from neurotlon_server.audit import write_audit
 from neurotlon_server.auth import Db, require_role
 from neurotlon_server.errors import ProblemError, not_found
 from neurotlon_server.models import Discipline, User
+from neurotlon_server.rules import default_limit, effective_rules, merge_rules
 
 router = APIRouter(prefix="/api/v1/disciplines", tags=["disciplines"])
 
@@ -23,6 +24,7 @@ class DisciplinePatch(BaseModel):
     physical_duration_s: int | None = Field(default=None, ge=10, le=3600)
     win_points: int | None = Field(default=None, ge=0, le=1000)
     max_section_points: int | None = Field(default=None, ge=1, le=1000)
+    rules: dict[str, Any] | None = None
 
 
 class DisciplineOut(BaseModel):
@@ -31,6 +33,7 @@ class DisciplineOut(BaseModel):
     physical_duration_s: int
     win_points: int
     max_section_points: int
+    rules: dict[str, int | bool]
 
 
 def _out(d: Discipline) -> DisciplineOut:
@@ -40,6 +43,7 @@ def _out(d: Discipline) -> DisciplineOut:
         physical_duration_s=d.physical_duration_s,
         win_points=d.win_points,
         max_section_points=d.max_section_points,
+        rules=effective_rules(d.code, d.rules),
     )
 
 
@@ -56,7 +60,17 @@ def patch_discipline(code: str, body: DisciplinePatch, db: Db, user: Editor) -> 
     changes = body.model_dump(exclude_none=True)
     if not changes:
         raise ProblemError(422, "invalid_request", "Invalid request", "Nothing to change")
-    before = {key: getattr(discipline, key) for key in changes}
+    if "rules" in changes:
+        old = effective_rules(code, discipline.rules)
+        changes["rules"] = merge_rules(code, discipline.rules, changes["rules"])
+        # a limit still equal to the one of the old rules follows the new rules
+        limit = default_limit(code, changes["rules"])
+        if limit is not None and discipline.max_section_points == default_limit(code, old):
+            changes.setdefault("max_section_points", limit)
+    before = {
+        key: effective_rules(code, discipline.rules) if key == "rules" else getattr(discipline, key)
+        for key in changes
+    }
     for key, value in changes.items():
         setattr(discipline, key, value)
     write_audit(

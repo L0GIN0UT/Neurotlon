@@ -14,19 +14,18 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from neurotlon_server.models import Discipline, Participant, SectionResult, Team
 from neurotlon_server.scoring import (
+    DISCIPLINES,
     DisciplineIn,
     ParticipantIn,
     ResultIn,
     SectionScoring,
     TeamIn,
-    duel_score,
     score_teams,
     top_players,
 )
 
 router = APIRouter(prefix="/api/v1/scoreboard", tags=["scoreboard"])
 
-DISCIPLINE_ORDER = ("darts", "football", "pong")
 PUSH_INTERVAL_S = 2.0
 POLL_INTERVAL_S = 0.5  # how often a stream checks the shared cache (in memory)
 PING_INTERVAL_S = 15.0
@@ -40,14 +39,20 @@ class TopOut(BaseModel):
     pending: bool
 
 
+class FootballOut(BaseModel):
+    snake: int
+    goal: int
+
+
 class TeamRowOut(BaseModel):
     rank: int
     number: int
     name: str
     color: str
-    total: int
-    duel_score: int
+    score: int
     by_discipline: dict[str, int]
+    discipline_points: dict[str, int]
+    football: FootballOut
     sections_passed: int
     finished: bool
     top: dict[str, list[TopOut]]
@@ -72,6 +77,7 @@ def load_inputs(
             r.status,
             r.voided_at is not None,
             r.session_id,
+            (r.components["snake"], r.components["goal"]) if r.components else None,
         )
         for r in db.scalars(select(SectionResult))
     ]
@@ -88,16 +94,16 @@ def build_scoreboard(db: Session, scoring: SectionScoring) -> ScoreboardOut:
     results, people, teams, disciplines = load_inputs(db)
     labels = {p.id: p.display_name or p.code for p in people}
     numbers = {p.id: p.number_in_team or 0 for p in people}
-    duel = duel_score(results, people)
     rows = [
         TeamRowOut(
             rank=score.rank,
             number=team.number,
             name=team.name,
             color=team.color,
-            total=score.total,
-            duel_score=duel.get(team.id, 0),
+            score=score.score,
             by_discipline=score.by_discipline,
+            discipline_points=score.discipline_points,
+            football=FootballOut(snake=score.snake, goal=score.goal),
             sections_passed=score.sections_passed,
             finished=score.finished,
             top={
@@ -111,7 +117,7 @@ def build_scoreboard(db: Session, scoring: SectionScoring) -> ScoreboardOut:
                     )
                     for e in top_players(score.members, numbers, d.code)
                 ]
-                for d in sorted(disciplines, key=lambda d: DISCIPLINE_ORDER.index(d.code))
+                for d in sorted(disciplines, key=lambda d: DISCIPLINES.index(d.code))
             },
         )
         for team, score in score_teams(results, people, teams, disciplines, scoring)

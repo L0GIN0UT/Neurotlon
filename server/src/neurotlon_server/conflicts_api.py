@@ -23,6 +23,8 @@ class ConflictResultOut(BaseModel):
     id: int
     points: int | None
     wins: int | None
+    components: dict[str, int] | None
+    sets: list[list[int]] | None
     outcome: str
     reason: str | None
     source: str
@@ -89,6 +91,8 @@ def list_conflicts(db: Db, user: Resolver) -> list[ConflictOut]:
                     id=r.id,
                     points=r.points,
                     wins=r.wins,
+                    components=r.components,
+                    sets=r.sets,
                     outcome=r.outcome,
                     reason=r.reason,
                     source=r.source,

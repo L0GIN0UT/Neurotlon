@@ -22,17 +22,17 @@ def football_body(points: int, session_id: str = SESSION_A) -> dict[str, object]
 def test_station_result_above_limit_is_422(client: TestClient, db: Session) -> None:
     seed_people(db)
     _, headers = make_station(db, "d1", "darts")
-    response = client.post(f"{API}/results", json=darts_body(points=11), headers=headers)
+    response = client.post(f"{API}/results", json=darts_body(points=181), headers=headers)
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_entries"
-    assert "10" in response.json()["detail"]
+    assert "180" in response.json()["detail"]
     assert db.scalars(select(SectionResult)).all() == []
 
 
 def test_result_at_the_limit_is_accepted(client: TestClient, db: Session) -> None:
     seed_people(db)
     _, headers = make_station(db, "d1", "darts")
-    response = client.post(f"{API}/results", json=darts_body(points=10), headers=headers)
+    response = client.post(f"{API}/results", json=darts_body(points=180), headers=headers)
     assert response.status_code == 201
 
 
@@ -40,8 +40,8 @@ def test_volunteer_football_above_limit_is_422(app: FastAPI, db: Session) -> Non
     seed_people(db)
     make_user(db, "vol", role="volunteer", discipline="football")
     vol = login_as(app, "vol")
-    assert vol.post(f"{API}/results", json=football_body(11)).status_code == 422
-    assert vol.post(f"{API}/results", json=football_body(10)).status_code == 201
+    assert vol.post(f"{API}/results", json=football_body(9)).status_code == 422
+    assert vol.post(f"{API}/results", json=football_body(8)).status_code == 201
 
 
 def test_pong_points_are_not_limited(client: TestClient, db: Session) -> None:
@@ -76,7 +76,7 @@ def test_limit_is_editable_and_audited(app: FastAPI, db: Session, role: str) -> 
     assert response.status_code == 200
     assert response.json()["max_section_points"] == 7
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "discipline.update")).one()
-    assert entry.before == {"max_section_points": 10}
+    assert entry.before == {"max_section_points": 8}
     assert entry.after == {"max_section_points": 7}
 
 
@@ -101,10 +101,10 @@ def test_admin_patch_above_limit_is_422_and_pong_is_free(
     rows = admin.get(f"{API}/results").json()["items"]
     darts_id = next(r["id"] for r in rows if r["discipline"] == "darts")
     pong_id = next(r["id"] for r in rows if r["participant_code"] == "NT03")
-    over = admin.patch(f"{API}/results/{darts_id}", json={"points": 11, "change_reason": "typo"})
+    over = admin.patch(f"{API}/results/{darts_id}", json={"points": 181, "change_reason": "typo"})
     assert over.status_code == 422
     assert over.json()["code"] == "invalid_entries"
-    fixed = admin.patch(f"{API}/results/{darts_id}", json={"points": 10, "change_reason": "ok"})
+    fixed = admin.patch(f"{API}/results/{darts_id}", json={"points": 180, "change_reason": "ok"})
     assert fixed.status_code == 200
     free = admin.patch(f"{API}/results/{pong_id}", json={"points": 300, "change_reason": "ok"})
     assert free.status_code == 200
