@@ -39,7 +39,7 @@ def serializable_classes(text: str) -> dict[str, set[str]]:
 def result_entry_fields(text: str) -> set[str]:
     start = text.index("class ResultEntryData")
     end = text.index("public bool Has", start)
-    return set(re.findall(r"public\s+\w+\s+(\w+)\s*(?:=\s*[^;]+)?;", text[start:end]))
+    return set(re.findall(r"public\s+[\w\[\]]+\s+(\w+)\s*(?:=\s*[^;]+)?;", text[start:end]))
 
 
 def consts(text: str, kind: str) -> dict[str, str]:
@@ -56,6 +56,7 @@ def props(schema: dict[str, Any]) -> set[str]:
 
 LAUNCH_CS = serializable_classes(source("NeurotlonLaunch.cs"))
 BRIDGE_CS = serializable_classes(source("NeurotlonBridge.cs"))
+RESULT_CS = serializable_classes(source("NeurotlonResult.cs"))
 
 CLASS_TO_SCHEMA: dict[str, tuple[dict[str, set[str]], set[str]]] = {
     "LaunchFile": (LAUNCH_CS, props(LD["Launch"])),
@@ -69,6 +70,12 @@ CLASS_TO_SCHEMA: dict[str, tuple[dict[str, set[str]], set[str]]] = {
     "SampleMessage": (BRIDGE_CS, props(BD["Sample"])),
     "SensorMessage": (BRIDGE_CS, props(BD["Sensor"])),
     "BurstMessage": (BRIDGE_CS, props(BD["Burst"])),
+    "StrikeMessage": (BRIDGE_CS, props(BD["Strike"])),
+    "LaunchRules": (
+        LAUNCH_CS,
+        props(LD["PongRules"]) | props(LD["DartsRules"]) | props(LD["FootballRules"]),
+    ),
+    "ResultComponents": (RESULT_CS, props(LD["Components"])),
 }
 
 
@@ -99,7 +106,7 @@ def test_message_type_constants_match_schema() -> None:
     }
     schema_types = {
         BD[name]["properties"]["type"]["const"]
-        for name in ("Hello", "Sample", "Sensor", "Calibration", "Burst", "Calibrate", "Reset")
+        for name in [n.removeprefix("#/$defs/") for n in (r["$ref"] for r in BRIDGE["oneOf"])]
     }
     assert values == schema_types
 
@@ -286,3 +293,49 @@ def test_unity_points_are_whole_numbers() -> None:
     assert "float points" not in text
     assert "float points" not in source("NeurotlonProtocol.cs")
     assert LD["Entry"]["properties"]["points"]["type"] == "integer"
+
+
+def test_unity_result_writes_the_details_only_when_set() -> None:
+    text = source("NeurotlonResult.cs")
+    assert "if (e.components != null)" in text
+    assert "if (e.sets != null)" in text
+    for name in props(LD["Components"]):
+        assert f'\\"{name}\\"' in text
+
+
+@pytest.mark.parametrize(
+    ("constant", "expected"),
+    [
+        ("SnakePointsMax", LD["Components"]["properties"]["snake"]["maximum"]),
+        ("GoalPointsMax", LD["Components"]["properties"]["goal"]["maximum"]),
+        ("SetsMax", LD["Sets"]["maxItems"]),
+        ("SetScoreLength", LD["Sets"]["items"]["maxItems"]),
+        ("SetScoreMax", LD["Sets"]["items"]["items"]["maximum"]),
+    ],
+)
+def test_detail_limits_match_schema(constant: str, expected: int) -> None:
+    assert int(consts(source("NeurotlonProtocol.cs"), "int")[constant]) == expected
+    assert f"NeurotlonProtocol.{constant}" in source("NeurotlonResult.cs")
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        "e.components != null || e.sets != null",  # запрет при not_completed
+        "!launch.IsFootball",
+        "e.components.snake + e.components.goal != e.points",
+        "!launch.IsPong",
+        "row == null || row.Length != NeurotlonProtocol.SetScoreLength",
+        "own != e.points",
+        "(e.wins == 1) != (won > lost)",
+    ],
+)
+def test_unity_result_validates_the_details(check: str) -> None:
+    assert check in source("NeurotlonResult.cs")
+
+
+def test_unity_result_does_not_truncate_set_rows() -> None:
+    text = source("NeurotlonResult.cs")
+    writer = text[text.index("static void AppendSets") : text.index("public static string Quote")]
+    assert "sets[i][0]" not in writer
+    assert "sets[i].Length" in writer

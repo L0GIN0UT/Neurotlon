@@ -8,6 +8,7 @@
     { "$ref": "#/$defs/Sensor" },
     { "$ref": "#/$defs/Calibration" },
     { "$ref": "#/$defs/Burst" },
+    { "$ref": "#/$defs/Strike" },
     { "$ref": "#/$defs/Calibrate" },
     { "$ref": "#/$defs/Reset" }
   ],
@@ -25,7 +26,7 @@
       "enum": ["artifact", "no_contact", "disconnected", "stale", "not_calibrated"]
     },
     "CalibrationStep": {
-      "enum": ["rest", "contract", "cycle", "baseline"]
+      "enum": ["rest", "contract", "cycle", "baseline", "focus"]
     },
     "Phase": {
       "enum": ["tense", "relax"]
@@ -34,7 +35,7 @@
       "enum": ["emotions", "alpha"]
     },
     "Feature": {
-      "enum": ["burst", "emg_cycle", "baseline_duration", "calibration_state"]
+      "enum": ["burst", "emg_cycle", "baseline_duration", "calibration_state", "strike", "eeg_focus"]
     },
     "Segment": {
       "type": "object",
@@ -152,6 +153,17 @@
         "rise": { "type": "number", "minimum": 0, "maximum": 1 }
       }
     },
+    "Strike": {
+      "type": "object",
+      "required": ["type", "signal", "t_ms", "seq", "force"],
+      "properties": {
+        "type": { "const": "strike" },
+        "signal": { "$ref": "#/$defs/EmgSignalName" },
+        "t_ms": { "type": "integer", "minimum": 0 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "force": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
     "Calibrate": {
       "type": "object",
       "required": ["type", "signal", "step"],
@@ -182,7 +194,12 @@
           ]
         },
         "duration_s": { "type": "number", "minimum": 5, "maximum": 30 }
-      }
+      },
+      "if": {
+        "required": ["step"],
+        "properties": { "step": { "const": "focus" } }
+      },
+      "then": { "properties": { "signal": { "const": "eeg" } } }
     },
     "Reset": {
       "type": "object",

@@ -131,6 +131,55 @@ def raw_entries_problem(raw_entries: Sequence[dict[str, Any]], codes: Sequence[s
     return None
 
 
+def entry_details_problem(discipline: str, raw_entries: Sequence[dict[str, Any]]) -> str | None:
+    """Необязательные `components` (футбол) и `sets` (понг) после проверки схемой (границы)."""
+    for raw in raw_entries:
+        code = raw["participant_code"]
+        for field, owner in (("components", "football"), ("sets", "pong")):
+            if field not in raw:
+                continue
+            if discipline != owner:
+                return f"у {code} {field} допустимы только в {owner}, а не в {discipline}"
+            if raw["outcome"] != "completed":
+                return f"у {code} есть {field} при not_completed"
+        components = raw.get("components")
+        if components is not None and "points" in raw:
+            total = components["snake"] + components["goal"]
+            if total != raw["points"]:
+                return f"у {code} сумма components {total:g} не равна points {raw['points']:g}"
+        if "sets" in raw and "points" in raw:
+            own = sum(mine for mine, _ in raw["sets"])
+            if own != raw["points"]:
+                return (
+                    f"у {code} сумма своих очков по sets {own:g} не равна points {raw['points']:g}"
+                )
+    return _pong_sets_problem(raw_entries) if discipline == "pong" else None
+
+
+def _pong_sets_problem(raw_entries: Sequence[dict[str, Any]]) -> str | None:
+    """Сеты двух доигравших: есть у обоих, зеркальны, победитель матча взял больше сетов.
+
+    Число сыгранных сетов может быть любым. Если кто-то не завершил, сравнивать не с чем.
+    """
+    if len(raw_entries) != 2 or any(e["outcome"] != "completed" for e in raw_entries):
+        return None
+    first, second = (e.get("sets") for e in raw_entries)
+    if first is None and second is None:
+        return None
+    if first is None or second is None:
+        return "понг: sets есть только у одного из двух завершивших"
+    if [list(row) for row in second] != [[theirs, mine] for mine, theirs in first]:
+        return "понг: sets двух участников не зеркальны"
+    for raw in raw_entries:
+        if "wins" not in raw:
+            continue  # об отсутствии wins сообщает `pong_winner_problem`
+        won = sum(mine > theirs for mine, theirs in raw["sets"])
+        lost = sum(theirs > mine for mine, theirs in raw["sets"])
+        if (raw["wins"] == 1) != (won > lost):
+            return "понг: wins 1 должен быть у выигравшего больше сетов"
+    return None
+
+
 class RawEntry:
     """Запись из разобранного JSON в виде `EntryLike`."""
 
@@ -161,7 +210,9 @@ def result_problem(
     problem = raw_entries_problem(raw, codes)
     if problem:
         return problem
-    problem = entries_problem(discipline, [RawEntry(e) for e in raw])
+    problem = entries_problem(discipline, [RawEntry(e) for e in raw]) or entry_details_problem(
+        discipline, raw
+    )
     if problem:
         return problem
     return points_limit_problem(

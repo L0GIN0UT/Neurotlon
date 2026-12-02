@@ -18,6 +18,7 @@ from typing import Any, Literal
 from neurotlon_contracts.contract import (
     RawEntry,
     entries_problem,
+    entry_details_problem,
     points_limit_problem,
     pong_winner_problem,
     raw_entries_problem,
@@ -358,6 +359,8 @@ def _check_entries(
     problem = raw_entries_problem(raw, [p.code for p in request.players])
     if problem is None and opts.discipline != "pong":
         problem = entries_problem(opts.discipline, entries)
+    if problem is None:
+        problem = entry_details_problem(opts.discipline, raw)
     if problem is None:
         problem = points_limit_problem(
             opts.discipline,

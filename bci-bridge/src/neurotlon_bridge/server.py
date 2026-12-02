@@ -206,6 +206,8 @@ class BridgeServer:
         """Почему запрос нельзя выполнить; ответ `failed` идущую калибровку не трогает."""
         if msg.signal not in self._source.signals():
             return f"сигнала {msg.signal} нет в профиле"
+        if (msg.signal, msg.step) == ("eeg", "focus") and msg.step not in steps_for(msg.signal):
+            return "мост пока не умеет шаг focus"
         if msg.step not in steps_for(msg.signal):
             return f"шаг {msg.step} не подходит для {msg.signal}"
         return protocol.calibrate_problem(msg)

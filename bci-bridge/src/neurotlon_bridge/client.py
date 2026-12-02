@@ -12,6 +12,7 @@ from collections import deque
 from . import protocol
 from .source import (
     MAX_PENDING_BURSTS,
+    MAX_PENDING_STRIKES,
     CalibrationProgress,
     CalibrationStep,
     Clock,
@@ -49,6 +50,7 @@ class BridgeClient:
         self._eeg_method: EegMethod | None = None
         self._calibrated: frozenset[str] = frozenset()
         self._bursts: deque[protocol.Burst] = deque(maxlen=MAX_PENDING_BURSTS)
+        self._strikes: deque[protocol.Strike] = deque(maxlen=MAX_PENDING_STRIKES)
         self._sock: socket.socket | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="bridge-client", daemon=True)
@@ -104,6 +106,13 @@ class BridgeClient:
         with self._lock:
             out = list(self._bursts)
             self._bursts.clear()
+        return out
+
+    def strikes(self) -> list[protocol.Strike]:
+        """Силы резких сокращений с прошлого вызова; шлёт только мост с функцией `strike`."""
+        with self._lock:
+            out = list(self._strikes)
+            self._strikes.clear()
         return out
 
     # --- команды ---
@@ -170,6 +179,7 @@ class BridgeClient:
                     self._eeg_method = None
                     self._calibrated = frozenset()
                     self._bursts.clear()
+                    self._strikes.clear()
                 sock.close()
             self._stop.wait(self._reconnect_s)
 
@@ -209,6 +219,7 @@ class BridgeClient:
                     self._eeg_method = msg.eeg_method
                     self._calibrated = frozenset(msg.calibrated or ())
                     self._bursts.clear()
+                    self._strikes.clear()
                 case protocol.Sample():
                     for name, reading in msg.signals.items():
                         self._samples[name] = (reading, now)
@@ -229,5 +240,7 @@ class BridgeClient:
                     )
                 case protocol.Burst():
                     self._bursts.append(msg)
+                case protocol.Strike():
+                    self._strikes.append(msg)
                 case _:
                     pass

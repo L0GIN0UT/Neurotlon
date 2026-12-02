@@ -1,5 +1,6 @@
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from neurotlon_bridge.scripted import keys_at
 from neurotlon_games.check.__main__ import main, split_command
 from neurotlon_games.check.checks import Options, Report, resolve_command, run_check
 from neurotlon_games.check.harness import CheckBridge
+from neurotlon_launcher.game import GameRequest, Player
 
 FAKE = [sys.executable, str(Path(__file__).with_name("fake_game.py"))]
 STUB = [sys.executable, "-m", "neurotlon_games.stub", "--connect", "--seconds", "0"]
@@ -364,3 +366,26 @@ def test_game_must_react_to_bursts(discipline: str) -> None:
 def test_burst_check_is_skipped_without_events_and_for_pong() -> None:
     assert statuses(burst_report("darts", 0, 0))["burst"] == "SKIP"
     assert burst_report("pong", 5, 0).checks == []
+
+
+def entries_report(discipline: str, entry: dict[str, object]) -> Report:
+    from neurotlon_games.check.checks import _check_entries
+
+    request = GameRequest(uuid.uuid4(), discipline, 10, (Player("NT03"),))
+    report = Report()
+    _check_entries(report, Options(discipline, ("x",)), request, [entry])
+    return report
+
+
+@pytest.mark.parametrize(("goal", "status"), [(2, "PASS"), (3, "FAIL")])
+def test_check_verifies_the_sum_of_components(goal: int, status: str) -> None:
+    entry: dict[str, object] = {
+        "participant_code": "NT03",
+        "outcome": "completed",
+        "points": 6,
+        "components": {"snake": 4, "goal": goal},
+    }
+    report = entries_report("football", entry)
+    assert statuses(report)["записи"] == status
+    if status == "FAIL":
+        assert "components" in details(report, "записи")

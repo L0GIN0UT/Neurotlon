@@ -6,6 +6,14 @@ using System.Text;
 
 namespace Neurotlon
 {
+    // Баллы элементов футбола (Components); их сумма равна points.
+    [Serializable]
+    public class ResultComponents
+    {
+        public int snake;
+        public int goal;
+    }
+
     // Запись результата участника (shared/game-launch.schema.json, Entry).
     // points и wins не всегда нужны, поэтому JSON собирается вручную (JsonUtility пишет все поля).
     public class ResultEntryData
@@ -15,6 +23,8 @@ namespace Neurotlon
         public int points; // только целые (решение 28)
         public int wins = -1; // -1: поле не пишется
         public string reason;
+        public ResultComponents components; // футбол; null: поле не пишется
+        public int[][] sets; // понг: {свои, соперника} по сетам; null: поле не пишется
 
         public bool HasPoints { get { return outcome == NeurotlonProtocol.OutcomeCompleted; } }
         public bool HasWins { get { return wins >= 0; } }
@@ -116,17 +126,70 @@ namespace Neurotlon
                     return e.participant_code + ": points больше лимита секции " + launch.MaxPoints;
                 if (e.HasWins && !launch.IsPong) return "wins допустимы только в понге, а не в " + launch.Discipline;
                 if (e.HasWins && e.wins > 1) return e.participant_code + ": wins только 0 или 1";
-                return null;
+                return ComponentsProblem(launch, e) ?? SetsProblem(launch, e);
             }
             if (e.outcome != NeurotlonProtocol.OutcomeNotCompleted)
                 return e.participant_code + ": неизвестный outcome " + e.outcome;
             if (e.HasWins) return e.participant_code + ": wins при not_completed не пишется";
+            if (e.components != null || e.sets != null)
+                return e.participant_code + ": components и sets при not_completed не пишутся";
             if (e.reason != NeurotlonProtocol.NotDoneParticipantRefused
                 && e.reason != NeurotlonProtocol.NotDoneHealth
                 && e.reason != NeurotlonProtocol.NotDoneEquipment
                 && e.reason != NeurotlonProtocol.NotDoneNoShow
                 && e.reason != NeurotlonProtocol.NotDoneOther)
                 return e.participant_code + ": неизвестная причина " + e.reason;
+            return null;
+        }
+
+        // Футбол: баллы элементов в границах схемы, их сумма равна points.
+        static string ComponentsProblem(NeurotlonLaunch launch, ResultEntryData e)
+        {
+            if (e.components == null) return null;
+            if (!launch.IsFootball)
+                return e.participant_code + ": components допустимы только в футболе";
+            if (e.components.snake < 0 || e.components.snake > NeurotlonProtocol.SnakePointsMax
+                || e.components.goal < 0 || e.components.goal > NeurotlonProtocol.GoalPointsMax)
+                return e.participant_code + ": components вне границ";
+            if (e.components.snake + e.components.goal != e.points)
+                return e.participant_code + ": сумма components не равна points";
+            return null;
+        }
+
+        // Понг: строки [свои, соперника], сумма своих очков равна points.
+        static string SetsProblem(NeurotlonLaunch launch, ResultEntryData e)
+        {
+            if (e.sets == null) return null;
+            if (!launch.IsPong) return e.participant_code + ": sets допустимы только в понге";
+            if (e.sets.Length < 1 || e.sets.Length > NeurotlonProtocol.SetsMax)
+                return e.participant_code + ": sets должно быть от 1 до " + NeurotlonProtocol.SetsMax;
+            int own = 0;
+            foreach (var row in e.sets)
+            {
+                if (row == null || row.Length != NeurotlonProtocol.SetScoreLength)
+                    return e.participant_code + ": в каждом сете два числа";
+                foreach (int score in row)
+                {
+                    if (score < 0 || score > NeurotlonProtocol.SetScoreMax)
+                        return e.participant_code + ": очки сета вне границ";
+                }
+                own += row[0];
+            }
+            if (own != e.points) return e.participant_code + ": сумма своих очков по sets не равна points";
+            return null;
+        }
+
+        // wins 1 только у того, кто выиграл больше сетов (строки уже проверены SetsProblem).
+        static string SetsWinnerProblem(ResultEntryData e)
+        {
+            if (e.sets == null) return null;
+            int won = 0, lost = 0;
+            foreach (var row in e.sets)
+            {
+                if (row[0] > row[1]) won++;
+                else if (row[1] > row[0]) lost++;
+            }
+            if ((e.wins == 1) != (won > lost)) return "понг: wins 1 должен быть у выигравшего больше сетов";
             return null;
         }
 
@@ -140,7 +203,13 @@ namespace Neurotlon
                 if (!e.HasWins) return "понг: при двух завершивших wins есть у обоих, ровно у одного 1";
                 sum += e.wins;
             }
-            return sum == 1 ? null : "понг: при двух завершивших wins есть у обоих, ровно у одного 1";
+            if (sum != 1) return "понг: при двух завершивших wins есть у обоих, ровно у одного 1";
+            foreach (var e in entries)
+            {
+                string problem = SetsWinnerProblem(e);
+                if (problem != null) return problem;
+            }
+            return null;
         }
 
         static void AppendEntry(StringBuilder sb, ResultEntryData e)
@@ -153,7 +222,31 @@ namespace Neurotlon
             }
             if (e.HasWins) sb.Append(",\"wins\":").Append(e.wins.ToString(CultureInfo.InvariantCulture));
             if (!string.IsNullOrEmpty(e.reason)) sb.Append(",\"reason\":").Append(Quote(e.reason));
+            if (e.components != null)
+            {
+                sb.Append(",\"components\":{\"snake\":").Append(e.components.snake.ToString(CultureInfo.InvariantCulture));
+                sb.Append(",\"goal\":").Append(e.components.goal.ToString(CultureInfo.InvariantCulture)).Append('}');
+            }
+            if (e.sets != null) AppendSets(sb, e.sets);
             sb.Append('}');
+        }
+
+        // Пишет строки целиком: неверную длину отклоняет EntriesProblem, а не обрезает запись.
+        static void AppendSets(StringBuilder sb, int[][] sets)
+        {
+            sb.Append(",\"sets\":[");
+            for (int i = 0; i < sets.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('[');
+                for (int j = 0; j < sets[i].Length; j++)
+                {
+                    if (j > 0) sb.Append(',');
+                    sb.Append(sets[i][j].ToString(CultureInfo.InvariantCulture));
+                }
+                sb.Append(']');
+            }
+            sb.Append(']');
         }
 
         public static string Quote(string value)

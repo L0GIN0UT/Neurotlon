@@ -21,6 +21,18 @@ namespace Neurotlon
         public int port;
     }
 
+    // Настройки правил всех дисциплин. 0: поле не передано, действует значение по умолчанию из схемы.
+    [Serializable]
+    public class LaunchRules
+    {
+        public int points_to_win; // понг
+        public int sets; // понг
+        public int throws; // дартс
+        public int goal_balls; // футбол
+        public int element_limit_s; // футбол
+        public bool single_sensor; // футбол
+    }
+
     [Serializable]
     public class LaunchFile
     {
@@ -34,6 +46,8 @@ namespace Neurotlon
         public string result_path;
         public string language;
         public bool fullscreen;
+        public string[] signals; // null или пусто: набор дисциплины по умолчанию
+        public LaunchRules rules;
     }
 
     public class NeurotlonLaunchException : Exception
@@ -61,6 +75,7 @@ namespace Neurotlon
         public string ResultPath { get { return Data.result_path; } }
         public bool Fullscreen { get { return Data.fullscreen; } }
         public bool IsPong { get { return Data.discipline == NeurotlonProtocol.DisciplinePong; } }
+        public bool IsFootball { get { return Data.discipline == NeurotlonProtocol.DisciplineFootball; } }
         public string[] Signals { get { return NeurotlonProtocol.SignalsFor(Data.discipline); } }
 
         // Участник стороны (понг): "left" или "right".

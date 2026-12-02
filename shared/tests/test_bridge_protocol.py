@@ -83,6 +83,28 @@ RELAX = {"phase": "relax", "s": 5}
         {"type": "burst", "signal": "emg", "t_ms": 10, "seq": 1},
         {"type": "burst", "signal": "emg_right", "t_ms": 10, "seq": 7, "rise": 1},
         {"type": "burst", "signal": "emg_left", "t_ms": 0, "seq": 0, "rise": 0},
+        # сила удара и вторая фаза калибровки ЭЭГ
+        {
+            "type": "hello",
+            "protocol": 1,
+            "signals": [EEG_HELLO, EMG_HELLO],
+            "features": ["burst", "strike", "eeg_focus"],
+        },
+        {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1, "force": 0},
+        {"type": "strike", "signal": "emg_left", "t_ms": 0, "seq": 0, "force": 0.42},
+        {"type": "strike", "signal": "emg_right", "t_ms": 10, "seq": 7, "force": 1},
+        {"type": "calibrate", "signal": "eeg", "step": "focus"},
+        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 5},
+        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 30},
+        {"type": "calibration", "signal": "eeg", "step": "focus", "status": "done"},
+        # отказ моста на неподходящий шаг сам остаётся допустимым сообщением
+        {
+            "type": "calibration",
+            "signal": "emg",
+            "step": "focus",
+            "status": "failed",
+            "reason": "шаг focus не подходит для emg",
+        },
     ],
 )
 def test_valid_messages_accepted(message: dict[str, Any]) -> None:
@@ -144,6 +166,18 @@ def test_valid_messages_accepted(message: dict[str, Any]) -> None:
         {"type": "burst", "signal": "emg", "t_ms": 10, "seq": 1, "rise": -0.1},
         {"type": "burst", "signal": "eeg", "t_ms": 10, "seq": 1},
         {"type": "burst", "signal": "emg", "t_ms": 10, "seq": 1.5},
+        {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1},
+        {"type": "strike", "signal": "emg", "t_ms": 10, "force": 0.5},
+        {"type": "strike", "signal": "emg", "seq": 1, "force": 0.5},
+        {"type": "strike", "t_ms": 10, "seq": 1, "force": 0.5},
+        {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1, "force": 1.01},
+        {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1, "force": -0.1},
+        {"type": "strike", "signal": "eeg", "t_ms": 10, "seq": 1, "force": 0.5},
+        {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1.5, "force": 0.5},
+        {"type": "calibrate", "signal": "emg", "step": "focus"},
+        {"type": "calibrate", "signal": "emg_left", "step": "focus"},
+        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 4.9},
+        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 30.1},
     ],
 )
 def test_new_fields_out_of_bounds_rejected(message: dict[str, Any]) -> None:
