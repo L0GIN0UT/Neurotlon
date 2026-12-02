@@ -6,7 +6,7 @@ import logging
 import threading
 from typing import Any, Protocol
 
-from .api import ApiProblem, Offline, StationApiError
+from .api import ApiProblem, Offline, ReceiptWarning, StationApiError
 from .outbox import Outbox
 
 log = logging.getLogger(__name__)
@@ -17,6 +17,8 @@ STOP_TIMEOUT_S = 10.0  # дольше одного запроса с тайма�
 # Сервер окончательно не принял результат (в том числе чужая дисциплина или неизвестный
 # участник): повтор бессмыслен, решает оператор.
 REJECT_STATUSES = frozenset({403, 404, 409, 422})
+# замечания квитанции, о которых волонтёр должен узнать: остальное он видел при проверке ID
+SHOWN_WARNINGS = frozenset({"sets_off_rules", "not_opponents"})
 
 
 def backoff_delay(failures: int) -> float:
@@ -25,7 +27,7 @@ def backoff_delay(failures: int) -> float:
 
 
 class ResultSubmitter(Protocol):
-    def submit_result(self, payload: dict[str, Any]) -> None: ...
+    def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]: ...
 
 
 class Sender:
@@ -47,7 +49,7 @@ class Sender:
             if self._stop.is_set():
                 return True  # остановка: остальное уйдёт при следующем запуске
             try:
-                self._api.submit_result(item.payload)
+                warnings = self._api.submit_result(item.payload)
             except Offline as exc:
                 self._outbox.record_failure(item.session_id, f"нет связи: {exc}")
                 return False
@@ -62,7 +64,10 @@ class Sender:
             except StationApiError as exc:
                 self._outbox.record_failure(item.session_id, str(exc))
                 return False
-            self._outbox.mark_sent(item.session_id)
+            shown = [(w.participant_code, w.code) for w in warnings if w.code in SHOWN_WARNINGS]
+            if shown:
+                log.warning("result %s accepted with warnings: %s", item.session_id, shown)
+            self._outbox.mark_sent(item.session_id, shown)
         return True
 
     def _export_rejected(self) -> None:

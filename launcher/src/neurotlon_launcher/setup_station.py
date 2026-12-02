@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import texts
-from .config import DEFAULT_EEG_METHOD, ConfigError
+from .config import DEFAULT_EEG_METHOD, DEFAULT_EEG_TASK, ConfigError
 from .game import bridge_listening
 from .sensor_session import MAX_ID, SensorSession
 from .sensors import SCAN_SECONDS, SensorDevice, roles_for
@@ -59,6 +59,11 @@ def form_from(value: Any) -> SetupForm | None:
     if not isinstance(method, str) or len(method) > 64:
         return None
     fields["eeg_method"] = method
+    task = value.get("eeg_task", DEFAULT_EEG_TASK)
+    single = value.get("single_sensor", False)
+    if not isinstance(task, str) or len(task) > 64 or not isinstance(single, bool):
+        return None
+    fields["eeg_task"], fields["single_sensor"] = task, single
     return SetupForm(**fields)
 
 
@@ -115,8 +120,11 @@ class SetupStation(LiveState):
         self._probe_retried = False  # после сетевой ошибки одна повторная проба
         self._probe_error = False  # `error` пришла из автопроверки: при правке формы уходит
         self._defaults = service.defaults()
+        self._single = bool(self._defaults["single_sensor"])  # режим одного датчика из формы
+        saved_devices = service.sensors.saved_devices()
+        self._old_football_roles = bool({"eeg", "emg"} & set(saved_devices))
         self._session = session or self._make_session()
-        self._session.load_assigned(service.sensors.saved_devices())
+        self._session.load_assigned(saved_devices)
         self._ticker: threading.Thread | None = None
         self.saved = threading.Event()
         self._publish()
@@ -127,6 +135,23 @@ class SetupStation(LiveState):
             self._service.sensors.discovery_factory(),
             bridge_busy=lambda: bridge_listening(host, port),
         )
+
+    def _roles(self) -> tuple[str, ...]:
+        """Роли датчиков с учётом режима одного датчика. Под замком."""
+        return roles_for(self._discipline, self._single)
+
+    def _show_roles(self) -> None:
+        """Дисциплина известна: на экране роли её режима. Назначения других ролей хранятся
+        до сохранения."""
+        if self._discipline is not None:
+            self._session.show_roles(self._roles())
+
+    def _roles_hint(self) -> str | None:
+        """Подсказка тому, у кого в `bridge.toml` остались прежние роли футбола с ЭЭГ."""
+        roles = self._roles()
+        if self._discipline != "football" or not self._old_football_roles or len(roles) != 2:
+            return None
+        return None if set(roles) <= set(self._session.assigned()) else texts.FOOTBALL_OLD_ROLES
 
     def _publish(self) -> None:
         defaults = self._defaults
@@ -153,13 +178,16 @@ class SetupStation(LiveState):
                             "sensors",
                             "devices",
                             "eeg_method",
+                            "eeg_task",
+                            "single_sensor",
                         )
                     },
                     "has_token": defaults["has_token"],
                     "games_bundled": defaults["games_bundled"],
                     "game": self._game,
                     "sensors_available": self._service.sensors.available,
-                    "roles": list(roles_for(self._discipline)),
+                    "roles": list(self._roles()),
+                    "roles_hint": self._roles_hint(),
                     "roles_known": self._discipline is not None,
                     "sensors": self._session.view(),
                     "scan": {
@@ -182,7 +210,11 @@ class SetupStation(LiveState):
         if saved["has_token"] and saved["server_url"]:
             with self._lock:  # открыли с сохранённым токеном: роли узнаются сами
                 self._plan_probe(
-                    SetupForm(server_url=saved["server_url"], ca_file=saved["ca_file"])
+                    SetupForm(
+                        server_url=saved["server_url"],
+                        ca_file=saved["ca_file"],
+                        single_sensor=self._single,
+                    )
                 )
         self._ticker = threading.Thread(target=self._run, name="setup-ticker", daemon=True)
         self._ticker.start()
@@ -235,6 +267,8 @@ class SetupStation(LiveState):
             with self._lock:
                 if self._phase in {"checking", "saved"}:
                     return True  # поздняя форма из окна: тихо игнорируем
+                if form.single_sensor != self._single and self._phase == "ok":
+                    self._phase, self._checked = "form", None
                 self._plan_probe(form)
                 self._publish()
             return True
@@ -243,8 +277,10 @@ class SetupStation(LiveState):
                 return False
             if form.sensors != "hardware":
                 self._session.halt()  # режим сменили на эмулятор: Bluetooth не держим
+            self._single = form.single_sensor
+            self._show_roles()
             version = self._session.version  # раньше назначения: гонка даст лишнюю проверку
-            form = dataclasses.replace(form, devices=self._session.assigned())
+            form = dataclasses.replace(form, devices=self._session.all_assigned())
             if action == "setup_check":
                 self._phase, self._error, self._discipline = "checking", None, None
                 self._game = ""
@@ -265,6 +301,8 @@ class SetupStation(LiveState):
 
     def _plan_probe(self, form: SetupForm) -> None:
         """Токен или адрес сменились: роли неизвестны, проверка через паузу. Под замком."""
+        self._single = form.single_sensor
+        self._show_roles()
         key = _probe_key(form)
         if key == self._probe_key:
             return  # то же самое уже проверено или проверяется
@@ -295,14 +333,13 @@ class SetupStation(LiveState):
                 self._probe_due = self._clock() + PROBE_RETRY_S  # сеть могла моргнуть
                 return
             self._discipline = result.discipline
-            if result.discipline is not None:
-                self._session.keep_roles(roles_for(result.discipline))
+            self._show_roles()
             self._error, self._probe_error = result.error, result.error is not None
             self._publish()
 
     def _sensor_command(self, action: str, value: Any) -> bool:
         with self._lock:
-            allowed = roles_for(self._discipline)
+            allowed = self._roles()
             if self._phase == "saved":
                 return False  # датчики уже отпущены для рабочего моста
             if self._discipline is None and action == "sensors_assign":
@@ -364,8 +401,7 @@ class SetupStation(LiveState):
             result = CheckResult(None, texts.SETUP_FAILED)
         with self._lock:
             self._discipline, self._game = result.discipline, result.game
-            if result.discipline is not None:
-                self._session.keep_roles(roles_for(result.discipline))
+            self._show_roles()
             changed = self._session.version != version  # назначение менялось, пока проверяли
             ok = result.ok and not changed
             self._phase = "ok" if ok else "form"

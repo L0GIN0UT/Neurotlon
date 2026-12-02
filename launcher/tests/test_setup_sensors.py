@@ -635,3 +635,108 @@ def test_probe_and_check_threads_do_not_keep_the_process_alive(rig: Rig) -> None
     for thread in threading.enumerate():
         if thread.name in {"setup-probe", "setup-check"}:
             assert thread.daemon
+
+
+# --- футбол по новой методике и настройки стенда ---
+
+
+def old_football_roles(tmp_path: Path) -> None:
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "bridge.toml").write_text('[devices]\neeg = "BB-1"\nemg = "CA-1"\n', encoding="utf-8")
+
+
+def test_old_football_roles_are_replaced_with_a_clear_request(tmp_path: Path) -> None:
+    old_football_roles(tmp_path)
+    made = Rig(tmp_path, "football")
+    made.start()
+    state = made.check()
+    assert state["roles"] == ["emg_left", "emg_right"]
+    assert state["error"] == "Назначьте датчики: датчик 1 (влево), датчик 2 (вправо)"
+    assert state["roles_hint"] == texts.FOOTBALL_OLD_ROLES
+    assert made.session.assigned() == {}
+    made.station.stop()
+
+
+def test_single_sensor_toggle_rebuilds_the_roles(tmp_path: Path) -> None:
+    old_football_roles(tmp_path)
+    made = Rig(tmp_path, "football")
+    made.start()
+    assert made.station.command("setup_form", made.form(single_sensor=True))
+    settle(made, 1.0)
+    wait_until(lambda: made.state()["roles_known"])
+    state = made.state()
+    assert (state["roles"], state["roles_hint"]) == (["emg"], None)
+    assert set(made.session.assigned()) == {"emg"}  # прежняя роль годится запасному режиму
+    assert made.station.command("setup_check", made.form(single_sensor=True))
+    assert made.wait_phase("ok")["error"] is None
+    assert made.station.command("setup_form", made.form())
+    state = made.state()
+    assert (state["phase"], state["roles"]) == ("form", ["emg_left", "emg_right"])
+    made.station.stop()
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_only_the_station_setting_decides_the_roles_and_is_saved(
+    tmp_path: Path, server: bool
+) -> None:
+    old_football_roles(tmp_path)
+    outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": server})
+    made = Rig(tmp_path, "football", outcome=outcome)
+    made.start()
+    assert made.station.command("setup_check", made.form(eeg_task="gaze", single_sensor=True))
+    assert made.wait_phase("ok")["roles"] == ["emg"]
+    assert made.station.command("setup_save", made.form(eeg_task="gaze", single_sensor=True))
+    saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
+    assert saved["station"] == {"eeg_task": "gaze", "single_sensor": True}
+    assert made.service.defaults()["single_sensor"] is True
+    made.station.stop()
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_server_value_does_not_switch_the_station_to_one_sensor(
+    tmp_path: Path, server: bool
+) -> None:
+    outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": server})
+    made = Rig(tmp_path, "football", outcome=outcome)
+    made.start()
+    assert made.check()["roles"] == ["emg_left", "emg_right"]
+    made.station.stop()
+
+
+@pytest.mark.parametrize("changes", [{"eeg_task": 3}, {"single_sensor": "yes"}])
+def test_station_settings_from_the_window_are_type_checked(
+    rig: Rig, changes: dict[str, Any]
+) -> None:
+    assert rig.station.command("setup_check", rig.form(**changes)) is False
+
+
+def test_unknown_eeg_task_fails_the_check(rig: Rig) -> None:
+    rig.start()
+    assert rig.station.command("setup_check", rig.form(eeg_task="sleep"))
+    wait_until(lambda: rig.state()["phase"] != "checking")
+    assert rig.state()["error"] == setup.EEG_TASK_BAD
+
+
+def test_switching_the_single_sensor_mode_keeps_the_assignments(tmp_path: Path) -> None:
+    made = Rig(tmp_path, "football")
+    made.start()
+    made.check()
+    wait_until(lambda: len(made.sensors()["devices"]) == 3)
+    assert made.station.command("sensors_assign", {"role": "emg_left", "id": CA1})
+    assert made.station.command("sensors_assign", {"role": "emg_right", "id": CA2})
+    assert made.station.command("setup_form", made.form(single_sensor=True))
+    assert made.state()["roles"] == ["emg"]
+    assert made.session.assigned() == {}
+    assert made.row(CA1)["role"] is None  # на экране датчик снова свободен
+    # назначение той же железки запасной роли не отбирает её у скрытых ролей
+    assert made.station.command("sensors_assign", {"role": "emg", "id": CA1})
+    assert made.station.command("setup_form", made.form())
+    assert made.state()["roles"] == ["emg_left", "emg_right"]
+    assert set(made.session.assigned()) == {"emg_left", "emg_right"}
+    assert (made.row(CA1)["role"], made.row(CA2)["role"]) == ("emg_left", "emg_right")
+    assert made.station.command("setup_check", made.form())
+    assert made.wait_phase("ok")["error"] is None
+    assert made.station.command("setup_save", made.form())
+    assert set(made.service.sensors.saved_devices()) == {"emg_left", "emg_right"}
+    made.station.stop()

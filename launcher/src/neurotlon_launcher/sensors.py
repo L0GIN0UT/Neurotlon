@@ -26,6 +26,7 @@ from neurotlon_contracts.sensor_devices import (
     render_devices,
 )
 
+from .disciplines import signals_for
 from .discovery import DiscoveryClient, DiscoveryListener, spawn_process
 from .proc import close_job, create_kill_on_close_job
 
@@ -37,12 +38,6 @@ SCAN_SECONDS = 15  # столько ищет мост; окно показыва
 SCAN_JSON_MARK = "NEUROTLON_SCAN_JSON="  # строка со списком среди сообщений SDK
 RESTART_DELAYS_S = (3.0, 6.0, 12.0, 30.0)  # пауза перед перезапуском моста растёт до 30 с
 
-# Какие сигналы нужны дисциплине и каким датчиком каждый снимается.
-ROLES: dict[str, tuple[str, ...]] = {
-    "darts": ("eeg", "emg"),
-    "football": ("eeg", "emg"),
-    "pong": ("emg_left", "emg_right"),
-}
 MODES = ("external", "hardware", "emulate")
 
 NO_BRIDGE = "Мост датчиков не входит в эту установку"
@@ -66,22 +61,29 @@ class SensorDevice:
         }
 
 
-def roles_for(discipline: str | None) -> tuple[str, ...]:
-    return ROLES.get(discipline or "", ())
+def roles_for(discipline: str | None, single_sensor: bool = False) -> tuple[str, ...]:
+    """Роли датчиков дисциплины: по одной на сигнал моста."""
+    return signals_for(discipline, single_sensor)
 
 
 def _is_assigned(ref: DeviceRef | None) -> bool:
     return ref is not None and bool(ref.address or ref.serial)
 
 
-def missing_roles(discipline: str, devices: Mapping[str, DeviceRef]) -> list[str]:
+def missing_roles(
+    discipline: str, devices: Mapping[str, DeviceRef], single_sensor: bool = False
+) -> list[str]:
     """Сигналы дисциплины, которым не назначен датчик (адрес или серийный номер)."""
-    return [role for role in roles_for(discipline) if not _is_assigned(devices.get(role))]
+    roles = roles_for(discipline, single_sensor)
+    return [role for role in roles if not _is_assigned(devices.get(role))]
 
 
-def duplicate_devices(discipline: str, devices: Mapping[str, DeviceRef]) -> bool:
+def duplicate_devices(
+    discipline: str, devices: Mapping[str, DeviceRef], single_sensor: bool = False
+) -> bool:
     """Один датчик назначен двум сигналам: совпал адрес или серийный номер."""
-    refs = [ref for r in roles_for(discipline) if (ref := devices.get(r)) is not None]
+    roles = roles_for(discipline, single_sensor)
+    refs = [ref for r in roles if (ref := devices.get(r)) is not None]
     return any(a.same_device(b) for i, a in enumerate(refs) for b in refs[i + 1 :])
 
 

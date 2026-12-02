@@ -55,6 +55,7 @@ PLAIN_ACTIONS = frozenset(
         "export_rejected",
         "calibration_continue",
         "calibration_restart",
+        "dismiss_warnings",
     }
 )
 VALUE_ACTIONS = frozenset({"type_char", "enter_code", "calibration_retry"})

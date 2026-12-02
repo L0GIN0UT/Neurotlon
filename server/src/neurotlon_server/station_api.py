@@ -22,6 +22,7 @@ from neurotlon_server.models import (
 from neurotlon_server.participants import photo_response, photo_version
 from neurotlon_server.photo_access import PhotoAccess
 from neurotlon_server.results import (
+    PONG_RUNNING_STATES,
     DisciplineName,
     IssueCode,
     ParticipantCode,
@@ -30,6 +31,7 @@ from neurotlon_server.results import (
     SectionName,
     add_session_participants,
     are_opponents,
+    close_left_pong_sessions,
     find_participants,
     is_busy,
     not_opponents,
@@ -268,5 +270,7 @@ def post_heartbeat(body: Heartbeat, db: Db, now: Now, caller: StationOnly) -> Re
     station.last_heartbeat_at = now
     station.last_state = body.state
     station.queue_length = body.queue_length
+    if body.state in PONG_RUNNING_STATES and body.session_id is not None:
+        close_left_pong_sessions(db, station.id, str(body.session_id), now)
     db.commit()
     return Response(status_code=204)

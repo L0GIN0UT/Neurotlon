@@ -54,8 +54,9 @@ def runner_returning(result: subprocess.CompletedProcess[str] | Exception) -> An
 
 
 def test_roles_per_discipline() -> None:
-    assert roles_for("darts") == roles_for("football") == ("eeg", "emg")
-    assert roles_for("pong") == ("emg_left", "emg_right")
+    assert roles_for("darts") == roles_for("darts", True) == ("eeg", "emg")
+    assert roles_for("football") == roles_for("pong") == ("emg_left", "emg_right")
+    assert roles_for("football", True) == ("emg",)
     assert roles_for(None) == roles_for("chess") == ()
     assert missing_roles("pong", {"emg_left": DeviceRef(serial="C1")}) == ["emg_right"]
     assert missing_roles("darts", {"eeg": DeviceRef(), "emg": DeviceRef(address="A1")}) == ["eeg"]
@@ -292,13 +293,13 @@ def test_bridge_gets_the_eeg_method_only_when_the_discipline_has_eeg(tmp_path: P
 
     make = StationRuntime._make_bridge
     for mode in ("hardware", "emulate"):
-        for discipline in ("darts", "football"):
-            bridge = make(config(mode, "emotions"), discipline, "bridge.exe")
-            assert bridge is not None
-            assert bridge._args[bridge._args.index("--eeg-method") + 1] == "emotions"
-    pong = make(config("hardware", "emotions"), "pong", "bridge.exe")
-    assert pong is not None
-    assert "--eeg-method" not in pong._args
+        bridge = make(config(mode, "emotions"), "darts", "bridge.exe")
+        assert bridge is not None
+        assert bridge._args[bridge._args.index("--eeg-method") + 1] == "emotions"
+    for discipline in ("pong", "football"):
+        without = make(config("hardware", "emotions"), discipline, "bridge.exe")
+        assert without is not None
+        assert "--eeg-method" not in without._args
 
 
 def test_saved_method_reaches_a_fresh_bridge_after_restart(tmp_path: Path) -> None:

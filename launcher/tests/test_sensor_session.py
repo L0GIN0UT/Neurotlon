@@ -361,13 +361,16 @@ def test_close_releases_the_sensors_and_ends_the_process() -> None:
     session.close()  # повторно безопасно
 
 
-def test_keep_roles_forgets_roles_of_another_discipline() -> None:
+def test_show_roles_hides_other_roles_without_forgetting_them() -> None:
     session, _, _ = make()
     session.load_assigned({"eeg": DeviceRef(serial="BB"), "emg": DeviceRef(serial="CA")})
     version = session.version
-    session.keep_roles(("emg_left", "emg_right"))
-    assert session.assigned() == {}
+    session.show_roles(("emg_left", "emg_right"))
+    assert session.assigned() == {} and session.view()["devices"] == []
+    assert set(session.all_assigned()) == {"eeg", "emg"}
     assert session.version == version  # проверенное из-за этого не устаревает
+    session.show_roles(("eeg", "emg"))
+    assert set(session.assigned()) == {"eeg", "emg"}
 
 
 def test_double_scan_start_runs_one_process() -> None:

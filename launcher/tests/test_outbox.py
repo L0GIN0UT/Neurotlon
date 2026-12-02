@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from neurotlon_launcher.api import ApiProblem, Offline
+from neurotlon_launcher.api import ApiProblem, Offline, ReceiptWarning
 from neurotlon_launcher.outbox import Outbox
 from neurotlon_launcher.sender import BACKOFF_S, Sender, backoff_delay
 
@@ -27,12 +27,14 @@ class ScriptedApi:
     def __init__(self) -> None:
         self.sent: list[str] = []
         self.plan: dict[str, Exception] = {}
+        self.warnings: dict[str, tuple[ReceiptWarning, ...]] = {}
 
-    def submit_result(self, body: dict[str, Any]) -> None:
-        sid = body["session_id"]
+    def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]:
+        sid = payload["session_id"]
         if sid in self.plan:
             raise self.plan[sid]
         self.sent.append(sid)
+        return self.warnings.get(sid, ())
 
 
 @pytest.fixture
@@ -130,9 +132,10 @@ def test_thread_sends_after_kick_and_stops(outbox: Outbox) -> None:
     delivered = threading.Event()
 
     class SignalingApi(ScriptedApi):
-        def submit_result(self, body: dict[str, Any]) -> None:
-            super().submit_result(body)
+        def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]:
+            warnings = super().submit_result(payload)
             delivered.set()
+            return warnings
 
     api = SignalingApi()
     sender = Sender(outbox, api, poll_s=60)
@@ -167,9 +170,10 @@ def test_sender_stops_between_items_when_stopped(outbox: Outbox) -> None:
     holder: list[Sender] = []
 
     class StoppingApi(ScriptedApi):
-        def submit_result(self, body: dict[str, Any]) -> None:
-            super().submit_result(body)
+        def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]:
+            warnings = super().submit_result(payload)
             holder[0].stop()
+            return warnings
 
     api = StoppingApi()
     holder.append(Sender(outbox, api))

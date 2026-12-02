@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from neurotlon_contracts.contract import entry_details_problem
@@ -27,6 +27,9 @@ HEARTBEAT_WINDOW = timedelta(seconds=30)
 # A session this much longer than the game is abandoned: a station that lost the game
 # process keeps sending heartbeats, and must not hold participants forever.
 SESSION_SLACK = timedelta(seconds=300)
+# Pong has no time limit: its players stay busy as long as the station keeps reporting that the
+# match goes on. A silent station releases them like any other (`HEARTBEAT_WINDOW`).
+PONG_RUNNING_STATES = frozenset({"calibrating", "playing"})
 FINISHED_AT_TOLERANCE = timedelta(days=2)
 
 ParticipantCode = Annotated[str, StringConstraints(pattern=r"^NT(0[1-9]|[1-9][0-9])$")]
@@ -193,7 +196,12 @@ def is_busy(
 ) -> bool:
     """Open session on another station that still sends heartbeats."""
     query = (
-        select(GameSession.started_at, Discipline.game_duration_s)
+        select(
+            GameSession.started_at,
+            GameSession.discipline,
+            Discipline.game_duration_s,
+            Station.last_state,
+        )
         .join(session_participant, session_participant.c.session_id == GameSession.session_id)
         .join(Station, Station.id == GameSession.station_id)
         .join(Discipline, Discipline.code == GameSession.discipline)
@@ -208,8 +216,26 @@ def is_busy(
     if exclude_session is not None:
         query = query.where(GameSession.session_id != exclude_session)
     return any(
-        now - started_at <= timedelta(seconds=duration_s) + SESSION_SLACK
-        for started_at, duration_s in db.execute(query)
+        (discipline == "pong" and state in PONG_RUNNING_STATES)
+        or now - started_at <= timedelta(seconds=duration_s) + SESSION_SLACK
+        for started_at, discipline, duration_s, state in db.execute(query)
+    )
+
+
+def close_left_pong_sessions(
+    db: Session, station_id: int, running_session_id: str, now: datetime
+) -> None:
+    """The station reports another session as running: its other open pong sessions are
+    abandoned. A result sent for them later (offline buffer) is still accepted."""
+    db.execute(
+        update(GameSession)
+        .where(
+            GameSession.station_id == station_id,
+            GameSession.discipline == "pong",
+            GameSession.closed_at.is_(None),
+            GameSession.session_id != running_session_id,
+        )
+        .values(closed_at=now)
     )
 
 

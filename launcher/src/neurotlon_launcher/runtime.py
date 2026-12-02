@@ -12,13 +12,15 @@ from . import texts
 from .api import HttpStationApi, StationApiError, Unauthorized
 from .bridge_link import BridgeLinkFactory, SocketBridgeLink
 from .config import ConfigError, LauncherConfig
+from .disciplines import signals_for
 from .game import SubprocessGameRunner, bridge_answers
 from .heartbeat import HeartbeatLoop
 from .machine import StationMachine
 from .outbox import Outbox
 from .recovery import recover_active
 from .sender import Sender
-from .sensors import BridgeProcess, BridgeStatus, roles_for
+from .sensors import BridgeProcess, BridgeStatus, SensorService, missing_roles
+from .setup import role_titles
 from .startup import check_discipline
 from .status import StationStatus
 
@@ -46,8 +48,15 @@ class StationRuntime:
             config.bridge_port,
             fullscreen=fullscreen,
             bridge_ready=lambda: bridge_answers(config.bridge_host, config.bridge_port),
+            endless_pong=True,
         )
-        discipline = config.discipline or self._discover_discipline()
+        try:
+            discipline = config.discipline or self._discover_discipline()
+            self.bridge = self._station_bridge(config, discipline, bridge_exe)
+        except ConfigError:
+            self.api.close()
+            self.outbox.close()
+            raise
         self.machine = StationMachine(
             discipline,
             self.api,
@@ -56,11 +65,12 @@ class StationRuntime:
             on_enqueue=self.sender.kick,
             fallback_duration_s=config.fallback_duration_s,
             bridge_link=self._link_factory(config),
+            single_sensor=config.single_sensor,
+            eeg_task=config.eeg_task,
         )
         self.heartbeat = HeartbeatLoop(
             self.api, self.machine.heartbeat_view, self.outbox.pending_count
         )
-        self.bridge = self._make_bridge(config, discipline, bridge_exe)
         recover_active(self.machine, self.outbox, data_dir)
         problem = check_discipline(self.api, config.discipline) if config.discipline else None
         if problem:
@@ -80,8 +90,11 @@ class StationRuntime:
         if config.bridge_mode == "external" or not exe:
             log.info("bridge: not launched (mode=%s, exe=%r)", config.bridge_mode, exe)
             return None
+        names = signals_for(discipline, config.single_sensor)
         args = [exe, "--profile", discipline, "--port", str(config.bridge_port)]
-        if "eeg" in roles_for(discipline):
+        if discipline == "football":  # набор профиля моста по умолчанию остался прежним
+            args += ["--signals", ",".join(names)]
+        if "eeg" in names:
             args += ["--eeg-method", config.eeg_method]
         if config.bridge_mode == "emulate":
             args += ["--emulate", "--auto", "--headless"]  # сигналы идут по сценарию, без окна
@@ -90,6 +103,19 @@ class StationRuntime:
             args += ["--state-dir", str(config.data_dir)]  # калибровка переживает перезапуск моста
         log.info("bridge: mode=%s, command=%s", config.bridge_mode, args)
         return BridgeProcess(args, config.bridge_mode)
+
+    @classmethod
+    def _station_bridge(
+        cls, config: LauncherConfig, discipline: str, exe: str
+    ) -> BridgeProcess | None:
+        """Мост станции. Футбол без назначенных датчиков (прежняя настройка с ЭЭГ) не
+        запускается: `ConfigError` открывает экран настройки с этим текстом."""
+        if discipline == "football" and config.bridge_mode == "hardware" and exe:
+            devices = SensorService(config.token_file.parent, exe).saved_devices()
+            missing = missing_roles(discipline, devices, config.single_sensor)
+            if missing:
+                raise ConfigError(texts.sensors_unassigned(role_titles(discipline, missing)))
+        return cls._make_bridge(config, discipline, exe)
 
     def bridge_status(self) -> BridgeStatus | None:
         return self.bridge.status() if self.bridge else None
@@ -105,7 +131,10 @@ class StationRuntime:
 
     def status(self) -> StationStatus:
         return StationStatus(
-            self.outbox.pending_count(), self.outbox.rejected_count(), self.heartbeat.online
+            self.outbox.pending_count(),
+            self.outbox.rejected_count(),
+            self.heartbeat.online,
+            texts.warning_lines(self.outbox.warnings()),
         )
 
     def __enter__(self) -> StationRuntime:

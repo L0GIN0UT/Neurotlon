@@ -15,7 +15,8 @@ from neurotlon_contracts.contract import SchemaUnavailableError, eeg_methods
 DISCIPLINES = ("darts", "football", "pong")
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 8765
-DEFAULT_FALLBACK_DURATION_S = 240
+EEG_TASKS = ("count", "gaze")  # задача фазы `focus`: счёт в уме или прицеливание взглядом
+DEFAULT_EEG_TASK = "count"
 DEFAULT_EEG_METHOD = "alpha"  # метод ЭЭГ нового стенда (значения: bridge-protocol.schema.json)
 
 log = logging.getLogger(__name__)
@@ -53,8 +54,10 @@ class LauncherConfig:
     camera_name: str | None = None  # имя камеры для QR в веб-интерфейсе; None — по умолчанию
     ca_file: Path | None = None
     allow_insecure_http: bool = False
-    fallback_duration_s: int = DEFAULT_FALLBACK_DURATION_S
+    fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
     eeg_method: str = DEFAULT_EEG_METHOD  # передаётся мосту аргументом --eeg-method
+    eeg_task: str = DEFAULT_EEG_TASK  # дартс: что делает участник в фазе `focus`
+    single_sensor: bool = False  # футбол: запасной режим с одним датчиком
 
     def read_token(self) -> str:
         try:
@@ -157,9 +160,18 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     ca_file = data.get("ca_file")
     if ca_file is not None and not isinstance(ca_file, str):
         raise ConfigError("ca_file должен быть строкой — путём к сертификату")
-    fallback = data.get("fallback_duration_s", DEFAULT_FALLBACK_DURATION_S)
-    if not isinstance(fallback, int) or isinstance(fallback, bool) or not 10 <= fallback <= 3600:
+    fallback = data.get("fallback_duration_s")
+    if fallback is not None and (
+        not isinstance(fallback, int) or isinstance(fallback, bool) or not 10 <= fallback <= 3600
+    ):
         raise ConfigError("fallback_duration_s должен быть целым числом 10…3600")
+    station = _table(data, "station")
+    eeg_task = station.get("eeg_task", DEFAULT_EEG_TASK)
+    if eeg_task not in EEG_TASKS:
+        raise ConfigError(f"в [station] eeg_task — одно из: {', '.join(EEG_TASKS)}")
+    single = station.get("single_sensor", False)
+    if not isinstance(single, bool):
+        raise ConfigError("в [station] single_sensor — true или false")
     return LauncherConfig(
         server_url=server_url,
         token_file=path_of(_string(data, "token_file")),
@@ -176,4 +188,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         allow_insecure_http=insecure,
         fallback_duration_s=fallback,
         eeg_method=eeg_method,
+        eeg_task=eeg_task,
+        single_sensor=single,
     )

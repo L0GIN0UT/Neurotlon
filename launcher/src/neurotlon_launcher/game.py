@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import socket
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Protocol
@@ -49,6 +50,8 @@ class GameRequest:
     duration_s: int
     players: tuple[Player, ...]
     max_points: int | None = None  # лимит очков за секцию; нет у понга и без связи
+    signals: tuple[str, ...] | None = None  # `launch.signals`; None: поля нет
+    rules: Mapping[str, Any] | None = None  # `launch.rules`; None: значения по умолчанию
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,8 @@ class GameEntry:
     points: int | None = None
     wins: int | None = None
     reason: str | None = None
+    components: Mapping[str, int] | None = None  # футбол: баллы за змейку и ворота
+    sets: tuple[tuple[int, int], ...] | None = None  # понг: (свои, соперника) по сетам
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,10 @@ def launch_document(
     }
     if request.max_points is not None and request.discipline != "pong":
         launch["max_points"] = request.max_points
+    if request.signals:
+        launch["signals"] = list(request.signals)
+    if request.rules:
+        launch["rules"] = dict(request.rules)
     return launch
 
 
@@ -150,10 +159,25 @@ def parse_result(path: Path, request: GameRequest) -> GameOutcome:
     for code in codes:
         raw = by_code[code]
         if raw["outcome"] == "completed":
-            entries.append(GameEntry(code, "completed", int(raw["points"]), raw.get("wins"), None))
+            entries.append(_completed_entry(code, raw))
         else:
             entries.append(GameEntry(code, "not_completed", None, None, raw.get("reason", "other")))
     return Finished(tuple(entries))
+
+
+def _completed_entry(code: str, raw: dict[str, Any]) -> GameEntry:
+    """Доигравший участник с подробностями; границы и суммы уже проверил `result_problem`."""
+    components = raw.get("components")
+    sets = raw.get("sets")
+    return GameEntry(
+        code,
+        "completed",
+        int(raw["points"]),
+        raw.get("wins"),
+        None,
+        None if components is None else {name: int(value) for name, value in components.items()},
+        None if sets is None else tuple((int(mine), int(theirs)) for mine, theirs in sets),
+    )
 
 
 BRIDGE_WAIT_S = 20.0
@@ -214,6 +238,7 @@ class SubprocessGameRunner:
         monotonic: Callable[[], float] = time.monotonic,
         bridge_ready: Callable[[], bool] | None = None,
         bridge_wait_s: float = BRIDGE_WAIT_S,
+        endless_pong: bool = False,
     ) -> None:
         self._command = command
         self._workdir = workdir
@@ -221,6 +246,9 @@ class SubprocessGameRunner:
         self._bridge = (bridge_host, bridge_port)
         self._fullscreen = fullscreen
         self._grace_s = grace_s
+        # на стенде у понга нет предела по времени: матч идёт по сетам, зависшую игру прерывает
+        # волонтёр. Без флага (проверка игр) понг ограничен, как остальные.
+        self._endless_pong = endless_pong
         self._monotonic = monotonic
         self._request: GameRequest | None = None
         self._proc: ManagedProcess | None = None
@@ -274,7 +302,9 @@ class SubprocessGameRunner:
             self._close_log()
             self._early = Crashed(f"{DETAIL_START_FAILED}: {exc}")
             return
-        self._deadline = self._monotonic() + request.duration_s + self._grace_s
+        endless = self._endless_pong and request.discipline == "pong"
+        limit = math.inf if endless else request.duration_s + self._grace_s
+        self._deadline = self._monotonic() + limit
         log.info("game started: %s, session %s", self._command, request.session_id)
 
     def poll(self) -> GameOutcome | None:

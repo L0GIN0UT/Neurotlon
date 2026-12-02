@@ -138,8 +138,13 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         ("emg", "connecting"),
         ("eeg", "connecting"),
     ]
-    assert [s["id"] for s in view["steps"]] == ["emg", "eeg"]
-    assert [s["title"] for s in view["steps"]] == ["Калибровка ЭМГ", "Калибровка ЭЭГ"]
+    assert [s["id"] for s in view["steps"]] == ["emg", "eeg", "eeg_focus"]
+    assert [s["title"] for s in view["steps"]] == [
+        "Калибровка ЭМГ",
+        "Калибровка ЭЭГ: покой",
+        "Калибровка ЭЭГ: задача",
+    ]
+    assert view["eeg_task"] == "count"
     assert (view["current"], view["ready"]) == ("emg", False)
     rig.link.go_live({**DARTS_STATES, "eeg": "connecting"}, eeg_method="alpha")
     rig.link.batteries["emg"] = 64

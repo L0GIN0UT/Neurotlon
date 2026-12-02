@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -34,10 +34,13 @@ from .calibration import (
     CalibrationRun,
     CalibrationView,
     Command,
-    plan_for,
+    sensor_titles,
+    station_plan,
 )
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
+from .config import DEFAULT_EEG_TASK
+from .disciplines import DEFAULT_DURATION_S, launch_rules, session_duration, signals_for
 from .game import (
     Aborted,
     Crashed,
@@ -54,9 +57,6 @@ log = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 SECTION = "bci"
-# Если конфиг дисциплины ни разу не получен (нет связи и нет кэша).
-DEFAULT_DURATION_S = 240
-DEFAULT_MAX_POINTS = 10  # section points limit when the server has never been reached
 DONE_SECONDS = 5.0
 INPUT_MAX = 12
 
@@ -136,8 +136,9 @@ class Calibrating:
     duration: int
     max_points: int | None
     offline: bool
-    default_limit: bool
     fresh: bool
+    signals: tuple[str, ...]
+    rules: Mapping[str, Any] | None = None  # `launch.rules`; None: настроек нет
 
 
 @dataclass(frozen=True)
@@ -145,13 +146,13 @@ class Playing:
     session_id: uuid.UUID
     players: tuple[Candidate, ...]
     offline: bool = False
-    default_limit: bool = False  # the points limit is the documented default, not from the server
 
 
 @dataclass(frozen=True)
 class Done:
     lines: tuple[str, ...]
     until: float
+    details: tuple[str | None, ...] = ()  # подробности под строкой: змейка и ворота, сеты
 
 
 @dataclass(frozen=True)
@@ -203,6 +204,17 @@ State = (
 )
 
 
+@dataclass(frozen=True)
+class SessionSettings:
+    """Всё, что `_start` узнал по сети до калибровки."""
+
+    duration: int
+    max_points: int | None
+    offline: bool
+    signals: tuple[str, ...]
+    rules: Mapping[str, Any] | None
+
+
 def _error_name(exc: Exception) -> str:
     return exc.code if isinstance(exc, ApiProblem) else type(exc).__name__
 
@@ -223,9 +235,11 @@ class StationMachine:
         monotonic: Callable[[], float] = time.monotonic,
         new_session_id: Callable[[], uuid.UUID] = uuid.uuid4,
         on_enqueue: Callable[[], None] | None = None,
-        fallback_duration_s: int = DEFAULT_DURATION_S,
+        fallback_duration_s: int | None = None,
         executor: Executor | None = None,
         bridge_link: BridgeLinkFactory | None = None,
+        single_sensor: bool = False,
+        eeg_task: str = DEFAULT_EEG_TASK,
     ) -> None:
         self.discipline = discipline
         self.state: State = Idle()
@@ -236,7 +250,10 @@ class StationMachine:
         self._monotonic = monotonic
         self._new_session_id = new_session_id
         self._on_enqueue = on_enqueue
-        self._fallback_duration_s = fallback_duration_s
+        self._fallback_duration_s = fallback_duration_s or DEFAULT_DURATION_S[discipline]
+        # режим одного датчика футбола: только настройка стенда
+        self._single_sensor = discipline == "football" and single_sensor
+        self.eeg_task = eeg_task
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="machine-io"
@@ -413,6 +430,10 @@ class StationMachine:
             path = self._outbox.export_rejected()
             self.state = RejectedList(state.items, str(path))
 
+    def dismiss_warnings(self) -> None:
+        """Волонтёр прочитал замечания сервера к принятым результатам."""
+        self._outbox.dismiss_warnings()
+
     def close_rejected(self) -> None:
         if isinstance(self.state, RejectedList):
             self.state = Idle()
@@ -485,35 +506,37 @@ class StationMachine:
     def _back_to_confirm(self, state: Starting, notice: str) -> None:
         self.state = Confirm(state.players[-1], state.players[:-1], notice)
 
-    def _start_job(self, state: Starting) -> tuple[int, int | None, bool, bool]:
-        """Настройки и startSession: (время, лимит очков, не было связи, лимит по умолчанию)."""
+    def _start_job(self, state: Starting) -> SessionSettings:
+        """Настройки и startSession."""
         offline = False
-        default_limit = False
-        max_points: int | None = None
+        rules: Mapping[str, Any] = {}
+        max_points: int | None = None  # без настроек лимит не передаётся: проверит сервер
         try:
             config = self._api.get_config()
-            duration, max_points = config.duration_s, config.max_points
+            duration, max_points, rules = config.duration_s, config.max_points, config.rules
         except Offline:
             duration, offline = self._fallback_duration_s, True
-            if self.discipline != "pong":
-                max_points, default_limit = DEFAULT_MAX_POINTS, True
-                log.warning(
-                    "section points limit unknown (no config cache), using %d", DEFAULT_MAX_POINTS
-                )
+            log.warning("no discipline settings (no config cache), using %d s", duration)
         try:
             self._api.start_session(
                 state.session_id, self.discipline, [p.code for p in state.players]
             )
         except Offline:
             offline = True
-        return duration, max_points, offline, default_limit
+        return SessionSettings(
+            session_duration(self.discipline, duration, rules),
+            max_points,
+            offline,
+            signals_for(self.discipline, self._single_sensor),
+            launch_rules(self.discipline, rules, self._single_sensor),
+        )
 
     def _start(self, state: Starting) -> None:
         future = self._await(lambda: self._start_job(state))
         if future is None:
             return
         try:
-            duration, max_points, offline, default_limit = future.result()
+            settings = future.result()
         except Busy:
             self._back_to_confirm(state, texts.BUSY)
             return
@@ -531,11 +554,12 @@ class StationMachine:
         ready = Calibrating(
             state.session_id,
             state.players,
-            duration,
-            max_points,
-            offline,
-            default_limit,
+            settings.duration,
+            settings.max_points,
+            settings.offline,
             state.fresh,
+            settings.signals,
+            settings.rules,
         )
         if self._link_factory is None:
             self._launch(ready)
@@ -547,7 +571,11 @@ class StationMachine:
     def _open_link(self, state: Calibrating) -> None:
         self._close_link()
         self._link = self._link_factory() if self._link_factory else None
-        self._run = CalibrationRun(plan_for(self.discipline), fresh=state.fresh)
+        self._run = CalibrationRun(
+            station_plan(self.discipline, state.signals),
+            fresh=state.fresh,
+            titles=sensor_titles(self.discipline),
+        )
         self._link_epoch += 1
         self.state = state
 
@@ -632,6 +660,8 @@ class StationMachine:
             state.duration,
             tuple(Player(p.code, p.display_name) for p in state.players),
             state.max_points,
+            state.signals,
+            state.rules,
         )
         try:
             self._outbox.set_active(
@@ -649,7 +679,7 @@ class StationMachine:
             self._runner.stop()
             self.state = TechnicalProblem(state.session_id, state.players, texts.LAUNCH_FAILED)
             return
-        self.state = Playing(state.session_id, state.players, state.offline, state.default_limit)
+        self.state = Playing(state.session_id, state.players, state.offline)
 
     def _game_exited(self, state: Playing, outcome: GameOutcome) -> None:
         finished_at = self._clock()
@@ -665,7 +695,8 @@ class StationMachine:
         entries = outcome.entries
         self._enqueue(session_id, [_entry_payload(e) for e in entries], finished_at)
         lines = tuple(texts.points_line(e.participant_code, e.points, e.outcome) for e in entries)
-        self.state = Done(lines, self._monotonic() + DONE_SECONDS)
+        details = tuple(texts.result_details(e.components, e.sets, e.wins) for e in entries)
+        self.state = Done(lines, self._monotonic() + DONE_SECONDS, details)
 
     def _enqueue(
         self,
@@ -698,4 +729,8 @@ def _entry_payload(entry: GameEntry) -> dict[str, Any]:
         value = getattr(entry, key)
         if value is not None:
             payload[key] = value
+    if entry.components is not None:
+        payload["components"] = dict(entry.components)
+    if entry.sets is not None:
+        payload["sets"] = [list(row) for row in entry.sets]
     return payload

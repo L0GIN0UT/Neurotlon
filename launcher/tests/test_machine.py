@@ -14,9 +14,9 @@ from neurotlon_launcher.api import (
     Unauthorized,
     UnknownParticipant,
 )
+from neurotlon_launcher.disciplines import DEFAULT_DURATION_S
 from neurotlon_launcher.game import Aborted, Crashed, Finished, GameEntry
 from neurotlon_launcher.machine import (
-    DEFAULT_DURATION_S,
     DONE_SECONDS,
     Checking,
     Confirm,
@@ -184,7 +184,7 @@ def test_offline_everywhere_still_plays_and_queues() -> None:
     rig.machine.tick()
     assert isinstance(rig.state, Playing)
     assert rig.state.offline
-    assert rig.runner.requests[0].duration_s == DEFAULT_DURATION_S == 240
+    assert rig.runner.requests[0].duration_s == DEFAULT_DURATION_S["darts"] == 120
     rig.machine.tick()
     assert isinstance(rig.state, Done)
     assert len(rig.queue.items) == 1
@@ -512,19 +512,18 @@ def test_max_points_from_config_reaches_game_and_active_session() -> None:
     assert active.max_points == 10
 
 
-def test_unknown_limit_offline_uses_default_10_and_warns(caplog: pytest.LogCaptureFixture) -> None:
-    rig = Rig("darts", DARTS_DONE)
+@pytest.mark.parametrize(("discipline", "duration"), [("darts", 120), ("football", 180)])
+def test_without_any_settings_no_limit_and_no_rules_are_passed(
+    discipline: str, duration: int
+) -> None:
+    rig = Rig(discipline, DARTS_DONE)
     rig.api.config = Offline("down")
-    rig.api.people["NT07"] = eligibility("NT07")
-    rig.machine.enter_code("7")
+    rig.confirm_through("NT07")
     rig.machine.tick()
-    rig.machine.confirm()
-    with caplog.at_level("WARNING"):
-        rig.machine.tick()
-    assert rig.runner.requests[0].max_points == 10
-    assert isinstance(rig.state, Playing)
-    assert rig.state.default_limit
-    assert "limit unknown" in caplog.text
+    request = rig.runner.requests[0]
+    rules = {"single_sensor": False} if discipline == "football" else None  # настройка стенда
+    assert (request.duration_s, request.max_points, request.rules) == (duration, None, rules)
+    assert isinstance(rig.state, Playing) and rig.state.offline
 
 
 def test_unknown_limit_offline_for_pong_stays_unlimited() -> None:
