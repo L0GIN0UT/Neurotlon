@@ -264,21 +264,21 @@ def test_uncalibrated_test_can_be_turned_off() -> None:
     assert "без калибровки" not in statuses(report)
 
 
-@pytest.mark.parametrize("discipline", ["darts", "football", "pong"])
-def test_calibration_plan_equals_launcher_plan(discipline: str) -> None:
+PLANS: list[tuple[str, tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ...]]] = [
+    ("darts", ("eeg", "emg"), (("cycle", ("emg",)), ("baseline", ("eeg",)), ("focus", ("eeg",)))),
+    ("football", ("emg_left", "emg_right"), (("cycle", ("emg_left",)), ("cycle", ("emg_right",)))),
+    ("football", ("emg",), (("cycle", ("emg",)),)),
+    ("pong", ("emg_left", "emg_right"), (("cycle", ("emg_left", "emg_right")),)),
+]
+
+
+@pytest.mark.parametrize(("discipline", "signals", "plan"), PLANS)
+def test_calibration_plan_is_the_station_plan(
+    discipline: str, signals: tuple[str, ...], plan: tuple[tuple[str, tuple[str, ...]], ...]
+) -> None:
     from neurotlon_games.check.harness import calibration_plan
-    from neurotlon_launcher.calibration import plan_for
 
-    launcher = tuple((step.kind, step.signals) for step in plan_for(discipline))
-    assert calibration_plan(discipline) == launcher
-
-
-def test_calibration_plan_matches_launcher_steps() -> None:
-    from neurotlon_games.check.harness import calibration_plan
-
-    assert calibration_plan("darts") == (("cycle", ("emg",)), ("baseline", ("eeg",)))
-    assert calibration_plan("football") == (("cycle", ("emg",)), ("baseline", ("eeg",)))
-    assert calibration_plan("pong") == (("cycle", ("emg_left", "emg_right")),)
+    assert calibration_plan(discipline, signals) == plan
 
 
 def test_check_bridge_without_calibration_reports_not_calibrated() -> None:
@@ -436,24 +436,22 @@ def test_check_verifies_the_sum_of_components(goal: int, status: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("discipline", "signals", "profile"),
+    ("discipline", "signals"),
     [
-        ("darts", ("eeg", "emg"), "darts"),
-        ("football", ("emg_left", "emg_right"), "pong"),
-        ("pong", ("emg_left", "emg_right"), "pong"),
+        ("darts", ("eeg", "emg")),
+        ("football", ("emg_left", "emg_right")),
+        ("pong", ("emg_left", "emg_right")),
     ],
 )
-def test_default_signals(discipline: str, signals: tuple[str, ...], profile: str) -> None:
+def test_default_signals(discipline: str, signals: tuple[str, ...]) -> None:
     options = Options(discipline, ("x",))
     assert options.launch_signals == signals
-    assert options.bridge_profile == profile
     assert launch_problem(options) is None
 
 
-def test_single_sensor_football_uses_the_football_profile() -> None:
-    options = Options("football", ("x",), signals=("emg",))
-    assert options.bridge_profile == "football"
-    assert launch_problem(options) is None
+def test_the_check_bridge_offers_only_the_launch_signals() -> None:
+    with CheckBridge("football", speed=100, signals=("emg",)) as bridge:
+        assert bridge.source.signals() == ("emg",)
 
 
 @pytest.mark.parametrize(
@@ -588,12 +586,6 @@ def test_two_sensor_football_has_its_own_emulator_input() -> None:
     assert min(settled) < -0.7 and max(settled) > 0.7
     assert sum(abs(v) > 0.3 for v in settled) > 0.6 * len(settled)
     assert all(count >= 2 for count in bursts.values()), bursts
-
-
-def test_only_two_sensor_football_uses_that_input() -> None:
-    assert Options("football", ("x",)).football_pair
-    assert not Options("football", ("x",), signals=("emg",)).football_pair
-    assert not Options("pong", ("x",)).football_pair
 
 
 # --- лимит секции по правилам, ворота, техническая победа ---

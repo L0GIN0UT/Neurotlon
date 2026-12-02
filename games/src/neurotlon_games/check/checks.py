@@ -141,17 +141,6 @@ class Options:
         """`max_points` для `launch.json`; у понга нет."""
         return self.max_points or default_section_limit(self.discipline, self.launch_rules)
 
-    @property
-    def bridge_profile(self) -> str:
-        """Профиль эмулятора: два датчика ЭМГ есть только в профиле понга."""
-        two = any(s in ("emg_left", "emg_right") for s in self.launch_signals)
-        return "pong" if two else self.discipline
-
-    @property
-    def football_pair(self) -> bool:
-        """Футбол с двумя датчиками: сценарий ввода понга ему не подходит."""
-        return self.discipline == "football" and self.bridge_profile == "pong"
-
 
 def _request(opts: Options) -> GameRequest:
     players = TEST_PLAYERS[: 2 if opts.discipline == "pong" else 1]
@@ -254,7 +243,7 @@ def run_check(opts: Options) -> Report:
             # мост сам калибрует сигналы до запуска игры, как лаунчер на стенде
             with (
                 CheckBridge(
-                    opts.bridge_profile, opts.bridge_speed, football_pair=opts.football_pair
+                    opts.discipline, opts.bridge_speed, signals=opts.launch_signals
                 ) as bridge,
                 _env(TIME_SCALE_ENV, scale),
             ):
@@ -570,7 +559,9 @@ def _check_uncalibrated(
     name = "без калибровки"
     request = _request(opts)
     with (
-        CheckBridge(opts.bridge_profile, opts.bridge_speed, calibrate=False) as bridge,
+        CheckBridge(
+            opts.discipline, opts.bridge_speed, signals=opts.launch_signals, calibrate=False
+        ) as bridge,
         _env(TIME_SCALE_ENV, scale),
     ):
         runner = _runner(opts, command, data_dir, bridge, request)
