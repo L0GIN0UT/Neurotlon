@@ -94,6 +94,8 @@ class SensorSession:
         self._devices: dict[str, _Found] = {}
         self._links: dict[str, _Link] = {}
         self._assigned: dict[str, DeviceRef] = {}
+        # роли станции (None: ещё неизвестны, действуют все); назначения прочих ролей скрыты
+        self._shown: tuple[str, ...] | None = None
         self._deadline: float | None = None
         self._tried: set[str] = set()  # назначенные, к которым уже пробовали подключиться сами
         self._frozen_at: float | None = None  # поиск остановлен: возраст «нет в эфире» замирает
@@ -109,14 +111,28 @@ class SensorSession:
         with self._lock:
             self._assigned = {r: d for r, d in devices.items() if r in DEVICE_ROLES}
 
-    def keep_roles(self, roles: tuple[str, ...]) -> None:
-        """Забыть назначение ролей, которых у дисциплины нет (остатки прежней настройки)."""
+    def show_roles(self, roles: tuple[str, ...]) -> None:
+        """Роли станции. Назначения прочих ролей не стираются: их не видно и к ним не
+        подключаются, пока режим не вернут; лишнее отбрасывается только при сохранении."""
         with self._lock:
-            self._assigned = {r: d for r, d in self._assigned.items() if r in roles}
+            self._shown = roles
 
     def assigned(self) -> dict[str, DeviceRef]:
+        """Назначения ролей станции."""
+        with self._lock:
+            return self._active()
+
+    def all_assigned(self) -> dict[str, DeviceRef]:
+        """Все назначения, в том числе скрытых ролей."""
         with self._lock:
             return dict(self._assigned)
+
+    def _active(self) -> dict[str, DeviceRef]:
+        """Под замком."""
+        return {r: d for r, d in self._assigned.items() if self._is_shown(r)}
+
+    def _is_shown(self, role: str) -> bool:
+        return self._shown is None or role in self._shown
 
     def assign(self, role: str, device_id: str) -> bool:
         """Назначить найденное устройство роли (датчик уже в другой роли переносится)."""
@@ -129,7 +145,7 @@ class SensorSession:
             self._touch()
             link = self._links.get(device_id)
             previous = self._assigned.get(role)
-            for other, ref in list(self._assigned.items()):
+            for other, ref in list(self._active().items()):
                 if other != role and _is_device(ref, found, link):
                     del self._assigned[other]  # перенос: датчик остаётся подключённым
             serial = found.serial or (link.serial if link else "")
@@ -172,7 +188,7 @@ class SensorSession:
         """Адрес прежнего датчика роли, если он больше никому не нужен. Под замком."""
         if previous is None or not previous.address or previous.address == keep:
             return None
-        if any(ref.address == previous.address for ref in self._assigned.values()):
+        if any(ref.address == previous.address for ref in self._active().values()):
             return None
         return previous.address if previous.address in self._links else None
 
@@ -362,7 +378,7 @@ class SensorSession:
     def _reconnect_plan(self) -> list[tuple[str, str]]:
         """Назначенные (в том числе из файла), которые нашлись: подключаемся один раз сами."""
         plan: list[tuple[str, str]] = []
-        for role, ref in self._assigned.items():
+        for role, ref in self._active().items():
             found = self._match(ref)
             if found is None or found.id in self._links or found.id in self._tried:
                 continue
@@ -419,7 +435,7 @@ class SensorSession:
             rows: list[dict[str, Any]] = []
             used: set[str] = set()
             for role in DEVICE_ROLES:
-                ref = self._assigned.get(role)
+                ref = self._assigned.get(role) if self._is_shown(role) else None
                 if ref is None:
                     continue
                 found = self._match(ref)

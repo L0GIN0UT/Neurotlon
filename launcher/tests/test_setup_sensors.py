@@ -716,3 +716,27 @@ def test_unknown_eeg_task_fails_the_check(rig: Rig) -> None:
     assert rig.station.command("setup_check", rig.form(eeg_task="sleep"))
     wait_until(lambda: rig.state()["phase"] != "checking")
     assert rig.state()["error"] == setup.EEG_TASK_BAD
+
+
+def test_switching_the_single_sensor_mode_keeps_the_assignments(tmp_path: Path) -> None:
+    made = Rig(tmp_path, "football")
+    made.start()
+    made.check()
+    wait_until(lambda: len(made.sensors()["devices"]) == 3)
+    assert made.station.command("sensors_assign", {"role": "emg_left", "id": CA1})
+    assert made.station.command("sensors_assign", {"role": "emg_right", "id": CA2})
+    assert made.station.command("setup_form", made.form(single_sensor=True))
+    assert made.state()["roles"] == ["emg"]
+    assert made.session.assigned() == {}
+    assert made.row(CA1)["role"] is None  # на экране датчик снова свободен
+    # назначение той же железки запасной роли не отбирает её у скрытых ролей
+    assert made.station.command("sensors_assign", {"role": "emg", "id": CA1})
+    assert made.station.command("setup_form", made.form())
+    assert made.state()["roles"] == ["emg_left", "emg_right"]
+    assert set(made.session.assigned()) == {"emg_left", "emg_right"}
+    assert (made.row(CA1)["role"], made.row(CA2)["role"]) == ("emg_left", "emg_right")
+    assert made.station.command("setup_check", made.form())
+    assert made.wait_phase("ok")["error"] is None
+    assert made.station.command("setup_save", made.form())
+    assert set(made.service.sensors.saved_devices()) == {"emg_left", "emg_right"}
+    made.station.stop()

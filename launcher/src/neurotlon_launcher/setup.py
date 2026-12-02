@@ -35,7 +35,7 @@ from .config import (
     ConfigError,
     load_config,
 )
-from .sensors import SensorService, duplicate_devices, missing_roles
+from .sensors import SensorService, duplicate_devices, missing_roles, roles_for
 
 TOKEN_FILE = "station.token"
 MIN_TOKEN_LENGTH = 16
@@ -360,7 +360,9 @@ class SetupService:
                 "",
             ]
             if form.sensors == "hardware":
-                self.sensors.save_devices(form.devices)
+                roles = roles_for(discipline, form.single_sensor)
+                devices = {r: d for r, d in form.devices.items() if not discipline or r in roles}
+                self.sensors.save_devices(devices)
         _atomic_write(self.token_path, token + "\n", private=True)
         _atomic_write(self._path, "\n".join(lines), private=False)
         tomllib.loads(self._path.read_text(encoding="utf-8"))  # записали читаемый файл

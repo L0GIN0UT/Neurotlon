@@ -140,10 +140,11 @@ class SetupStation(LiveState):
         """Роли датчиков с учётом режима одного датчика. Под замком."""
         return roles_for(self._discipline, self._single)
 
-    def _keep_roles(self) -> None:
-        """Дисциплина известна: назначения чужих ролей (прежней настройки) забываются."""
+    def _show_roles(self) -> None:
+        """Дисциплина известна: на экране роли её режима. Назначения других ролей хранятся
+        до сохранения."""
         if self._discipline is not None:
-            self._session.keep_roles(self._roles())
+            self._session.show_roles(self._roles())
 
     def _roles_hint(self) -> str | None:
         """Подсказка тому, у кого в `bridge.toml` остались прежние роли футбола с ЭЭГ."""
@@ -277,9 +278,9 @@ class SetupStation(LiveState):
             if form.sensors != "hardware":
                 self._session.halt()  # режим сменили на эмулятор: Bluetooth не держим
             self._single = form.single_sensor
-            self._keep_roles()
+            self._show_roles()
             version = self._session.version  # раньше назначения: гонка даст лишнюю проверку
-            form = dataclasses.replace(form, devices=self._session.assigned())
+            form = dataclasses.replace(form, devices=self._session.all_assigned())
             if action == "setup_check":
                 self._phase, self._error, self._discipline = "checking", None, None
                 self._game = ""
@@ -301,7 +302,7 @@ class SetupStation(LiveState):
     def _plan_probe(self, form: SetupForm) -> None:
         """Токен или адрес сменились: роли неизвестны, проверка через паузу. Под замком."""
         self._single = form.single_sensor
-        self._keep_roles()
+        self._show_roles()
         key = _probe_key(form)
         if key == self._probe_key:
             return  # то же самое уже проверено или проверяется
@@ -332,7 +333,7 @@ class SetupStation(LiveState):
                 self._probe_due = self._clock() + PROBE_RETRY_S  # сеть могла моргнуть
                 return
             self._discipline = result.discipline
-            self._keep_roles()
+            self._show_roles()
             self._error, self._probe_error = result.error, result.error is not None
             self._publish()
 
@@ -400,7 +401,7 @@ class SetupStation(LiveState):
             result = CheckResult(None, texts.SETUP_FAILED)
         with self._lock:
             self._discipline, self._game = result.discipline, result.game
-            self._keep_roles()
+            self._show_roles()
             changed = self._session.version != version  # назначение менялось, пока проверяли
             ok = result.ok and not changed
             self._phase = "ok" if ok else "form"
