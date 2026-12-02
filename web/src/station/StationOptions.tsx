@@ -37,14 +37,12 @@ export function StationOptions({
     )
   }
   if (state.discipline !== 'football') return null
-  const forced = state.single_sensor_server === true
   return (
     <div className="setup-field" data-testid="single-sensor">
       <label className="setup-check-row">
         <input
           type="checkbox"
-          checked={forced || fields.single_sensor}
-          disabled={forced}
+          checked={fields.single_sensor}
           onChange={(event) => {
             const single_sensor = event.target.checked
             setFields((f) => ({ ...f, single_sensor }))
@@ -52,7 +50,7 @@ export function StationOptions({
         />
         <span>{t.SETUP.singleSensor}</span>
       </label>
-      <span className="setup-hint">{forced ? t.SETUP.singleSensorServer : t.SETUP.singleSensorHint}</span>
+      <span className="setup-hint">{t.SETUP.singleSensorHint}</span>
       {state.roles_hint && (
         <Notice tone="warn" testId="roles-hint">
           {state.roles_hint}

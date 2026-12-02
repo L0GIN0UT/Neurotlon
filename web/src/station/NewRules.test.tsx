@@ -275,7 +275,6 @@ describe('station settings on the setup screen', () => {
     sensors_available: true,
     roles: ['emg_left', 'emg_right'],
     roles_known: true,
-    single_sensor_server: false,
     roles_hint: null,
     sensors: { phase: 'stopped', error: null, devices: [callibri] },
     scan: { seconds: 15, phase: 'idle', devices: [], error: null },
@@ -299,12 +298,15 @@ describe('station settings on the setup screen', () => {
     expect(sent()[0]).toMatchObject({ action: 'setup_form', value: { single_sensor: true } })
   })
 
-  it('does not let the station switch off the mode set in the admin', async () => {
-    await show(setup({ single_sensor_server: true, roles: ['emg'] }), '')
+  it('shows the saved single sensor mode and lets the station switch it off', async () => {
+    const saved = setup({ roles: ['emg'] })
+    await show({ ...saved, form: { ...saved.form, single_sensor: true } }, '')
     const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Один датчик (запасной режим)' })
     expect(box.checked).toBe(true)
-    expect(box.disabled).toBe(true)
-    expect(screen.getByText('Включено в админке для всех стендов футбола.')).toBeTruthy()
+    expect(box.disabled).toBe(false)
+    expect(document.body.textContent).not.toMatch(/админке для всех/)
+    fireEvent.click(box)
+    expect(sent().at(-1)).toMatchObject({ action: 'setup_form', value: { single_sensor: false } })
   })
 
   it('offers the EEG task to a darts station and sends it with the check', async () => {

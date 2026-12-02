@@ -162,7 +162,6 @@ export const SETUP = {
   } as Record<string, string>,
   singleSensor: 'Один датчик (запасной режим)',
   singleSensorHint: 'Вместо датчиков «влево» и «вправо» один: расслабление и напряжение.',
-  singleSensorServer: 'Включено в админке для всех стендов футбола.',
   footballRoles: {
     emg_left: 'Датчик 1 (влево)',
     emg_right: 'Датчик 2 (вправо)',
