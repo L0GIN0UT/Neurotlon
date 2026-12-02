@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import threading
 from collections import deque
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from .processing.burst import BurstConfig, BurstDetector
@@ -12,20 +13,28 @@ from .processing.cycle import CycleTimeline, default_segments
 from .processing.eeg import EegConfig
 from .processing.emg import EmgConfig
 from .source import (
+    BASELINE_FIRST_REASON,
     MAX_PENDING_BURSTS,
-    PROFILES,
+    MAX_PENDING_STRIKES,
     BurstEvent,
     CalibrationProgress,
+    CalibrationRefused,
     CalibrationStep,
     Clock,
     Reading,
     Segment,
     SensorState,
+    StrikeEvent,
+    resolve_signals,
     steps_for,
 )
 
 EEG_RATE_PER_S = 0.5
 EMG_RISE_TAU_S = 0.15
+# Среднее и слабое сокращение: суффикс логической клавиши -> уровень. Нарастают быстрее полного,
+# иначе прирост за окно детектора мал и события нет.
+EMG_PARTIAL_LEVELS: tuple[tuple[str, float], ...] = (("_mid", 0.7), ("_weak", 0.38))
+EMG_PARTIAL_RISE_TAU_S = 0.05
 EMG_DECAY_TAU_S = 0.25
 EMG_STEP_S = 0.02  # шаг уровня для детектора резких сокращений, как шаг RMS на железе
 CALIBRATION_DURATION_S: dict[CalibrationStep, float] = {
@@ -60,10 +69,9 @@ class EmulatedSource:
         speed: float = 1.0,
         burst: BurstConfig | None = None,
         emg: EmgConfig | None = None,
+        signals: Collection[str] | None = None,
     ) -> None:
-        if profile not in PROFILES:
-            raise ValueError(f"unknown profile: {profile}")
-        self._signals = PROFILES[profile]
+        self._signals = resolve_signals(profile, signals)
         self._clock = clock
         self._speed = speed
         self._lock = threading.Lock()
@@ -76,6 +84,9 @@ class EmulatedSource:
         self._detectors = {s: BurstDetector(cfg, EMG_STEP_S * 1000.0) for s in emg_signals}
         self._bursts: dict[str, deque[BurstEvent]] = {
             s: deque(maxlen=MAX_PENDING_BURSTS) for s in emg_signals
+        }
+        self._strikes: dict[str, deque[StrikeEvent]] = {
+            s: deque(maxlen=MAX_PENDING_STRIKES) for s in emg_signals
         }
         self._phase_s = 0.0  # сколько прошло от последней точки уровня
 
@@ -103,9 +114,7 @@ class EmulatedSource:
 
     def _tick_emg(self, name: str, dt_s: float) -> None:
         """Уровень за `dt_s`; детектору отдаём точки через каждые `EMG_STEP_S`, как на железе."""
-        held = name in self._keys
-        tau = EMG_RISE_TAU_S if held else EMG_DECAY_TAU_S
-        target = 1.0 if held else 0.0
+        target, tau = self._emg_target(name)
         start = self._values[name]
         detector = self._detectors[name]
         now = self._clock()
@@ -116,11 +125,33 @@ class EmulatedSource:
                 detector.skip(1)
                 offset += EMG_STEP_S
                 continue
-            hits = detector.push([_approach(start, target, offset, tau)])
-            for hit in hits:
-                self._bursts[name].append(BurstEvent(now - (dt_s - offset), hit.rise))
+            at = now - (dt_s - offset)
+            for hit in detector.push([_approach(start, target, offset, tau)]):
+                self._bursts[name].append(BurstEvent(at, hit.rise, hit.index))
+            for strike in detector.take_strikes():
+                self._strikes[name].append(StrikeEvent(at, strike.force, strike.burst_index))
             offset += EMG_STEP_S
         self._values[name] = _approach(start, target, dt_s, tau)
+
+    def _emg_target(self, name: str) -> tuple[float, float]:
+        """(уровень, постоянная времени) по нажатым клавишам: полное, среднее, слабое, покой."""
+        if name in self._keys:
+            return 1.0, EMG_RISE_TAU_S
+        for suffix, level in EMG_PARTIAL_LEVELS:
+            if name + suffix in self._keys:
+                rising = level > self._values[name]
+                return level, EMG_PARTIAL_RISE_TAU_S if rising else EMG_DECAY_TAU_S
+        return 0.0, EMG_DECAY_TAU_S
+
+    def drain_strikes(self, signal: str) -> list[StrikeEvent]:
+        self._check(signal)
+        with self._lock:
+            queue = self._strikes.get(signal)
+            if queue is None:
+                return []
+            out = list(queue)
+            queue.clear()
+            return out
 
     def drain_bursts(self, signal: str) -> list[BurstEvent]:
         self._check(signal)
@@ -165,12 +196,27 @@ class EmulatedSource:
             default = default_segments(cfg.cycle_tense_s, cfg.cycle_relax_s, cfg.cycle_repeats)
             timeline = CycleTimeline(segments or default)
             duration = timeline.total_s
-        elif step == "baseline" and duration_s is not None:
+        elif step in ("baseline", "focus") and duration_s is not None:
             duration = duration_s
         else:
             duration = CALIBRATION_DURATION_S[step]
         with self._lock:
+            if step == "focus" and signal == "eeg" and not self._baseline_passed(signal):
+                raise CalibrationRefused(BASELINE_FIRST_REASON)
             self._runs[signal] = _Run(step, self._clock(), duration, timeline)
+            detector = self._detectors.get(signal)
+            if detector is not None:  # незакрытое окно силы калибровка отменяет
+                detector.cancel_strike()
+                self._strikes[signal].clear()
+
+    def _baseline_passed(self, signal: str) -> bool:
+        """`focus` уже шёл (значит, `baseline` был) или последний `baseline` успешен."""
+        run = self._runs.get(signal)
+        if run is None:
+            return False
+        if run.step == "focus":
+            return True
+        return run.step == "baseline" and run.failed is None and self._progress(run) >= 1.0
 
     def _calibrating(self, signal: str) -> bool:
         run = self._runs.get(signal)
@@ -213,6 +259,10 @@ class EmulatedSource:
         self._check(signal)
         return False  # калибровка не нужна: сигналы эмулятора действительны всегда
 
+    def is_focused(self, signal: str) -> bool:
+        self._check(signal)
+        return False  # как `is_calibrated`
+
     def reset(self) -> None:
         with self._lock:
             self._runs.clear()
@@ -220,6 +270,8 @@ class EmulatedSource:
                 detector.reset()
             for queue in self._bursts.values():
                 queue.clear()
+            for strikes in self._strikes.values():
+                strikes.clear()
 
     def _check(self, signal: str) -> None:
         if signal not in self._signals:

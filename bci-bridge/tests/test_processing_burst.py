@@ -40,14 +40,14 @@ def test_slow_rise_does_not_fire_even_if_it_starts_from_calm_and_is_long() -> No
 
 def test_rise_exactly_at_threshold_fires_and_slightly_below_does_not() -> None:
     cfg = {"fire_level": 0.0}
-    assert len(detector(**cfg).push(edge(0.1, 0.5))) == 1  # прирост 0,4 = min_rise
-    assert detector(**cfg).push(edge(0.1, 0.49)) == []  # 0,39 < 0,4
+    assert len(detector(**cfg).push(edge(0.1, 0.32))) == 1  # прирост 0,22 = min_rise
+    assert detector(**cfg).push(edge(0.1, 0.31)) == []  # 0,21 < 0,22
 
 
 def test_level_exactly_at_fire_level_fires_and_below_does_not() -> None:
     cfg = {"min_rise": 0.1}
-    assert len(detector(**cfg).push(edge(0.0, 0.5))) == 1
-    assert detector(**cfg).push(edge(0.0, 0.49)) == []
+    assert len(detector(**cfg).push(edge(0.0, 0.3))) == 1
+    assert detector(**cfg).push(edge(0.0, 0.29)) == []
 
 
 def test_single_point_spike_is_ignored() -> None:
@@ -64,8 +64,8 @@ def test_confirm_points_one_accepts_a_spike() -> None:
 
 
 def test_jitter_around_release_level_does_not_repeat() -> None:
-    chatter = [0.35, 0.25] * 60
-    spikes = [0.9, 0.9, 0.9, 0.2, 0.2, 0.35] * 20
+    chatter = [0.2, 0.1] * 60
+    spikes = [0.9, 0.9, 0.9, 0.1, 0.1, 0.2] * 20
     hits = detector().push(edge(held=10) + chatter + spikes)
     assert len(hits) == 1
 
@@ -92,6 +92,25 @@ def test_min_interval_alone_blocks_a_quick_second_event() -> None:
 def test_noise_between_02_and_04_gives_nothing() -> None:
     noise = np.random.default_rng(3).uniform(0.2, 0.4, 2000)
     assert detector().push([float(v) for v in noise]) == []
+
+
+def test_calm_noise_below_the_arm_level_gives_nothing() -> None:
+    noise = np.random.default_rng(3).uniform(0.0, 0.2, 3000)
+    assert detector().push([float(v) for v in noise]) == []
+
+
+def test_chatter_around_the_fire_level_does_not_repeat_a_weak_event() -> None:
+    levels = edge(0.0, 0.33, held=10) + [0.31, 0.14] * 100
+    assert len(detector().push(levels)) == 1
+
+
+def test_slow_rise_to_a_weak_level_gives_nothing() -> None:
+    ramp = [float(v) for v in np.linspace(0.0, 0.45, 50)] + [0.45] * 50
+    assert detector().push([0.0] * QUIET + ramp) == []
+
+
+def test_single_weak_spike_is_ignored() -> None:
+    assert detector().push([0.0] * QUIET + [0.35, 0.35] + [0.0] * QUIET) == []
 
 
 def test_start_at_high_level_without_arming_gives_nothing() -> None:

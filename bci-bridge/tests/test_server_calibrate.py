@@ -90,7 +90,7 @@ def test_cycle_without_segments_uses_the_default_rhythm() -> None:
         await conn.send(type="calibrate", signal="emg", step="cycle")
         running = await conn.until(lambda m: m["type"] == "calibration")
         assert running["status"] == "running"
-        assert running["phase"] == "tense"
+        assert running["phase"] == "relax"
 
     assert scenario(body).calls == [("emg", "cycle", None, None)]
 
@@ -215,11 +215,11 @@ def test_rejected_request_does_not_stop_a_running_calibration() -> None:
     assert len(scenario(body).calls) == 1
 
 
-def test_server_answers_failed_to_focus_without_starting_it() -> None:
+def test_server_refuses_focus_for_emg_without_starting_it() -> None:
     async def body(_source: Recording, conn: Conn) -> None:
-        await conn.send(type="calibrate", signal="eeg", step="focus")
+        await conn.send(type="calibrate", signal="emg", step="focus")
         reply: dict[str, Any] = await conn.until(lambda m: m["type"] == "calibration")
         assert (reply["step"], reply["status"]) == ("focus", "failed")
-        assert reply["reason"] == "мост пока не умеет шаг focus"
+        assert reply["reason"] == "шаг focus не подходит для emg"
 
     assert scenario(body).calls == []

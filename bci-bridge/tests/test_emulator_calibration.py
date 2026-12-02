@@ -33,15 +33,15 @@ def test_cycle_follows_the_default_rhythm() -> None:
     src.start_calibration("emg", "cycle")
     first = status(src)
     assert (first.status, first.step, first.progress) == ("running", "cycle", 0.0)
-    assert (first.segment, first.phase, first.phase_left_s) == (1, "tense", 5.0)
+    assert (first.segment, first.phase, first.phase_left_s) == (1, "relax", 5.0)
     clock.now += 7.0
     second = status(src)
-    assert (second.segment, second.phase) == (2, "relax")
+    assert (second.segment, second.phase) == (2, "tense")
     assert second.phase_left_s == pytest.approx(3.0)
     assert second.progress == pytest.approx(0.35)
     clock.now += 8.0  # 15 с
     third = status(src)
-    assert (third.segment, third.phase) == (4, "relax")
+    assert (third.segment, third.phase) == (4, "tense")
     clock.now += 5.0
     done = status(src)
     assert (done.status, done.progress) == ("done", 1.0)
@@ -64,7 +64,7 @@ def test_cycle_rhythm_default_comes_from_emg_config() -> None:
     src, clock = make(emg=EmgConfig(cycle_tense_s=2.0, cycle_relax_s=3.0, cycle_repeats=1))
     src.start_calibration("emg", "cycle")
     clock.now += 4.0
-    assert status(src).phase == "relax"
+    assert status(src).phase == "tense"
     clock.now += 1.0
     assert status(src).status == "done"
 
@@ -74,7 +74,7 @@ def test_cycle_speed_scales_time_and_phase_counter() -> None:
     src.start_calibration("emg", "cycle")
     clock.now += 2.0  # 8 с калибровки
     mid = status(src)
-    assert (mid.segment, mid.phase) == (2, "relax")
+    assert (mid.segment, mid.phase) == (2, "tense")
     assert mid.phase_left_s == pytest.approx(2.0)
     clock.now += 3.0
     assert status(src).status == "done"
