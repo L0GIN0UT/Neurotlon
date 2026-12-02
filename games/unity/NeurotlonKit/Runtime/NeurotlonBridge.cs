@@ -159,6 +159,9 @@ namespace Neurotlon
 
         double Now { get { return clock(); } }
 
+        // Секунды по часам клиента (те же, по которым устаревают данные): чтобы заметить перерыв в опросе.
+        public double ClockSeconds { get { return clock(); } }
+
         // Мост объявил функцию в hello.features; у старого моста (нет поля) всегда false.
         public bool Supports(string feature)
         {

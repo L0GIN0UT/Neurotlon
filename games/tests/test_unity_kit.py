@@ -183,7 +183,7 @@ def test_game_does_not_calibrate_in_the_kit() -> None:
     assert order == [
         "Connecting",
         "Tutorial",
-        "Check",
+        "Trial",
         "Countdown",
         "Playing",
         "SensorLost",

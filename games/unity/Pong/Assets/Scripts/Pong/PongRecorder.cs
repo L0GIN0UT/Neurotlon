@@ -37,7 +37,7 @@ namespace Neurotlon.Games.Pong
         IEnumerator Start()
         {
             // ждём начала игры (после калибровки и отсчёта)
-            bool all = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "--record-all") >= 0;     // с самого начала: обучение и проверка тоже
+            bool all = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "--record-all") >= 0;     // с самого начала: обучение и проба тоже
             while (!all && (game == null || game.CurrentStage != NeurotlonGame.Stage.Playing)) yield return null;
             while (frame < framesToRecord)
             {

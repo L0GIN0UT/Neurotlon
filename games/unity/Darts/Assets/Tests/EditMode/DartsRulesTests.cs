@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using NUnit.Framework;
 
 namespace Neurotlon.Games.Darts.Tests
@@ -7,24 +8,37 @@ namespace Neurotlon.Games.Darts.Tests
     {
         const float Dt = 0.01f;
 
-        static DartsRules NewRules(float random = 0.3f)
+        static Func<float> Seeded(int seed)
         {
-            return new DartsRules(new DartsTuning(), () => random);
+            var random = new Random(seed);
+            return () => (float)random.NextDouble();
         }
 
-        // Шагает, пока не выполнится условие (или не кончится время).
-        static void RunUntil(DartsRules r, Func<bool> done, float? eeg, Func<float?> emg, float maxSeconds = 30f)
+        static DartsRules NewRules(bool practice = false)
         {
-            for (float t = 0f; t < maxSeconds && !done(); t += Dt) r.Step(Dt, eeg, emg());
+            return new DartsRules(new DartsTuning(), Seeded(2), practice);
         }
 
-        // Напрячь мышцу, пока не начнётся бросок, затем отпустить и дождаться, пока дротик не приземлится.
-        static void ThrowOnce(DartsRules r, float? eeg = 0.5f)
+        // Окружность с точку: любой долетевший бросок попадает в центр.
+        static DartsRules Bullseye(bool practice = false)
         {
-            int before = r.ThrowsMade;
-            RunUntil(r, () => false, eeg, () => 0.0f, 0.1f);                       // мышца расслаблена: готова к броску
-            RunUntil(r, () => r.Phase == DartsPhase.Flying, eeg, () => 0.9f, 5f);
-            RunUntil(r, () => r.ThrowsMade > before, eeg, () => 0.0f, 5f);
+            var tuning = new DartsTuning { CircleMaxFactor = 0.01f, CircleMinRadius = 0.001f };
+            return new DartsRules(tuning, Seeded(2), practice);
+        }
+
+        // Шагает, пока не выполнится условие (или не кончится время). Возвращает прошедшее время.
+        static float RunUntil(DartsRules r, Func<bool> done, float? eeg = 0.5f, float maxSeconds = 30f)
+        {
+            float t = 0f;
+            for (; t < maxSeconds && !done(); t += Dt) r.Step(Dt, eeg);
+            return t;
+        }
+
+        // Бросить и дождаться готовности к следующему броску (или конца игры).
+        static void ThrowOnce(DartsRules r, float force = 0.8f)
+        {
+            Assert.IsTrue(r.Throw(force));
+            RunUntil(r, () => r.Phase == DartsPhase.Aiming || r.Phase == DartsPhase.Over);
         }
 
         [Test]
@@ -40,193 +54,175 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void GripStartsTheThrowOnlyAfterTheHandWasReleased()
+        public void GameEndsAfterThreeThrowsWithTheSumOfPoints()
         {
             var r = NewRules();
-            // мышца напряжена с первого кадра: бросок не начинается, пока её не расслабили
-            RunUntil(r, () => r.Phase != DartsPhase.Aiming, 0.5f, () => 0.9f, 1f);
-            Assert.AreEqual(DartsPhase.Aiming, r.Phase);
-            RunUntil(r, () => r.Phase != DartsPhase.Aiming, 0.5f, () => 0.0f, 0.1f);
-            Assert.AreEqual(DartsPhase.Aiming, r.Phase);
-            RunUntil(r, () => r.Phase != DartsPhase.Aiming, 0.5f, () => 0.9f, 1f);
-            Assert.AreEqual(DartsPhase.Flying, r.Phase);
+            Assert.AreEqual(3, r.Tuning.Throws);
+            for (int i = 0; i < 3; i++) ThrowOnce(r);
+            Assert.AreEqual(DartsPhase.Over, r.Phase);
+            Assert.AreEqual(3, r.ThrowsMade);
+            Assert.AreEqual(r.ResultOf(0) + r.ResultOf(1) + r.ResultOf(2), r.Score);
+            Assert.LessOrEqual(r.Score, 6, "максимум за секцию 6");
+            Assert.IsFalse(r.Throw(1f));
         }
 
         [Test]
-        public void NoThrowWithoutAnEmgSignal()
+        public void StrongThrowLandsAtTheAimPointOfTheJerk()
         {
             var r = NewRules();
-            RunUntil(r, () => false, 0.5f, () => null, 3f);
-            Assert.AreEqual(DartsPhase.Aiming, r.Phase);
-            Assert.AreEqual(0, r.ThrowsMade);
-        }
-
-        [Test]
-        public void ThrowLandsAtTheAimPointAndScoresIt()
-        {
-            var r = NewRules();
-            RunUntil(r, () => false, 0.5f, () => 0.0f, 0.1f);
-            RunUntil(r, () => r.Phase == DartsPhase.Flying, 0.5f, () => 0.9f, 5f);
-            float x = r.HitX, z = r.HitZ;
-            int expected = DartsRules.PointsFor(r.Tuning, x, z);
-            RunUntil(r, () => r.ThrowsMade == 1, 0.5f, () => 0.0f, 3f);
-            Assert.AreEqual(1, r.ThrowsMade);
+            RunUntil(r, () => false, 0.5f, 2f);
+            float x = r.AimX, z = r.AimZ;                                   // момент рывка
+            for (int i = 0; i < 30; i++) r.Step(Dt, 0.5f);                  // сила известна через 0,3 с
+            Assert.IsTrue(r.Throw(0.9f));
+            Assert.IsFalse(r.ShortThrow);
+            Assert.AreEqual(1f, r.Reach);
+            Assert.AreEqual(x, r.HitX, 3e-3f);
+            Assert.AreEqual(z, r.HitZ, 3e-3f);
+            int expected = DartsRules.PointsFor(r.Tuning, r.HitX, r.HitZ);
+            RunUntil(r, () => r.ThrowsMade == 1);
             Assert.AreEqual(expected, r.LastPoints);
             Assert.AreEqual(expected, r.Score);
             Assert.AreEqual(expected, r.ResultOf(0));
         }
 
         [Test]
-        public void GameEndsAfterFiveThrowsWithTheSumOfPoints()
+        public void WeakThrowFallsShortAndSpendsTheAttempt()
         {
-            var r = NewRules();
-            for (int i = 0; i < 5; i++) ThrowOnce(r);
-            RunUntil(r, () => r.Phase == DartsPhase.Over, 0.5f, () => 0.0f, 5f);
+            var r = Bullseye();
+            bool shortHit = false;
+            r.Raised += e => { if (e.Kind == DartsEventKind.Hit) shortHit = e.Short; };
+            Assert.IsTrue(r.Throw(0.2f));
+            Assert.IsTrue(r.ShortThrow);
+            Assert.Less(r.Reach, 1f);
+            RunUntil(r, () => r.ThrowsMade == 1);
+            Assert.IsTrue(shortHit);
+            Assert.AreEqual(0, r.Score, "даже при прицеле в центр");
+            Assert.AreEqual(0, r.ResultOf(0));
+            RunUntil(r, () => r.ReadyToThrow);
+            ThrowOnce(r, 0.1f);
+            ThrowOnce(r, 0f);
             Assert.AreEqual(DartsPhase.Over, r.Phase);
-            Assert.AreEqual(5, r.ThrowsMade);
-            int sum = 0;
-            for (int i = 0; i < 5; i++) sum += r.ResultOf(i);
-            Assert.AreEqual(sum, r.Score);
-            Assert.LessOrEqual(r.Score, 10, "максимум за секцию 10");
+            Assert.AreEqual(0, r.Score);
         }
 
         [Test]
-        public void ConcentrationShrinksTheWobble()
+        public void ForceAtTheThresholdReachesTheBoard()
         {
+            var r = Bullseye();
+            Assert.AreEqual(0.25f, r.Tuning.MinForce);
+            ThrowOnce(r, 0.25f);
+            Assert.IsFalse(r.ShortThrow);
+            Assert.AreEqual(2, r.Score);
+        }
+
+        [Test]
+        public void StrongerThrowFliesFaster()
+        {
+            var slow = NewRules();
+            var fast = NewRules();
+            slow.Throw(0.3f);
+            fast.Throw(1f);
+            Assert.Less(fast.FlightSeconds, slow.FlightSeconds);
+            Assert.AreEqual(fast.Tuning.FlightSecondsStrong, fast.FlightSeconds, 1e-5f);
+            float slowTime = RunUntil(slow, () => slow.ThrowsMade == 1);
+            float fastTime = RunUntil(fast, () => fast.ThrowsMade == 1);
+            Assert.Less(fastTime, slowTime);
+        }
+
+        [Test]
+        public void ThrowIsIgnoredWhileFlyingAndShowing()
+        {
+            var r = NewRules();
+            int throws = 0;
+            r.Raised += e => { if (e.Kind == DartsEventKind.Throw) throws++; };
+            Assert.IsTrue(r.Throw(0.8f));
+            Assert.IsFalse(r.Throw(0.8f));
+            RunUntil(r, () => r.Phase == DartsPhase.Showing);
+            Assert.IsFalse(r.ReadyToThrow);
+            Assert.IsFalse(r.Throw(0.8f));
+            RunUntil(r, () => r.ReadyToThrow);
+            Assert.AreEqual(1, throws);
+        }
+
+        [Test]
+        public void ConcentrationShrinksTheCircle()
+        {
+            var focused = NewRules();
             var calm = NewRules();
-            var tense = NewRules();
-            for (float t = 0f; t < 4f; t += Dt)
-            {
-                calm.Step(Dt, 1.0f, 0.0f);
-                tense.Step(Dt, 0.0f, 0.0f);
-            }
-            Assert.Less(calm.Amplitude, tense.Amplitude * 0.5f);
-            Assert.Greater(calm.Concentration, 0.9f);
+            RunUntil(focused, () => false, 1f, 6f);
+            RunUntil(calm, () => false, 0f, 6f);
+            Assert.AreEqual(calm.Tuning.CircleMaxRadius, calm.Radius, 1e-5f);
+            Assert.AreEqual(focused.Tuning.CircleMinRadius, focused.Radius, 1e-3f);
+            Assert.Greater(focused.Concentration, 0.99f);
         }
 
         [Test]
-        public void ReticleStaysInsideItsWobbleRange()
+        public void PracticeThrowsAreUnlimitedAndDoNotGoIntoTheResult()
         {
-            var r = NewRules();
-            for (float t = 0f; t < 20f; t += Dt)
-            {
-                r.Step(Dt, 0.0f, 0.0f);
-                Assert.LessOrEqual(Math.Abs(r.AimX), r.Tuning.WobbleMax + 1e-4f);
-                Assert.LessOrEqual(Math.Abs(r.AimZ), r.Tuning.WobbleMax + 1e-4f);
-            }
-        }
-
-        [Test]
-        public void ReticleNeverLeavesTheWobbleCircle()
-        {
-            var r = NewRules(0.8f);
-            for (float t = 0f; t < 30f; t += Dt)
-            {
-                r.Step(Dt, 0.5f, 0.0f);
-                float distance = (float)Math.Sqrt(r.AimX * r.AimX + r.AimZ * r.AimZ);
-                Assert.LessOrEqual(distance, r.Amplitude + 1e-4f);
-            }
-        }
-
-        [Test]
-        public void WithoutEegTheWobbleStaysAtItsMaximum()
-        {
-            var r = NewRules();
-            for (float t = 0f; t < 3f; t += Dt) r.Step(Dt, null, 0.0f);
-            Assert.AreEqual(r.Tuning.WobbleMax, r.Amplitude, 1e-5f);
-        }
-    
-
-        static DartsRules NewBurstRules()
-        {
-            var r = NewRules();
-            r.BurstMode = true;
-            return r;
-        }
-
-        [Test]
-        public void BurstFiresExactlyOneThrow()
-        {
-            var r = NewBurstRules();
-            int throws = 0;
-            r.Raised += e => { if (e.Kind == DartsEventKind.Throw) throws++; };
-            Assert.IsTrue(r.Fire());
-            Assert.AreEqual(DartsPhase.Flying, r.Phase);
-            Assert.AreEqual(1, throws);
-        }
-
-        [Test]
-        public void TwoBurstsInOneFrameMakeOneThrow()
-        {
-            var r = NewBurstRules();
-            int throws = 0;
-            r.Raised += e => { if (e.Kind == DartsEventKind.Throw) throws++; };
-            Assert.IsTrue(r.Fire());
-            Assert.IsFalse(r.Fire());
-            Assert.AreEqual(1, throws);
-        }
-
-        [Test]
-        public void BurstIsIgnoredWhileFlyingAndShowing()
-        {
-            var r = NewBurstRules();
-            r.Fire();
-            r.Step(Dt, 0.5f, 0f);
-            Assert.IsFalse(r.ReadyToThrow);
-            Assert.IsFalse(r.Fire());
-            RunUntil(r, () => r.Phase == DartsPhase.Showing, 0.5f, () => 0f, 5f);
-            Assert.IsFalse(r.ReadyToThrow);
-            Assert.IsFalse(r.Fire());
-            Assert.AreEqual(1, r.ThrowsMade);
-        }
-
-        [Test]
-        public void BurstReadyAgainAfterThePause()
-        {
-            var r = NewBurstRules();
-            r.Fire();
-            RunUntil(r, () => r.Phase == DartsPhase.Aiming, 0.5f, () => 0f, 10f);
-            Assert.IsTrue(r.ReadyToThrow);
-            Assert.IsTrue(r.Fire());
-        }
-
-        [Test]
-        public void BurstModeIgnoresMuscleLevel()
-        {
-            var r = NewBurstRules();
-            RunUntil(r, () => false, 0.5f, () => 0f, 0.1f);
-            RunUntil(r, () => false, 0.5f, () => 0.95f, 1f);
+            var r = Bullseye(true);
+            for (int i = 0; i < 10; i++) ThrowOnce(r);
+            Assert.AreEqual(2, r.LastPoints, "попадание показывается");
+            Assert.AreEqual(10, r.ThrowsMade);
             Assert.AreEqual(DartsPhase.Aiming, r.Phase);
+            Assert.AreEqual(0, r.Score);
+            Assert.AreEqual(0, r.ResultPoints(0));
+            Assert.AreEqual(-1, r.ResultOf(0));
+            var scored = Bullseye();
+            Assert.AreEqual(0, scored.ResultPoints(0));
+            Assert.AreEqual(0, scored.ThrowsMade);
         }
 
         [Test]
-        public void BurstEventDoesNothingOnOldBridge()
+        public void ResultRespectsTheLaunchLimit()
         {
+            var r = Bullseye();
+            for (int i = 0; i < 3; i++) ThrowOnce(r);
+            Assert.AreEqual(6, r.ResultPoints(0), "0: лимита нет");
+            Assert.AreEqual(4, r.ResultPoints(4));
+            Assert.AreEqual(6, r.ResultPoints(10));
+        }
+
+        [Test]
+        public void StrongBurstFromTheBridgeFliesToTheAim()
+        {
+            ThrowByBridgeBurst(0.9f, false);
+        }
+
+        [Test]
+        public void WeakBurstFromTheBridgeFallsShort()
+        {
+            ThrowByBridgeBurst(0.15f, true);
+        }
+
+        // Весь путь: строки моста, источник рывков, правила. Бросок идёт туда, где прицел был в момент burst.
+        static void ThrowByBridgeBurst(float level, bool expectShort)
+        {
+            double now = 0;
+            var bridge = new NeurotlonBridge("127.0.0.1", 0, () => now);
+            bridge.ApplyLine("{\"type\":\"hello\",\"protocol\":1,\"signals\":[],\"features\":[\"burst\"]}");
             var r = NewRules();
-            Assert.IsFalse(r.Fire());
-            Assert.AreEqual(DartsPhase.Aiming, r.Phase);
-        }
-
-        [Test]
-        public void OldBridgeStillThrowsByLevel()
-        {
-            var r = NewRules();
-            ThrowOnce(r);
-            Assert.AreEqual(1, r.ThrowsMade);
-        }
-
-        [Test]
-        public void BurstIsIgnoredAfterTheLastThrow()
-        {
-            var r = NewBurstRules();
-            for (int i = 0; i < r.Tuning.Throws; i++)
+            var source = new NeurotlonPeakStrikeSource(bridge, r.Tuning.StrikeOnLevel, r.Tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg);
+            float aimX = 0f, aimZ = 0f;
+            bool thrown = false;
+            for (int i = 0; i < 300 && !thrown; i++)
             {
-                RunUntil(r, () => r.ReadyToThrow, 0.5f, () => 0f, 10f);
-                r.Fire();
+                now += Dt;
+                bridge.ApplyLine("{\"type\":\"sample\",\"t_ms\":" + (i * 10) + ",\"signals\":{\"emg\":{\"value\":"
+                    + level.ToString(CultureInfo.InvariantCulture) + ",\"valid\":true}}}");
+                if (i == 100) bridge.ApplyLine("{\"type\":\"burst\",\"signal\":\"emg\",\"t_ms\":1000,\"seq\":1,\"rise\":0.8}");
+                r.Step(Dt, 0.5f);
+                if (i == 100)
+                {
+                    aimX = r.AimX;
+                    aimZ = r.AimZ;
+                }
+                float? force = source.Poll(Dt, r.ReadyToThrow);
+                if (force.HasValue) thrown = r.Throw(force.Value);
             }
-            RunUntil(r, () => r.Phase == DartsPhase.Over, 0.5f, () => 0f, 20f);
-            Assert.IsFalse(r.Fire());
-            Assert.AreEqual(r.Tuning.Throws, r.ThrowsMade);
+            Assert.IsTrue(thrown);
+            Assert.AreEqual(expectShort, r.ShortThrow);
+            Assert.AreEqual(aimX, r.HitX, 6e-3f);
+            Assert.AreEqual(aimZ, r.HitZ, 6e-3f);
         }
     }
 }

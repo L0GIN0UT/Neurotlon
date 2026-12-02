@@ -16,7 +16,7 @@ namespace Neurotlon.Games.Darts.Editor
         const string SceneDir = "Assets/Scenes/";
 
         // Положение в сцене: игрок в начале координат смотрит вдоль +Z; арена та же, что в понге.
-        static readonly Vector3 EyePosition = new Vector3(0f, 1.66f, -0.25f);
+        static readonly Vector3 EyePosition = new Vector3(0f, 1.74f, -0.30f);
         static readonly Vector3 BoardCenter = new Vector3(0f, 1.70f, 1.50f);
 
         [MenuItem("Neurotlon/Build Darts Scene")]
@@ -270,7 +270,8 @@ namespace Neurotlon.Games.Darts.Editor
             var cam = go.AddComponent<Camera>();
             go.AddComponent<AudioListener>();
             go.transform.position = EyePosition;
-            go.transform.LookAt(BoardCenter + new Vector3(0f, -0.04f, 0f));
+            // взгляд горизонтальный, чуть выше центра: окружность прицела помещается между плашкой пробы и шкалами
+            go.transform.LookAt(BoardCenter + new Vector3(0f, 0.04f, 0f));
             cam.fieldOfView = 40f;
             cam.nearClipPlane = 0.05f;
             cam.farClipPlane = 80f;

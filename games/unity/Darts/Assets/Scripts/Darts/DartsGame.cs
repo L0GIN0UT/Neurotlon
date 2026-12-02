@@ -3,11 +3,11 @@ using UnityEngine;
 
 namespace Neurotlon.Games.Darts
 {
-    // Дартс от первого лица. Прицел сам «гуляет» по мишени, размах зависит от сосредоточения (ЭЭГ, сигнал `eeg`);
-    // бросок — по напряжению мышцы с датчиком (ЭМГ, сигнал `emg`). Запуск, мост, калибровку, отсчёт, таймер, Esc, паузу и запись
+    // Дартс от первого лица. Точка прицела «гуляет» внутри окружности вокруг мишени, её радиус зависит от
+    // сосредоточения (ЭЭГ, сигнал `eeg`); бросок по рывку мышцы с датчиком (ЭМГ, сигнал `emg`) с силой. Запуск, мост, калибровку, отсчёт, таймер, Esc, паузу и запись
     // результата делает NeurotlonGame; здесь правила (DartsRules), картинка, звук и экран игрока.
     //
-    // Раскладка экрана: сверху полоса (имя, броски, очки), снизу полоса (две шкалы), мишень между ними;
+    // Раскладка экрана: сверху полоса (имя, броски, очки; в тренировке «Тренировка»), снизу полоса (две шкалы), мишень между ними;
     // поверх мишени рисуются только прицел и результат броска рядом с ней.
     public sealed class DartsGame : NeurotlonGame
     {
@@ -16,12 +16,12 @@ namespace Neurotlon.Games.Darts
         const float ArcHeight = 0.22f;                                              // дуга полёта: дротик чуть провисает
         const float EmbedDepth = 0.012f;                                            // на сколько острие входит в мишень
         const float PopupSeconds = 1.1f;
-        const float AimStepTimeoutSeconds = 90f;                                    // попытка шага «попади сам»
-        const float RepeatShowSeconds = 1f;                                         // «Попробуйте ещё раз» после перезапуска
-        const string AimHint = "Попадите дважды в зелёное или оранжевое кольцо";
+        const float DropDepth = 0.45f;                                              // насколько ниже центра мишени падает слабый бросок
+        const float WallDepth = 0.07f;                                              // стена за мишенью: бросок мимо мишени втыкается в неё
+        const float TrialBannerAt = 0.165f;                                         // плашка пробы между верхней плашкой и окружностью
 
-        // Прожектор — это зона разброса прицела: вокруг центра светлый круг радиусом в текущий разброс, снаружи мишень
-        // затемнена. Чем выше сосредоточение, тем меньше круг. Прицел гуляет внутри него.
+        // Окружность прицела: вокруг центра светлый круг с обводкой, снаружи мишень затемнена. Чем выше сосредоточение,
+        // тем меньше круг. Точка прицела гуляет внутри него.
         // Зоны очков (2 и 1) — отдельные кольца с небольшой обводкой по настоящим проволокам мишени (радиусы из
         // DartsTuning совпадают с кольцами: зелёное кольцо вокруг центра и внешний край трибла).
         // Прицел — голубое кольцо с точкой: голубого на мишени нет, поэтому не теряется.
@@ -30,6 +30,7 @@ namespace Neurotlon.Games.Darts
         const float EdgeRadius = 0.272f;             // внешний проволочный край мишени (R_DOUBLE_OUT в build_darts.py): дальше 0
         const float DimRadius = 0.40f;              // затемнение доходит до пробкового кольца вокруг мишени
         const float SpotlightSoft = 0.03f;
+        const float CircleWidth = 0.0055f;
         const float ReticleRadius = 0.020f;
         const float ReticleWidth = 0.009f;
         const float OutlineExtra = 0.008f;
@@ -50,7 +51,6 @@ namespace Neurotlon.Games.Darts
         static readonly Color Cream = new Color(0.96f, 0.89f, 0.74f, 1f);
         static readonly Color PlaqueFill = new Color(0.09f, 0.055f, 0.035f, 0.90f);
         static readonly Color Cyan = new Color(0.3f, 0.9f, 1f, 1f);
-        static readonly Color TestAccent = new Color(0.35f, 0.90f, 0.45f, 1f);      // рамка плашки на шаге-проверке
         const string PracticeLabel = "Тренировка";
         static readonly Color ReticleColor = new Color(0.25f, 0.92f, 1f, 1f);
         static readonly Color ZoneTwo = new Color(0.15f, 1f, 0.40f, 1f);
@@ -64,23 +64,26 @@ namespace Neurotlon.Games.Darts
         Transform flying;
         Vector3 flightStart;
         Vector3 hitPoint;
+        IStrikeSource strikes;
+        LineRenderer circleRing, circleBack;
         LineRenderer reticleRing, reticleBack, twoRing, twoBack, oneRing, oneBack, zeroRing, zeroBack;
         Transform dot, dotBack, dim;
         Material spotlight;
-        bool reticleVisible;
         float lastEmg;
         float endTimer;
         float popupTimer;
         int popupPoints;
+        bool popupShort;
         readonly DartsTutorial dartsTutorial = new DartsTutorial();
         int[] debugScores = new int[0];                            // --debug-score N: только подпись очков на экране, в результат не идёт
-        float repeatTimer;                          // шаг «попади сам» начат заново: «Попробуйте ещё раз» ещё показывается
         GUIStyle nameStyle, scoreStyle, labelStyle, popupStyle;
 
         void Awake()
         {
             debugScores = NeurotlonHud.ParseValues(DartsArgs.TextValue(System.Environment.GetCommandLineArgs(), DartsArgs.DebugScore));
             dim = SpotlightQuad();
+            circleBack = Ring("КругПрицелаОбводка", CircleWidth + ZoneOutline, Ink, 1);
+            circleRing = Ring("КругПрицела", CircleWidth, ReticleColor, 2);
             zeroBack = Ring("ЗонаНольОбводка", ZoneLineWidth + ZoneOutline, Ink, 1);
             zeroRing = Ring("ЗонаНоль", ZoneLineWidth, new Color(ZoneZero.r, ZoneZero.g, ZoneZero.b, 0.98f), 2);
             oneBack = Ring("ЗонаОдинОбводка", ZoneLineWidth + ZoneOutline, Ink, 1);
@@ -100,10 +103,7 @@ namespace Neurotlon.Games.Darts
 
         protected override void OnGameStart()
         {
-            rules = new DartsRules(tuning, () => (float)random.NextDouble());
-            rules.BurstMode = Bridge.BurstSupported;
-            rules.Raised += OnRulesEvent;
-            SetReticleVisible(true);
+            StartRules(false);
         }
 
         // Подсказка обучения стоит слева от мишени (там свободно), чтобы не закрывать её.
@@ -112,32 +112,24 @@ namespace Neurotlon.Games.Darts
             get { return new Rect(Screen.width * 0.03f, Screen.height * 0.34f, Screen.width * 0.28f, 0f); }
         }
 
-        // Обучение: три шага, по одной механике; третий — проверка «попади сам». Условия шагов в DartsTutorial.
+        // Обучение: по шагу на механику, каждый пропускается Enter. Условия шагов в DartsTutorial.
         protected override string[] TutorialSteps()
         {
             return new[]
             {
-                NeurotlonTexts.Focus + ": светлый круг сужается, прицел меньше дрожит",
+                NeurotlonTexts.Focus + ": круг вокруг мишени сужается",
                 Bridge.BurstSupported
-                    ? DartsTutorial.BurstThrowHint + ": дротик полетит в прицел"
-                    : NeurotlonTexts.Tense + " выше линии: дротик полетит в прицел. После броска расслабьте её",
-                AimHint,
+                    ? NeurotlonTexts.TenseSharply + ": дротик полетит в точку прицела"
+                    : NeurotlonTexts.TenseSharply + " выше линии, затем расслабьте",
+                "Теперь резко и сильно: слабый бросок не долетает до мишени",
             };
         }
 
-        // Шаг-проверка не пропускается Enter и длится дольше: нужно два попадания из пяти бросков.
-        protected override bool TutorialStepSkippable(int index) { return index != DartsTutorial.AimStep; }
-
-        protected override float TutorialStepTimeout(int index)
-        {
-            return index == DartsTutorial.AimStep ? AimStepTimeoutSeconds : base.TutorialStepTimeout(index);
-        }
-
-        // Песочница шага: отдельные правила, чистая мишень. Правила не двигаются, пока подсказку читают.
-        // Очки песочницы в результат не идут.
+        // Песочница шага: тренировочные правила, чистая мишень. Правила не двигаются, пока подсказку читают.
         protected override void OnTutorialStepStart(int index)
         {
-            StartSandbox(index);
+            StartRules(true);
+            dartsTutorial.Reset();
         }
 
         // Попытка началась (чтение закончилось или повтор): счётчики условия шага с нуля.
@@ -146,97 +138,113 @@ namespace Neurotlon.Games.Darts
             dartsTutorial.Reset();
         }
 
-        void StartSandbox(int index)
-        {
-            ClearBoard();
-            dartsTutorial.Reset();
-            repeatTimer = 0f;
-            int throws = index == DartsTutorial.AimStep ? DartsHitCounter.Throws : 99;
-            rules = new DartsRules(new DartsTuning { Throws = throws }, () => (float)random.NextDouble());
-            rules.BurstMode = Bridge.BurstSupported;
-            rules.Raised += OnRulesEvent;
-            SetReticleVisible(true);
-        }
-
         protected override bool OnTutorialUpdate(int index, float dt)
         {
-            if (repeatTimer > 0f) repeatTimer -= dt;
-            if (popupTimer > 0f) popupTimer -= dt;
             if (!TutorialInPlay)
             {
-                if (Bridge.BurstSupported) Bridge.DiscardBursts(NeurotlonProtocol.SignalEmg);
-                UpdateVisuals();            // чтение подсказки: только картинка, правила стоят
+                TickPopup(dt);
+                strikes.Poll(dt, false);        // чтение подсказки: рывки выбрасываются, правила стоят
+                UpdateVisuals();
                 return false;
             }
-            float? eeg = Bridge.Value(NeurotlonProtocol.SignalEeg);
-            float? emg = Bridge.Value(NeurotlonProtocol.SignalEmg);
-            if (emg.HasValue) lastEmg = emg.Value;
-            // на шаге про сосредоточение бросков нет: сигнал мышцы не передаём
-            rules.Step(dt, eeg, index == DartsTutorial.FocusStep ? (float?)null : emg);
-            PollBurst(index != DartsTutorial.FocusStep);
-            UpdateVisuals();
-            bool worked = dartsTutorial.Update(index, dt, rules.Concentration);
-            // все броски сделаны, а двух попаданий нет: песочница заново, не дожидаясь таймаута (после показа последнего броска)
-            if (!worked && index == DartsTutorial.AimStep && dartsTutorial.Counter.MustRestart && rules.Phase == DartsPhase.Over)
-            {
-                StartSandbox(index);
-                repeatTimer = RepeatShowSeconds;
-            }
-            return worked;
+            Play(dt, index != DartsTutorial.FocusStep);     // на шаге про сосредоточение бросков нет
+            return dartsTutorial.Update(index, dt, rules.Concentration);
         }
 
-        // Под подсказкой: на шаге-проверке верхняя плашка (имя, точки бросков, попадания), везде нижняя плашка с двумя шкалами.
+        // Под подсказкой: на шагах с бросками верхняя плашка тренировки, везде нижняя плашка с двумя шкалами.
         protected override void DrawTutorial(int index)
+        {
+            DrawPractice(index != DartsTutorial.FocusStep);
+        }
+
+        protected override void OnTutorialEnd()
+        {
+            EndRules();
+        }
+
+        // Проба: обычные броски сколько угодно, на тренировочных правилах (очки в результат не идут).
+        protected override void OnTrialStart()
+        {
+            StartRules(true);
+        }
+
+        protected override void OnTrialUpdate(float dt)
+        {
+            Play(dt, true);
+        }
+
+        protected override void DrawTrial()
+        {
+            DrawPractice(true);
+        }
+
+        protected override void OnTrialEnd()
+        {
+            EndRules();
+        }
+
+        protected override float TrialBannerHeight { get { return TrialBannerAt; } }
+
+        // Новые правила и источник рывков: тренировочные для обучения и пробы, зачётные для игры.
+        void StartRules(bool practice)
+        {
+            ClearBoard();
+            rules = new DartsRules(tuning, () => (float)random.NextDouble(), practice);
+            rules.Raised += OnRulesEvent;
+            strikes = new NeurotlonPeakStrikeSource(Bridge, tuning.StrikeOnLevel, tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg);
+            strikes.Poll(0f, false);            // рывки, сделанные до начала, не считаются
+            endTimer = 0f;
+            UpdateVisuals();                    // кольца и прицел сразу на местах
+        }
+
+        void EndRules()
+        {
+            ClearBoard();
+            rules = null;
+            strikes = null;
+            SetReticleVisible(false);
+            if (heldDart != null) heldDart.gameObject.SetActive(false);
+        }
+
+        // Один кадр с живыми сигналами: прицел, рывок, картинка.
+        void Play(float dt, bool throwsAllowed)
+        {
+            TickPopup(dt);
+            float? emg = Bridge.Value(NeurotlonProtocol.SignalEmg);
+            if (emg.HasValue) lastEmg = emg.Value;
+            rules.Step(dt, Bridge.Value(NeurotlonProtocol.SignalEeg));
+            float? force = strikes.Poll(dt, throwsAllowed && rules.ReadyToThrow);
+            if (force.HasValue) rules.Throw(force.Value);
+            UpdateVisuals();
+        }
+
+        void TickPopup(float dt)
+        {
+            if (popupTimer > 0f) popupTimer -= dt;
+        }
+
+        void DrawPractice(bool withTop)
         {
             float s = Screen.height / 1080f;
             EnsureStyles(s);
             float plaqueW, px;
             PlaqueLayout(s, out px, out plaqueW);
-            if (index == DartsTutorial.AimStep) DrawAimTop(px, plaqueW, s);
-            else if (index == DartsTutorial.ThrowStep) DrawPracticeTop(px, plaqueW, s);
+            if (withTop) DrawPracticeTop(px, plaqueW, s);
             DrawBars(px, plaqueW, s);
             DrawPopup(s);
         }
 
-        // Верхняя плашка тренировки броска: те же квадратики бросков, что в игре, и подпись «Тренировка» вместо очков.
+        // Верхняя плашка тренировки: имя и подпись «Тренировка» вместо счёта (бросков сколько угодно).
         void DrawPracticeTop(float px, float plaqueW, float s)
         {
             var top = new Rect(px, 22f * s, plaqueW, 92f * s);
             Plaque(top, s);
             nameStyle.alignment = TextAnchor.MiddleLeft;
             OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
-            DrawThrowDots(top, s);
             NeurotlonHud.SingleLine(scoreStyle);
             scoreStyle.alignment = TextAnchor.MiddleRight;
             Rect label = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, PracticeLabel, scoreStyle.fontSize, plaqueW * 0.2f);
             OutlinedLabel(label, PracticeLabel, scoreStyle);
-        }
-
-        // Верхняя плашка шага-проверки: как в игре, но вместо очков «Попаданий: n из 2», таймера нет.
-        void DrawAimTop(float px, float plaqueW, float s)
-        {
-            var top = new Rect(px, 22f * s, plaqueW, 92f * s);
-            Plaque(top, s, TestAccent);                 // проверка выглядит иначе, чем тренировка: зелёная рамка плашки
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
-            DrawThrowDots(top, s);
-            string text = DartsHitCounter.Label(dartsTutorial.Counter.Hits);
-            NeurotlonHud.SingleLine(scoreStyle);
-            scoreStyle.alignment = TextAnchor.MiddleRight;
-            Rect hitsRect = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, text, scoreStyle.fontSize, plaqueW * 0.2f);
-            OutlinedLabel(hitsRect, text, scoreStyle);
-            if (repeatTimer > 0f)
-            {
-                DrawNotice(NeurotlonTexts.TutorialRepeat, 0.22f);
-            }
-        }
-
-        protected override void OnTutorialEnd()
-        {
-            ClearBoard();
-            rules = null;
-            SetReticleVisible(false);
-            if (heldDart != null) heldDart.gameObject.SetActive(false);
         }
 
         // Убрать воткнутые и летящие дротики: песочница не должна оставлять следов на мишени.
@@ -251,13 +259,7 @@ namespace Neurotlon.Games.Darts
 
         protected override void OnGameUpdate(float dt)
         {
-            float? eeg = Bridge.Value(NeurotlonProtocol.SignalEeg);
-            float? emg = Bridge.Value(NeurotlonProtocol.SignalEmg);
-            if (emg.HasValue) lastEmg = emg.Value;
-            rules.Step(dt, eeg, emg);
-            PollBurst(true);
-            UpdateVisuals();
-            if (popupTimer > 0f) popupTimer -= dt;
+            Play(dt, true);
             if (rules.Phase == DartsPhase.Over)
             {
                 endTimer += dt;
@@ -265,26 +267,19 @@ namespace Neurotlon.Games.Darts
             }
         }
 
-        // burst: пока игра не готова, события выбрасываются; готова: одно событие запускает бросок.
-        void PollBurst(bool allowed)
-        {
-            if (!Bridge.BurstSupported) return;
-            if (!allowed || !rules.ReadyToThrow) Bridge.DiscardBursts(NeurotlonProtocol.SignalEmg);
-            else if (Bridge.TryTakeBurst(NeurotlonProtocol.SignalEmg)) rules.Fire();
-        }
-
         protected override IList<ResultEntryData> BuildResult()
         {
-            int points = rules.Score;
-            if (Launch.MaxPoints > 0) points = Mathf.Min(points, Launch.MaxPoints);
-            return new List<ResultEntryData> { NeurotlonResult.Completed(Launch.Participants[0].code, points) };
+            return new List<ResultEntryData>
+            {
+                NeurotlonResult.Completed(Launch.Participants[0].code, rules.ResultPoints(Launch.MaxPoints)),
+            };
         }
 
         protected override bool DrawsOwnTimer { get { return true; } }
 
         protected override string FinishedMessage()
         {
-            return rules == null ? base.FinishedMessage() : "Результат: " + rules.Score + " из " + tuning.Throws * 2;
+            return rules == null ? base.FinishedMessage() : "Результат: " + rules.ResultPoints(Launch.MaxPoints) + " из " + tuning.Throws * 2;
         }
 
         // --- экран игрока ---
@@ -335,9 +330,9 @@ namespace Neurotlon.Games.Darts
             Plaque(bottom, s);
             float pad = 40f * s, barW = (plaqueW - pad * 3f) * 0.5f, barH = 22f * s, y = bottom.y + 72f * s;
             DrawBar(new Rect(bottom.x + pad, y, barW, barH), "СОСРЕДОТОЧЕНИЕ", rules != null ? rules.Concentration : 0f, Cyan, -1f, s);
-            bool gripped = lastEmg >= tuning.GripOn;
+            float line = Bridge.BurstSupported ? tuning.MinForce : tuning.StrikeOnLevel;
             DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), "МЫШЦА", lastEmg,
-                gripped ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.75f, 0.2f), Bridge.BurstSupported ? -1f : tuning.GripOn, s);
+                lastEmg >= line ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.75f, 0.2f), line, s);
         }
 
         void DrawPopup(float s)
@@ -350,7 +345,10 @@ namespace Neurotlon.Games.Darts
                 Color c = popupPoints >= 2 ? new Color(0.4f, 1f, 0.5f) : (popupPoints == 1 ? new Color(1f, 0.9f, 0.3f) : new Color(1f, 0.45f, 0.45f));
                 c.a = a;
                 popupStyle.normal.textColor = c;
-                OutlinedLabel(new Rect(w * 0.5f + h * 0.36f, h * 0.5f - 60f * s, w * 0.2f, 120f * s), popupPoints > 0 ? "+" + popupPoints : "мимо", popupStyle);
+                if (popupShort) popupStyle.fontSize = Mathf.RoundToInt(60f * s);      // длинная надпись мельче
+                NeurotlonHud.SingleLine(popupStyle);
+                string text = popupShort ? "не долетел" : (popupPoints > 0 ? "+" + popupPoints : "мимо");
+                OutlinedLabel(new Rect(w * 0.5f + h * 0.36f, h * 0.5f - 60f * s, w * 0.2f, 120f * s), text, popupStyle);
             }
         }
 
@@ -368,30 +366,50 @@ namespace Neurotlon.Games.Darts
             if (sounds != null) sounds.Play(e);
             if (CurrentStage == Stage.Tutorial) dartsTutorial.NoteEvent(e);
             if (e.Kind == DartsEventKind.Throw) BeginFlight();
-            else if (e.Kind == DartsEventKind.Hit) OnLanded(e.Points);
+            else if (e.Kind == DartsEventKind.Hit) OnLanded(e);
         }
 
         void BeginFlight()
         {
-            hitPoint = board.position + board.right * rules.HitX + board.up * rules.HitZ;
+            hitPoint = BoardPoint(rules.HitX, rules.HitZ);
+            if (new Vector2(rules.HitX, rules.HitZ).magnitude > tuning.BoardRadius) hitPoint += board.forward * WallDepth;
             flightStart = HeldPosition();
             flying = Instantiate(dartTemplate, flightStart, Quaternion.identity, transform);
             flying.gameObject.SetActive(true);
         }
 
-        void OnLanded(int points)
+        void OnLanded(DartsEvent e)
         {
             if (flying != null)
             {
-                float tilt = ((float)random.NextDouble() - 0.5f) * 10f;
-                float tiltUp = ((float)random.NextDouble() - 0.5f) * 10f;
-                flying.position = hitPoint + board.forward * EmbedDepth;     // острие чуть входит в мишень
-                flying.rotation = Quaternion.LookRotation(board.forward, Vector3.up) * Quaternion.Euler(tiltUp, tilt, 0f);
-                stuck.Add(flying);
+                if (e.Short) Destroy(flying.gameObject);        // недолетевший дротик упал и в мишени не остаётся
+                else
+                {
+                    float tilt = ((float)random.NextDouble() - 0.5f) * 10f;
+                    float tiltUp = ((float)random.NextDouble() - 0.5f) * 10f;
+                    flying.position = hitPoint + board.forward * EmbedDepth;     // острие чуть входит в мишень
+                    flying.rotation = Quaternion.LookRotation(board.forward, Vector3.up) * Quaternion.Euler(tiltUp, tilt, 0f);
+                    stuck.Add(flying);
+                }
                 flying = null;
             }
-            popupPoints = points;
+            popupPoints = e.Points;
+            popupShort = e.Short;
             popupTimer = PopupSeconds;
+        }
+
+        Vector3 BoardPoint(float x, float z)
+        {
+            return board.position + board.right * x + board.up * z;
+        }
+
+        // Где кончается полёт: в мишени, а у слабого броска перед ней и ниже.
+        Vector3 FlightEnd()
+        {
+            if (!rules.ShortThrow) return hitPoint + board.forward * EmbedDepth;
+            Vector3 end = Vector3.Lerp(flightStart, hitPoint, rules.Reach);
+            end.y = board.position.y - DropDepth;
+            return end;
         }
 
         Vector3 HeldPosition()
@@ -401,10 +419,12 @@ namespace Neurotlon.Games.Darts
 
         void UpdateVisuals()
         {
-            Vector3 aim = board.position + board.right * rules.AimX + board.up * rules.AimZ;
+            Vector3 aim = BoardPoint(rules.AimX, rules.AimZ);
             bool aiming = rules.Phase == DartsPhase.Aiming;
             SetReticleVisible(rules.Phase != DartsPhase.Over);
-            UpdateReticle(aim);
+            // после рывка прицел стоит там, куда направлен бросок
+            bool thrown = rules.Phase == DartsPhase.Flying || rules.Phase == DartsPhase.Showing;
+            UpdateReticle(thrown ? BoardPoint(rules.HitX, rules.HitZ) : aim);
             if (heldDart != null) heldDart.gameObject.SetActive(aiming);
             if (aiming && heldDart != null)
             {
@@ -415,7 +435,7 @@ namespace Neurotlon.Games.Darts
             if (rules.Phase == DartsPhase.Flying && flying != null)
             {
                 float t = rules.Progress;
-                Vector3 end = hitPoint + board.forward * EmbedDepth;
+                Vector3 end = FlightEnd();
                 Vector3 mid = (flightStart + end) * 0.5f + Vector3.up * ArcHeight;
                 flying.position = Bezier(flightStart, mid, end, t);
                 Vector3 dir = Bezier(flightStart, mid, end, Mathf.Min(1f, t + 0.02f)) - flying.position;
@@ -436,7 +456,9 @@ namespace Neurotlon.Games.Darts
             Vector3 p = aim + toCamera * 2f;
             Vector3 zoneCenter = board.position + toCamera * 0.8f;
             Face(dim, zoneCenter, DimRadius);
-            spotlight.SetFloat("_Radius", rules.Amplitude);       // светлый круг = текущий разброс прицела
+            spotlight.SetFloat("_Radius", rules.Radius);          // светлый круг = окружность прицела
+            SetCircle(circleBack, zoneCenter + toCamera * 0.1f, r, u, rules.Radius);
+            SetCircle(circleRing, zoneCenter + toCamera * 0.3f, r, u, rules.Radius);
             SetCircle(zeroBack, zoneCenter, r, u, EdgeRadius);
             SetCircle(zeroRing, zoneCenter + toCamera * 0.2f, r, u, EdgeRadius);
             SetCircle(oneBack, zoneCenter, r, u, tuning.OnePointRadius);
@@ -459,8 +481,8 @@ namespace Neurotlon.Games.Darts
         void SetReticleVisible(bool visible)
         {
             if (dot == null) return;
-            reticleVisible = visible;
             reticleRing.enabled = reticleBack.enabled = visible;
+            circleRing.enabled = circleBack.enabled = visible;
             oneRing.enabled = twoRing.enabled = oneBack.enabled = twoBack.enabled = zeroRing.enabled = zeroBack.enabled = visible;
             dim.gameObject.SetActive(visible);
             dot.gameObject.SetActive(visible);
@@ -570,13 +592,8 @@ namespace Neurotlon.Games.Darts
         // Латунная плашка с тёмной вставкой: единый вид всех панелей экрана.
         static void Plaque(Rect area, float s)
         {
-            Plaque(area, s, Brass);
-        }
-
-        static void Plaque(Rect area, float s, Color edge)
-        {
             float b = Mathf.Max(3f, 4f * s);
-            GUI.color = edge;
+            GUI.color = Brass;
             GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = PlaqueFill;
             GUI.DrawTexture(new Rect(area.x + b, area.y + b, area.width - 2f * b, area.height - 2f * b), Texture2D.whiteTexture);
@@ -607,7 +624,7 @@ namespace Neurotlon.Games.Darts
             GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.DrawTexture(new Rect(area.x, area.y, area.width * Mathf.Clamp01(value), area.height), Texture2D.whiteTexture);
-            if (threshold >= 0f)        // линия порога: выше неё мышца считается напряжённой и бросок идёт
+            if (threshold >= 0f)        // линия порога: рывок слабее неё не долетает или не засчитывается
             {
                 GUI.color = Color.white;
                 GUI.DrawTexture(new Rect(area.x + area.width * threshold - 3f * s, area.y - 8f * s, 6f * s, area.height + 16f * s), Texture2D.whiteTexture);

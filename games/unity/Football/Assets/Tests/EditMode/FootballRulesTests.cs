@@ -1,390 +1,389 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 
 namespace Neurotlon.Games.Football.Tests
 {
     public class FootballRulesTests
     {
-        const float Dt = 0.01f;
+        const float Dt = 0.02f;
 
-        static FootballTuning Tuning(DribbleMode mode)
+        // Руление «по заданию»: тест сам ставит положение мяча.
+        sealed class Placed : ISteering
         {
-            var t = new FootballTuning();
-            t.Dribble = mode;
-            return t;
+            public float Next;
+            public float Step(float x, float dt, Muscles muscles) { return Next; }
         }
 
-        static void Run(IElement e, Func<float> eeg, Func<float, float?> emg, float maxSeconds = 90f)
+        // Пройти змейку, держа мяч у конуса i на положении sides[i] (по X).
+        static SnakeElement Snake(FootballTuning t, params float[] sides)
         {
-            float time = 0f;
-            while (!e.Finished && time < maxSeconds)
+            var steering = new Placed();
+            var snake = new SnakeElement(t, steering);
+            while (!snake.Finished)
             {
-                e.Step(Dt, eeg(), emg(time));
-                time += Dt;
+                int cone = 0;
+                while (cone < t.ConeY.Length - 1 && snake.Y > t.ConeY[cone] + 0.8f) cone++;
+                steering.Next = sides[Math.Min(cone, sides.Length - 1)];
+                snake.Step(Dt, default(Muscles), null);
             }
+            return snake;
         }
 
-        // ---------- змейка ----------
+        static int KeeperlessGoals(FootballTuning t, params float[] forces)
+        {
+            t.KeeperEnabled = false;
+            var gates = new GatesElement(t);
+            foreach (float force in forces) Kick(gates, force);
+            return gates.Points;
+        }
+
+        // Ударить, когда элемент готов, и дождаться конца полёта.
+        static void Kick(GatesElement gates, float force)
+        {
+            for (int i = 0; i < 1000 && !gates.ReadyForStrike && !gates.Finished; i++) gates.Step(Dt, default(Muscles), null);
+            gates.Step(Dt, default(Muscles), force);
+            for (int i = 0; i < 1000 && gates.Phase == GatesElement.PhaseKind.Flying && !gates.Finished; i++) gates.Step(Dt, default(Muscles), null);
+        }
+
+        // Момент удара, при котором манекен окажется в положении offsetPhase (доля периода), когда мяч долетит.
+        static float ClockFor(FootballTuning t, float force, float offsetPhase)
+        {
+            float speed = Shot.Plan(t, force, 0f).Speed;
+            float period = 4f * t.EffectiveKeeperAmplitude / t.KeeperSpeed;
+            return period * (1f + offsetPhase) - t.KeeperDistance / speed;
+        }
+
+        // --- змейка: счёт ---
 
         [Test]
-        public void LevelDribbleWeavingThroughTheConesIsClean()
+        public void AlternatingSidesScoreEveryCone()
         {
-            var t = Tuning(DribbleMode.Level);
-            var snake = new SnakeElement(t);
-            // нужный X в каждый момент берём из пути: напряжение, дающее это положение
-            Run(snake, () => 0.5f, time =>
-            {
-                float y = t.StartY + t.ForwardSpeed * time;
-                float x = SnakePath.DesiredX(t, y);
-                return x / (2f * t.LateralMax) + 0.5f;
-            });
-            Assert.IsTrue(snake.Finished);
-            Assert.LessOrEqual(snake.Touches, 1);
+            Assert.AreEqual(5, Snake(new FootballTuning(), -0.7f, 0.7f, -0.7f, 0.7f, -0.7f).Points);
+        }
+
+        [Test]
+        public void TheFirstConeMayBePassedOnEitherSide()
+        {
+            Assert.AreEqual(5, Snake(new FootballTuning(), 0.7f, -0.7f, 0.7f, -0.7f, 0.7f).Points);
+        }
+
+        [Test]
+        public void TheSameSideAsThePreviousConeGivesNothingButBecomesTheReference()
+        {
+            var snake = Snake(new FootballTuning(), -0.7f, -0.7f, 0.7f, -0.7f, 0.7f);
+            Assert.AreEqual(ConeMark.Lost, snake.MarkOf(1));
+            Assert.AreEqual(ConeMark.Scored, snake.MarkOf(2));
+            Assert.AreEqual(4, snake.Points);
+        }
+
+        [Test]
+        public void GoingAlongOneSideScoresOnlyTheFirstCone()
+        {
+            Assert.AreEqual(1, Snake(new FootballTuning(), -0.7f).Points);
+        }
+
+        [Test]
+        public void AKnockedConeGivesNothingButItsSideCounts()
+        {
+            var snake = Snake(new FootballTuning(), -0.7f, 0.1f, -0.7f, 0.7f, -0.7f);
+            Assert.AreEqual(ConeMark.Lost, snake.MarkOf(1));
+            Assert.AreEqual(ConeMark.Scored, snake.MarkOf(2));
+            Assert.AreEqual(4, snake.Points);
+        }
+
+        [Test]
+        public void EveryKnockedConeIsReportedOnce()
+        {
+            var t = new FootballTuning();
+            var snake = new SnakeElement(t, new Placed());
+            var touched = new List<int>();
+            snake.Raised += e => { if (e.Kind == FootballEventKind.Touch) touched.Add(e.Points); };
+            while (!snake.Finished) snake.Step(Dt, default(Muscles), null);
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 4 }, touched);
+            Assert.AreEqual(0, snake.Points);
+        }
+
+        [Test]
+        public void ConesNotReachedByTheTimeLimitAreZero()
+        {
+            var t = new FootballTuning { SnakeSeconds = 7f };            // мяч успевает пройти два конуса из пяти
+            var snake = Snake(t, -0.7f, 0.7f, -0.7f, 0.7f, -0.7f);
             Assert.AreEqual(2, snake.Points);
+            Assert.AreEqual(ConeMark.Pending, snake.MarkOf(2));
         }
 
         [Test]
-        public void LevelDribbleStraightThroughTheMiddleTouchesEveryCone()
-        {
-            var snake = new SnakeElement(Tuning(DribbleMode.Level));
-            Run(snake, () => 0.5f, time => 0.5f);                  // мышца в середине диапазона: мяч по линии конусов
-            Assert.IsTrue(snake.Finished);
-            Assert.AreEqual(5, snake.Touches);
-            Assert.AreEqual(1, snake.Points);
-        }
-
-        [Test]
-        public void ThrottleDribbleSlowIsCleanAndFastTouchesCones()
-        {
-            var slow = new SnakeElement(Tuning(DribbleMode.Throttle));
-            Run(slow, () => 0.5f, time => 0.0f);
-            Assert.IsTrue(slow.Finished);
-            Assert.LessOrEqual(slow.Touches, 1, "медленно мяч идёт по змейке");
-            var fast = new SnakeElement(Tuning(DribbleMode.Throttle));
-            Run(fast, () => 0.5f, time => 1.0f);
-            Assert.IsTrue(fast.Finished);
-            Assert.GreaterOrEqual(fast.Touches, 2, "на полной скорости мяч уходит к конусам");
-        }
-
-        [Test]
-        public void RhythmDribbleOnTheBeatFinishesAndWithoutTapsDoesNot()
-        {
-            var t = Tuning(DribbleMode.Rhythm);
-            var good = new SnakeElement(t);
-            Run(good, () => 0.5f, time =>
-            {
-                float phase = time % t.RhythmBeatSeconds;
-                return phase < 0.2f ? 0.9f : 0.05f;               // короткий импульс в начале каждого такта
-            });
-            Assert.IsTrue(good.Finished);
-            Assert.Greater(good.Points, 0);
-            var idle = new SnakeElement(t);
-            Run(idle, () => 0.5f, time => 0.05f, t.ElementSeconds + 5f);
-            Assert.IsTrue(idle.Finished);
-            Assert.AreEqual(0, idle.Points, "без касаний мяч стоит: элемент не выполнен");
-        }
-
-        // ---------- передача и удар: три попытки ----------
-
-        // Мышца: полторы секунды расслаблена, полторы напряжена — ровно одна попытка за период.
-        static float? Pulse(float time)
-        {
-            return time % 3f < 1.5f ? 0f : 0.9f;
-        }
-
-        [Test]
-        public void PassWithFullConcentrationHitsEveryHoleAndScoresTwo()
-        {
-            var pass = new PassElement(new FootballTuning(), () => 0.3f);
-            Run(pass, () => 1f, Pulse);
-            Assert.IsTrue(pass.Finished);
-            Assert.AreEqual(3, pass.AttemptCount);
-            for (int i = 0; i < 3; i++) Assert.AreEqual(2, pass.AttemptResult(i), "попытка " + i);
-            Assert.AreEqual(2, pass.Points);
-            Assert.Greater(pass.Accuracy, 0.6f);
-        }
-
-        [Test]
-        public void PassWithoutConcentrationOftenMissesButNeverBreaks()
-        {
-            int total = 0;
-            for (int i = 0; i < 20; i++)
-            {
-                float seed = 0.05f * i;
-                var pass = new PassElement(new FootballTuning(), () => seed);
-                Run(pass, () => 0f, Pulse);
-                Assert.IsTrue(pass.Finished);
-                Assert.That(pass.Points, Is.InRange(0, 2));
-                total += pass.Points;
-            }
-            Assert.Less(total, 20 * 2, "без сосредоточения идеально попасть каждый раз нельзя");
-        }
-
-        [Test]
-        public void PassHolesAreThreeDifferentPlacesOnADiagonal()
+        public void TheBallRollsForwardAtAConstantSpeed()
         {
             var t = new FootballTuning();
-            var seen = new System.Collections.Generic.HashSet<string>();
-            for (int i = 0; i < t.Attempts; i++) seen.Add(Math.Sign(t.PassX(i)) + ":" + Math.Sign(t.PassZ(i)));
-            Assert.AreEqual(3, seen.Count);
-            for (int i = 0; i < t.Attempts; i++)
+            var snake = new SnakeElement(t, new TwoSensorSteering(t));
+            for (int i = 0; i < 100; i++) snake.Step(Dt, new Muscles(1f, 0f), null);
+            Assert.AreEqual(t.StartY + 2f * t.ForwardSpeed, snake.Y, 1e-3f);
+        }
+
+        // --- два режима управления ---
+
+        [Test]
+        public void WithTwoSensorsTheFirstSteersLeftAndTheSecondRight()
+        {
+            var t = new FootballTuning();
+            var steering = new TwoSensorSteering(t);
+            Assert.Less(steering.Step(0f, 0.5f, new Muscles(1f, 0f)), -0.3f);
+            Assert.Greater(steering.Step(0f, 0.5f, new Muscles(0f, 1f)), 0.3f);
+            Assert.AreEqual(0.4f, steering.Step(0.4f, 0.5f, new Muscles(0.05f, 0.08f)), 1e-6f, "расслабленные мышцы не рулят");
+            Assert.AreEqual(0.4f, steering.Step(0.4f, 0.5f, new Muscles(null, null)), 1e-6f);
+        }
+
+        [Test]
+        public void WithOneSensorRelaxingLeadsLeftAndTensingRight()
+        {
+            var t = new FootballTuning();
+            var steering = new OneSensorSteering(t);
+            float x = 0f;
+            for (int i = 0; i < 200; i++) x = steering.Step(x, Dt, new Muscles(0f));
+            Assert.AreEqual(-t.LateralMax, x, 1e-3f);
+            for (int i = 0; i < 200; i++) x = steering.Step(x, Dt, new Muscles(1f));
+            Assert.AreEqual(t.LateralMax, x, 1e-3f);
+            Assert.AreEqual(x, steering.Step(x, Dt, new Muscles(null)), 1e-6f, "нет сигнала: мяч не рулится");
+        }
+
+        [Test]
+        public void TheBallStaysInsideTheCorridor()
+        {
+            var t = new FootballTuning();
+            var snake = new SnakeElement(t, new TwoSensorSteering(t));
+            for (int i = 0; i < 300; i++) snake.Step(Dt, new Muscles(0f, 1f), null);
+            Assert.AreEqual(t.LateralMax, snake.X, 1e-4f);
+        }
+
+        [Test]
+        public void BothSteeringModesCanPassAllCones()
+        {
+            foreach (var mode in new[] { SensorMode.One, SensorMode.Two })
             {
-                Assert.Less(Math.Abs(t.PassX(i)) + t.TarpHoleRadius, t.GoalHalfWidth, "отверстие внутри ворот по ширине");
-                Assert.Less(Math.Abs(t.PassZ(i)) + t.TarpHoleRadius, t.GoalHeight * 0.5f, "отверстие внутри ворот по высоте");
-            }
-        }
-
-        [Test]
-        public void ElementDoesNotFinishAfterTheFirstAttemptAndNeedsARelaxedLegForTheNext()
-        {
-            var pass = new PassElement(new FootballTuning(), () => 0.3f);
-            for (float time = 0f; time < 0.3f; time += Dt) pass.Step(Dt, 1f, 0f);
-            for (float time = 0f; time < 0.2f; time += Dt) pass.Step(Dt, 1f, 0.9f);
-            Assert.AreEqual(AimedElement.PhaseKind.Flying, pass.Phase);
-            for (float time = 0f; time < 1.0f; time += Dt) pass.Step(Dt, 1f, 0.9f);        // полёт кончился, мышца всё ещё напряжена
-            Assert.IsFalse(pass.Finished);
-            Assert.AreEqual(1, pass.Attempt);
-            for (float time = 0f; time < 2f; time += Dt) pass.Step(Dt, 1f, 0.9f);
-            Assert.AreEqual(AimedElement.PhaseKind.Aiming, pass.Phase, "новая попытка только после расслабления мышцы");
-        }
-
-        [Test]
-        public void ElementPointsFollowTheSumOfThreeAttempts()
-        {
-            Assert.AreEqual(2, AimedElement.PointsFromSum(6, 3));
-            Assert.AreEqual(2, AimedElement.PointsFromSum(5, 3));
-            Assert.AreEqual(1, AimedElement.PointsFromSum(4, 3));
-            Assert.AreEqual(1, AimedElement.PointsFromSum(2, 3));
-            Assert.AreEqual(0, AimedElement.PointsFromSum(1, 3));
-            Assert.AreEqual(0, AimedElement.PointsFromSum(0, 3));
-        }
-
-        [Test]
-        public void PassScoresTwoInsideTheHoleOneInTheGoalAndZeroOutside()
-        {
-            var t = new FootballTuning();
-            float tx = t.PassX(0), tz = t.PassZ(0);
-            Assert.AreEqual(2, PassElement.PointsAt(t, tx, tz, tx, tz));
-            Assert.AreEqual(2, PassElement.PointsAt(t, tx + t.PassHoleRadius * 0.9f, tz, tx, tz));
-            Assert.AreEqual(1, PassElement.PointsAt(t, 0.80f, 0.33f, tx, tz), "в ворота, но мимо отверстия");
-            Assert.AreEqual(0, PassElement.PointsAt(t, t.GoalHalfWidth + 0.3f, 0f, tx, tz));
-            Assert.AreEqual(0, PassElement.PointsAt(t, 0f, t.GoalHeight, tx, tz));
-        }
-
-        [Test]
-        public void AnyHoleOfTheTarpLetsTheBallThrough()
-        {
-            var t = new FootballTuning();
-            for (int i = 0; i < t.TarpHoleX.Length; i++) Assert.IsTrue(t.InAnyHole(t.TarpHoleX[i], t.TarpHoleZ[i]));
-            Assert.IsFalse(t.InAnyHole(0.80f, 0.33f), "в верхнем правом углу отверстия нет");
-            Assert.IsFalse(t.InAnyHole(-0.80f, -0.33f), "в нижнем левом углу отверстия нет");
-        }
-
-        [Test]
-        public void HittingThePostOrTheCrossbarScoresNothingAndIsTold()
-        {
-            var t = new FootballTuning();
-            float tx = t.PassX(0), tz = t.PassZ(0);
-            Assert.AreEqual(FootballTuning.FrameContact.Post, t.FrameAt(t.GoalHalfWidth, 0f));
-            Assert.AreEqual(FootballTuning.FrameContact.Post, t.FrameAt(-t.GoalHalfWidth - 0.1f, 0.2f));
-            Assert.AreEqual(FootballTuning.FrameContact.Crossbar, t.FrameAt(0.3f, t.GoalHeight * 0.5f));
-            Assert.AreEqual(FootballTuning.FrameContact.None, t.FrameAt(0f, 0f), "чехол — не рама");
-            Assert.AreEqual(FootballTuning.FrameContact.None, t.FrameAt(t.GoalHalfWidth + 0.6f, 0f), "далеко от штанги — чистый промах");
-            Assert.AreEqual(0, PassElement.PointsAt(t, t.GoalHalfWidth, 0f, tx, tz), "по штанге — ноль");
-            Assert.AreEqual(0, PassElement.PointsAt(t, 0.3f, t.GoalHeight * 0.5f, tx, tz), "по перекладине — ноль");
-        }
-
-        [Test]
-        public void TheNetHasARoofAndASlopingBackSoBallsFromAboveStayOutside()
-        {
-            var t = new FootballTuning();
-            Assert.AreEqual(-1f, t.NetTopHeight(-0.1f), "перед воротами сетки нет");
-            Assert.AreEqual(t.GoalHeight, t.NetTopHeight(t.GoalDepthTop * 0.5f), 1e-4f, "над проёмом крыша на высоте перекладины");
-            Assert.AreEqual(t.GoalHeight * 0.5f, t.NetTopHeight((t.GoalDepthTop + t.GoalDepthBottom) * 0.5f), 1e-4f, "задняя стенка наклонная");
-            Assert.AreEqual(0f, t.NetTopHeight(t.GoalDepthBottom + 0.5f), 1e-4f, "за воротами сетки нет");
-            Assert.AreEqual(t.GoalDepthBottom, t.NetBackDepth(0f), 1e-4f);
-            Assert.AreEqual(t.GoalDepthTop, t.NetBackDepth(t.GoalHeight), 1e-4f);
-        }
-
-        [Test]
-        public void KickIsOnlyFiredAfterTheLegWasRelaxed()
-        {
-            var kick = new KickElement(new FootballTuning(), () => 0.3f);
-            for (float time = 0f; time < 2f; time += Dt) kick.Step(Dt, 1f, 0.9f);     // мышца напряжена с самого начала
-            Assert.AreEqual(AimedElement.PhaseKind.Aiming, kick.Phase);
-            for (float time = 0f; time < 0.2f; time += Dt) kick.Step(Dt, 1f, 0.0f);
-            for (float time = 0f; time < 0.2f; time += Dt) kick.Step(Dt, 1f, 0.9f);
-            Assert.AreEqual(AimedElement.PhaseKind.Flying, kick.Phase);
-        }
-
-        [Test]
-        public void KickRingsGiveTwoInTheCentreOneOnTheBoardAndZeroOutside()
-        {
-            var t = new FootballTuning();
-            Assert.AreEqual(2, KickElement.PointsAt(t, 0f, 0f));
-            Assert.AreEqual(2, KickElement.PointsAt(t, t.TargetInnerRadius * 0.9f, 0f));
-            Assert.AreEqual(1, KickElement.PointsAt(t, t.TargetInnerRadius * 1.1f, 0f));
-            Assert.AreEqual(1, KickElement.PointsAt(t, 0f, -t.TargetRadius * 0.95f));
-            Assert.AreEqual(0, KickElement.PointsAt(t, t.TargetRadius * 1.05f, 0f));
-        }
-
-        [Test]
-        public void KickWithFullConcentrationHitsTheCentreThreeTimes()
-        {
-            var kick = new KickElement(new FootballTuning(), () => 0.3f);
-            Run(kick, () => 1f, Pulse);
-            Assert.IsTrue(kick.Finished);
-            for (int i = 0; i < 3; i++) Assert.AreEqual(2, kick.AttemptResult(i), "попытка " + i);
-            Assert.AreEqual(2, kick.Points);
-        }
-
-        // ---------- остановка ----------
-
-        [Test]
-        public void StopWithModerateBrakingEndsInsideTheZone()
-        {
-            var stop = new StopElement(new FootballTuning());
-            Run(stop, () => 0.5f, time => 0.30f);                 // нужное торможение подобрано по параметрам
-            Assert.IsTrue(stop.Finished);
-            Assert.AreEqual(2, stop.Points);
-        }
-
-        [Test]
-        public void StopWithoutBrakingOvershootsAndFullBrakingFallsShort()
-        {
-            var free = new StopElement(new FootballTuning());
-            Run(free, () => 0.5f, time => 0.0f);
-            Assert.AreEqual(0, free.Points);
-            var hard = new StopElement(new FootballTuning());
-            Run(hard, () => 0.5f, time => 1.0f);
-            Assert.AreEqual(0, hard.Points);
-        }
-
-        [Test]
-        public void AnUnbrakedBallStopsInTheNetBehindTheZoneInsteadOfRollingOnForever()
-        {
-            var t = new FootballTuning();
-            var stop = new StopElement(t);
-            float time = 0f;
-            while (!stop.Finished && time < 30f)
-            {
-                stop.Step(Dt, 0.5f, 0f);
-                time += Dt;
-            }
-            Assert.IsTrue(stop.Finished);
-            Assert.IsTrue(stop.HitNet);
-            Assert.Greater(stop.ImpactSpeed, 1f, "скорость удара о сетку запоминается для анимации прогиба");
-            Assert.AreEqual(0, stop.Points);
-            Assert.AreEqual(t.StopNetDistance - t.BallRadius, stop.Distance, 1e-3f);
-            Assert.Less(time, 4f, "раньше мяч катился около 9 секунд");
-            Assert.Greater(t.StopNetDistance, t.StopZoneDistance + t.StopZoneHalf * 2f, "сетка стоит за зоной, а не в ней");
-        }
-
-        [Test]
-        public void StopPredictionMatchesWhereTheBallRealiyStops()
-        {
-            var t = new FootballTuning();
-            var stop = new StopElement(t);
-            stop.Step(Dt, 0.5f, 0.3f);
-            float predicted = stop.PredictedStop;
-            Run(stop, () => 0.5f, time => 0.30f);
-            Assert.AreEqual(predicted, stop.Distance, 0.15f);
-        }
-
-        // ---------- вся игра ----------
-
-        [Test]
-        public void ATutorialSandboxRunsASnakeToTheFirstConeAndOneKick()
-        {
-            var tuning = new FootballTuning().CopyForTutorial(1, 1);
-            var rules = new FootballRules(tuning, () => 0.3f, new[] { 0, 3 });
-            var demo = new FootballDemo(true, tuning);
-            for (float time = 0f; !rules.Over && time < 120f; time += 0.01f)
-            {
-                float eeg, emg;
-                demo.Step(0.01f);
-                demo.Signals(rules, out eeg, out emg);
-                rules.Step(0.01f, eeg, emg);
-            }
-            Assert.IsTrue(rules.Over, "песочница заканчивается");
-            Assert.AreEqual(2, rules.Count);
-            Assert.GreaterOrEqual(rules.PointsOf(1), 1, "удар по мишени засчитан");
-            Assert.AreEqual(1, tuning.ConeY.Length, "в песочнице один конус");
-            Assert.AreEqual(1, tuning.Attempts, "в песочнице одна попытка");
-        }
-
-        [Test]
-        public void TutorialCopyKeepsTheFirstConesOfTheRealFieldAndLeavesTheOriginal()
-        {
-            var real = new FootballTuning();
-            var copy = real.CopyForTutorial(2, 5);
-            CollectionAssert.AreEqual(new[] { real.ConeY[0], real.ConeY[1] }, copy.ConeY);
-            Assert.AreEqual(5, copy.Attempts);
-            Assert.AreEqual(5, real.ConeY.Length, "настоящее поле не тронуто");
-            Assert.AreEqual(3, real.Attempts);
-            Assert.GreaterOrEqual(copy.ElementSeconds, FootballTutorial.CheckTimeoutSeconds, "элемент не кончается раньше таймаута шага");
-        }
-
-        [Test]
-        public void ATutorialKickThatMissesTheBoardDoesNotPass()
-        {
-            var tuning = new FootballTuning().CopyForTutorial(1, 1);
-            var rules = new FootballRules(tuning, () => 0.3f, new[] { 3 });
-            var demo = new FootballDemo(false, tuning);
-            for (float time = 0f; !rules.Over && time < 60f; time += 0.01f)
-            {
-                float eeg, emg;
-                demo.Step(0.01f);
-                demo.Signals(rules, out eeg, out emg);
-                rules.Step(0.01f, eeg, 0.9f);               // мышца напряжена сразу, без концентрации
-            }
-            Assert.LessOrEqual(rules.PointsOf(0), 2);
-        }
-
-        [Test]
-        public void FullRunScoresAtMostTenAndEndsAfterFourElements()
-        {
-            var t = Tuning(DribbleMode.Level);
-            var rules = new FootballRules(t, () => 0.3f);
-            int started = 1, finished = 0;                     // первый элемент стартует в конструкторе, до подписки
-            bool over = false;
-            rules.Raised += e =>
-            {
-                if (e.Kind == FootballEventKind.ElementStarted) started++;
-                if (e.Kind == FootballEventKind.ElementFinished) finished++;
-                if (e.Kind == FootballEventKind.GameOver) over = true;
-            };
-            float time = 0f, elementTime = 0f;
-            int lastIndex = 0;
-            while (!rules.Over && time < 400f)
-            {
-                if (rules.CurrentIndex != lastIndex) { lastIndex = rules.CurrentIndex; elementTime = 0f; }
-                float? emg;
-                switch (rules.CurrentIndex)
+                var t = new FootballTuning();
+                var snake = new SnakeElement(t, Steering.Create(mode, t));
+                while (!snake.Finished)
                 {
-                    case 0: emg = SnakePath.DesiredX(t, t.StartY + t.ForwardSpeed * elementTime) / (2f * t.LateralMax) + 0.5f; break;
-                    case 2: emg = 0.30f; break;
-                    default: emg = Pulse(elementTime); break;                // передача и удар: расслабить, потом напрячь, три раза
+                    int cone = 0;
+                    while (cone < t.ConeY.Length - 1 && snake.Y > t.ConeY[cone] + 0.4f) cone++;
+                    float target = cone % 2 == 0 ? -0.7f : 0.7f;
+                    Muscles muscles = mode == SensorMode.One
+                        ? new Muscles(target / (2f * t.LateralMax) + 0.5f)
+                        : new Muscles(snake.X > target + 0.05f ? 1f : 0f, snake.X < target - 0.05f ? 1f : 0f);
+                    snake.Step(Dt, muscles, null);
                 }
-                rules.Step(Dt, 1f, emg);
-                time += Dt;
-                elementTime += Dt;
+                Assert.AreEqual(5, snake.Points, "режим " + mode);
             }
-            Assert.IsTrue(rules.Over);
-            Assert.IsTrue(over);
-            Assert.AreEqual(4, started);
-            Assert.AreEqual(4, finished);
-            Assert.AreEqual(8, rules.ElementPoints, "все четыре элемента выполнены чисто");
-            Assert.LessOrEqual(rules.Score, 10);
-            Assert.GreaterOrEqual(rules.Score, 9);
         }
 
         [Test]
-        public void ScoreIsNeverAboveTheLimit()
+        public void TheModeFollowsTheSignalsOfTheBridge()
         {
-            var rules = new FootballRules(new FootballTuning(), () => 0.3f);
-            rules.MaxPoints = 7;
-            Assert.LessOrEqual(rules.Score, 7);
+            Func<string, string> two = name => name.StartsWith("emg_") ? "connected" : null;
+            Func<string, string> one = name => name == "emg" ? "connected" : null;
+            Func<string, string> half = name => name == "emg_left" ? "connected" : null;
+            var none = new string[0];
+            Assert.AreEqual(SensorMode.Two, SensorSetup.Detect(two, none));
+            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(one, none));
+            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(half, none));
+            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(two, new[] { "--sensors", "1" }));
+            Assert.AreEqual(SensorMode.Two, SensorSetup.Detect(one, new[] { "--sensors", "2" }));
+            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(one, new[] { "--sensors", "x" }));
+            CollectionAssert.AreEqual(new[] { "emg_left", "emg_right" }, SensorSetup.Signals(SensorMode.Two));
+            CollectionAssert.AreEqual(new[] { "emg" }, SensorSetup.Signals(SensorMode.One));
+        }
+
+        // --- удар ---
+
+        [Test]
+        public void AWeakKickDoesNotRollUpToTheKeeper()
+        {
+            var t = new FootballTuning();
+            foreach (float force in new[] { 0f, 0.1f, t.MinForce - 0.01f })
+            {
+                var shot = Shot.Plan(t, force, 0f);
+                Assert.AreEqual(ShotOutcome.Short, shot.Outcome, "сила " + force);
+                Assert.Less(shot.Distance, t.KeeperDistance);
+            }
+        }
+
+        [Test]
+        public void AWeakKickSpendsTheBallAndScoresNothing()
+        {
+            var t = new FootballTuning { KeeperEnabled = false };
+            var gates = new GatesElement(t);
+            Kick(gates, 0.1f);
+            Assert.AreEqual(1, gates.BallsTaken);
+            Assert.AreEqual(ShotOutcome.Short, gates.OutcomeOf(0));
+            Assert.AreEqual(0, gates.Points);
+        }
+
+        [Test]
+        public void AStrongerKickIsFasterAndReachesTheGoalSooner()
+        {
+            var t = new FootballTuning { KeeperEnabled = false };
+            var soft = Shot.Plan(t, t.MinForce, 0f);
+            var hard = Shot.Plan(t, 1f, 0f);
+            Assert.AreEqual(ShotOutcome.Goal, soft.Outcome);
+            Assert.AreEqual(t.MinShotSpeed, soft.Speed, 1e-4f);
+            Assert.AreEqual(t.MaxShotSpeed, hard.Speed, 1e-4f);
+            Assert.Less(hard.Duration, soft.Duration);
+            Assert.Greater(soft.Distance, Shot.Plan(t, t.MinForce - 0.01f, 0f).Distance);
+        }
+
+        // --- манекен ---
+
+        [Test]
+        public void TheKeeperWalksEvenlyWithinItsAmplitude()
+        {
+            var t = new FootballTuning();
+            float amplitude = t.EffectiveKeeperAmplitude;
+            float previous = KeeperPath.OffsetAt(0f, amplitude, t.KeeperSpeed), lowest = 0f, highest = 0f;
+            int turns = 0;
+            Assert.AreEqual(0f, previous, 1e-5f);
+            for (int i = 1; i <= 2000; i++)
+            {
+                float offset = KeeperPath.OffsetAt(i * 0.01f, amplitude, t.KeeperSpeed);
+                float step = Math.Abs(offset - previous);
+                Assert.LessOrEqual(Math.Abs(offset), amplitude + 1e-4f);
+                Assert.LessOrEqual(step, t.KeeperSpeed * 0.01f + 1e-4f);
+                if (step < t.KeeperSpeed * 0.01f - 1e-4f) turns++;               // медленнее только шаг, на котором разворот
+                lowest = Math.Min(lowest, offset);
+                highest = Math.Max(highest, offset);
+                previous = offset;
+            }
+            Assert.LessOrEqual(turns, 8);
+            Assert.AreEqual(-amplitude, lowest, 0.01f);
+            Assert.AreEqual(amplitude, highest, 0.01f);
+        }
+
+        [Test]
+        public void TheKeeperIsNarrowEnoughAndStaysBetweenThePosts()
+        {
+            var t = new FootballTuning { KeeperWidth = 3f, KeeperAmplitude = 5f };
+            Assert.LessOrEqual(t.EffectiveKeeperWidth, 0.4f * 2f * t.GoalHalfWidth + 1e-5f);
+            Assert.LessOrEqual(t.EffectiveKeeperAmplitude + t.EffectiveKeeperWidth * 0.5f, t.GoalHalfWidth + 1e-5f);
+        }
+
+        [Test]
+        public void ABallThatHitsTheKeeperIsNotAGoal()
+        {
+            var t = new FootballTuning();
+            var shot = Shot.Plan(t, 0.8f, ClockFor(t, 0.8f, 0f));                 // манекен в середине
+            Assert.AreEqual(ShotOutcome.Saved, shot.Outcome);
+            Assert.AreEqual(t.KeeperDistance, shot.Distance, 1e-4f);
+            Assert.Less(shot.Distance, t.ShotDistance);
+        }
+
+        [Test]
+        public void ABallPastTheKeeperIsAGoal()
+        {
+            var t = new FootballTuning();
+            foreach (float phase in new[] { 0.25f, 0.75f })                       // манекен у края
+                Assert.AreEqual(ShotOutcome.Goal, Shot.Plan(t, 0.8f, ClockFor(t, 0.8f, phase)).Outcome);
+        }
+
+        [Test]
+        public void ASavedBallRaisesSavedAndScoresNothing()
+        {
+            var t = new FootballTuning { KeeperSpeed = 0f };                      // стоит в середине
+            var gates = new GatesElement(t);
+            var kinds = new List<FootballEventKind>();
+            gates.Raised += e => kinds.Add(e.Kind);
+            Kick(gates, 0.8f);
+            CollectionAssert.Contains(kinds, FootballEventKind.Saved);
+            CollectionAssert.DoesNotContain(kinds, FootballEventKind.Goal);
+            Assert.AreEqual(0, gates.Points);
+        }
+
+        // --- мячи, время, результат ---
+
+        [Test]
+        public void ThreeBallsAndTheElementIsOver()
+        {
+            var t = new FootballTuning();
+            Assert.AreEqual(3, KeeperlessGoals(t, 0.9f, 0.9f, 0.9f));
+            var gates = new GatesElement(t);
+            Kick(gates, 0.9f);
+            Kick(gates, 0.1f);
+            Assert.IsFalse(gates.Finished);
+            Kick(gates, 0.9f);
+            Assert.IsTrue(gates.Finished);
+            Kick(gates, 0.9f);
+            Assert.AreEqual(3, gates.BallsTaken);
+            Assert.AreEqual(2, gates.Points);
+        }
+
+        [Test]
+        public void AKickDuringTheFlightOrThePauseIsIgnored()
+        {
+            var gates = new GatesElement(new FootballTuning());
+            gates.Step(Dt, default(Muscles), 0.9f);
+            int kicks = 0;
+            gates.Raised += e => { if (e.Kind == FootballEventKind.Kick) kicks++; };
+            for (int i = 0; i < 20; i++) gates.Step(Dt, default(Muscles), 0.9f);
+            Assert.AreEqual(0, kicks);
+            Assert.IsFalse(gates.ReadyForStrike);
+        }
+
+        [Test]
+        public void EachElementHasItsOwnNinetySeconds()
+        {
+            var t = new FootballTuning();
+            Assert.AreEqual(90f, new SnakeElement(t, new Placed()).TimeLeft);
+            var gates = new GatesElement(t);
+            for (int i = 0; i < 899; i++) gates.Step(0.1f, default(Muscles), null);
+            Assert.IsFalse(gates.Finished);
+            for (int i = 0; i < 3; i++) gates.Step(0.1f, default(Muscles), null);
+            Assert.IsTrue(gates.Finished);
+            Assert.AreEqual(0, gates.Points);
+        }
+
+        [Test]
+        public void AnElementNeverShowsMoreThanTheTimeLeftForTheWholeGame()
+        {
+            var rules = new FootballRules(new FootballTuning(), new Placed());
+            Assert.AreEqual(90f, rules.ElementTimeLeft(180f));
+            Assert.AreEqual(40f, rules.ElementTimeLeft(40f));
+            Assert.AreEqual(0f, rules.ElementTimeLeft(-1f));
+        }
+
+        [Test]
+        public void TheResultIsSnakePlusGates()
+        {
+            var t = new FootballTuning { KeeperEnabled = false };
+            var steering = new Placed();
+            var rules = new FootballRules(t, steering);
+            while (rules.Current is SnakeElement)
+            {
+                var snake = (SnakeElement)rules.Current;
+                int cone = 0;
+                while (cone < t.ConeY.Length - 1 && snake.Y > t.ConeY[cone] + 0.8f) cone++;
+                steering.Next = cone % 2 == 0 ? -0.7f : 0.7f;
+                rules.Step(Dt, default(Muscles), null);
+            }
+            Assert.AreEqual(5, rules.SnakePoints);
+            for (int i = 0; i < 2000 && !rules.Over; i++) rules.Step(Dt, default(Muscles), rules.Current.ReadyForStrike ? 0.9f : (float?)null);
+            Assert.IsTrue(rules.Over);
+            Assert.AreEqual(3, rules.GatePoints);
+            Assert.AreEqual(8, rules.Score);
+            var entry = rules.ResultFor("NT01");
+            Assert.AreEqual(8, entry.points);
+            Assert.AreEqual(NeurotlonProtocol.OutcomeCompleted, entry.outcome);
+            rules.MaxPoints = 6;
+            Assert.AreEqual(6, rules.ResultFor("NT01").points);
+        }
+
+        [Test]
+        public void PointsOfAnUnfinishedElementAreKeptWhenTheGameTimeRunsOut()
+        {
+            var steering = new Placed { Next = -0.7f };
+            var rules = new FootballRules(new FootballTuning(), steering);
+            for (int i = 0; i < 250; i++) rules.Step(Dt, default(Muscles), null);          // 5 с: первый конус позади
+            Assert.AreEqual(1, rules.Score);
+            Assert.AreEqual(0, rules.GatePoints);
         }
     }
 }

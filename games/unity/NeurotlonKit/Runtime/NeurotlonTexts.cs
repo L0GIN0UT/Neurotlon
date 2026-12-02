@@ -12,11 +12,26 @@ namespace Neurotlon
         public const string TenseThenRelax = "Напрягите мышцу с датчиком, затем расслабьте";
         public const string RelaxBeforeNext = "Расслабьте мышцу с датчиком, чтобы подготовить следующий раз";
         public const string Focus = "Сосредоточьтесь";
+        public const string TenseSharply = "Резко напрягите мышцу с датчиком";      // бросок и удар по рывку
+
+        // Два датчика (футбол): какой ведёт в какую сторону.
+        public const string Sensor1Left = "Датчик 1 (влево)";
+        public const string Sensor2Right = "Датчик 2 (вправо)";
+
+        // Проба возможностей после обучения.
+        public const string TrialTitle = "ПРОБА: очки не идут";
+        public const string TrialEndHint = "Enter: закончить пробу";
 
         public const string TutorialDone = "Готово";
         public const string TestTitle = "ПРОВЕРКА";
         public const string TutorialRepeat = "Попробуйте ещё раз";
         public const string CallVolunteer = "Позовите волонтёра";
+
+        public static string TrialTimeLeft(float seconds)
+        {
+            int whole = (int)System.Math.Ceiling(System.Math.Max(0f, seconds));
+            return "Осталось " + (whole / 60) + ":" + (whole % 60).ToString("00");
+        }
 
         public static string TutorialCounter(int step, int count)
         {

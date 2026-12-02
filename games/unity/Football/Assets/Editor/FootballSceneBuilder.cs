@@ -37,22 +37,22 @@ namespace Neurotlon.Games.Football.Editor
             var conePhysics = MakePhysicsMaterial("ConePhysics", FootballCone.GrassFriction, FootballCone.ConeBounciness);
             foreach (var cone in cones) AddConePhysics(cone, conePhysics);
             Place("Goal", "MiniGoal.fbx", FootballLayout.GoalMouth, Quaternion.Euler(0f, -90f, 0f));      // проём смотрит в −X
-            Transform tarpTransform = Place("GoalTarp", "GoalTarp.fbx", FootballLayout.GoalMouth, Quaternion.Euler(0f, -90f, 0f));
-            var tarp = tarpTransform.gameObject.AddComponent<FootballTarp>();
             Transform netTransform = Place("GoalNet", "GoalNet.fbx", FootballLayout.GoalMouth, Quaternion.Euler(0f, -90f, 0f));
             var goalNet = netTransform.gameObject.AddComponent<FootballNet>();
-            Transform stopNetTransform = Place("StopNet", "StopNet.fbx", FootballLayout.StopNet, Quaternion.Euler(0f, 90f, 0f));    // ловит мяч за зоной остановки: мяч катится в −X, сетка лицом к +X
-            var stopNet = stopNetTransform.gameObject.AddComponent<FootballNet>();
-            var stopNetSettings = new SerializedObject(stopNet);
-            stopNetSettings.FindProperty("bottomEdgeFree").boolValue = true;
-            stopNetSettings.ApplyModifiedPropertiesWithoutUndo();
-            Place("Target", "TargetPanel.fbx", FootballLayout.TargetBase, Quaternion.Euler(0f, 180f, 0f)); // лицо смотрит в −Z
+            var keeper = FootballKeeper.Build(tuning, new KeeperMaterials
+            {
+                Shirt = mats["FB_KeeperShirt"],
+                Shorts = mats["FB_KeeperShorts"],
+                Shield = mats["FB_KeeperShield"],
+                Skin = mats["FB_KeeperSkin"],
+                Rail = mats["FB_KeeperRail"],
+            });
             BuildDecor(mats);
             BuildSky(mats);
             Camera camera = BuildCamera();
             BuildLight();
             BuildPostProcessing();
-            BuildGame(camera, ball, cones, mats, tarp, goalNet, stopNet);
+            BuildGame(camera, ball, cones, goalNet, keeper);
 
             if (!AssetDatabase.IsValidFolder("Assets/Scenes")) AssetDatabase.CreateFolder("Assets", "Scenes");
             EditorSceneManager.SaveScene(scene, "Assets/Scenes/Football.unity");
@@ -72,9 +72,6 @@ namespace Neurotlon.Games.Football.Editor
             Tex("cone_albedo.png", false, TextureWrapMode.Repeat, 8, true);
             Tex("cone_normal.png", true, TextureWrapMode.Repeat, 8, false);
             Tex("net.png", false, TextureWrapMode.Repeat, 4, true);
-            Tex("target_rings.png", false, TextureWrapMode.Clamp, 8, true);
-            Tex("goal_tarp.png", false, TextureWrapMode.Clamp, 8, true);
-            Tex("stop_net.png", false, TextureWrapMode.Repeat, 8, true);
             Tex("logo.png", false, TextureWrapMode.Clamp, 8, true);
             var hdr = AssetImporter.GetAtPath(ArtDir + "orlando_stadium_2k.hdr") as TextureImporter;
             if (hdr != null)
@@ -135,10 +132,10 @@ namespace Neurotlon.Games.Football.Editor
             return m;
         }
 
-        // Материал с вырезом по альфе: отверстия чехла и круг мишени.
-        static Material Cutout(string name, Texture2D map, float smooth, bool doubleSided, Color? tint = null)
+        // Материал с вырезом по альфе: логотип на щитках.
+        static Material Cutout(string name, Texture2D map, float smooth, bool doubleSided)
         {
-            var m = Lit(name, tint.HasValue ? tint.Value : Color.white, smooth, 0f, map);
+            var m = Lit(name, Color.white, smooth, 0f, map);
             m.SetFloat("_AlphaClip", 1f);
             m.SetFloat("_Cutoff", 0.5f);
             m.SetFloat("_Cull", doubleSided ? 0f : 2f);
@@ -157,7 +154,6 @@ namespace Neurotlon.Games.Football.Editor
             d["FB_ConeBase"] = Lit("FB_ConeBase", Lin(0.93f, 0.21f, 0.02f), 0.4f, 0f);
             d["FB_GoalTube"] = Lit("FB_GoalTube", Lin(0.93f, 0.93f, 0.94f), 0.6f, 0.15f);
             d["FB_Rubber"] = Lit("FB_Rubber", Lin(0.03f, 0.03f, 0.03f), 0.2f, 0f);
-            d["FB_Rubber2"] = d["FB_Rubber"];
             var net = Lit("FB_Net", Color.white, 0.2f, 0f, T("net.png"));
             net.SetFloat("_Cull", 0f);                                           // сетка видна с обеих сторон
             net.SetFloat("_AlphaClip", 1f);
@@ -166,38 +162,18 @@ namespace Neurotlon.Games.Football.Editor
             net.renderQueue = 2450;
             EditorUtility.SetDirty(net);
             d["FB_Net"] = net;
-            d["FB_TargetFace"] = Cutout("FB_TargetFace", T("target_rings.png"), 0.4f, false);
-            d["FB_GoalTarp"] = Cutout("FB_GoalTarp", T("goal_tarp.png"), 0.45f, true);
-            d["FB_StopPole"] = Lit("FB_StopPole", Lin(0.10f, 0.11f, 0.12f), 0.5f, 0.7f);
-            d["FB_StopNet"] = Cutout("FB_StopNet", T("stop_net.png"), 0.2f, true, Lin(0.95f, 0.50f, 0.08f));
-            d["FB_TargetBoard"] = Lit("FB_TargetBoard", Lin(0.08f, 0.08f, 0.09f), 0.2f, 0f);
-            d["FB_TargetMetal"] = Lit("FB_TargetMetal", Lin(0.16f, 0.17f, 0.19f), 0.55f, 0.7f);
-            d["FB_Bolt"] = Lit("FB_Bolt", Lin(0.55f, 0.56f, 0.58f), 0.65f, 0.9f);
+            d["FB_KeeperShirt"] = Lit("FB_KeeperShirt", KeeperMaterials.ShirtColor, 0.35f, 0f);
+            d["FB_KeeperShorts"] = Lit("FB_KeeperShorts", KeeperMaterials.ShortsColor, 0.35f, 0f);
+            d["FB_KeeperShield"] = Lit("FB_KeeperShield", KeeperMaterials.ShieldColor, 0.35f, 0f);
+            d["FB_KeeperSkin"] = Lit("FB_KeeperSkin", KeeperMaterials.SkinColor, 0.3f, 0f);
+            d["FB_KeeperRail"] = Lit("FB_KeeperRail", KeeperMaterials.RailColor, 0.5f, 0.6f);
             d["Line"] = Lit("Line", Lin(0.93f, 0.93f, 0.92f), 0.1f, 0f);
-            d["LineYellow"] = Lit("LineYellow", Lin(1.0f, 0.78f, 0.08f), 0.1f, 0f);
             d["Flag"] = Lit("Flag", Lin(1.0f, 0.78f, 0.05f), 0.2f, 0f);
             d["FB_BoardText"] = Cutout("FB_BoardText", T("logo.png"), 0.1f, true);
             d["FlagPole"] = Lit("FlagPole", Lin(0.95f, 0.95f, 0.95f), 0.5f, 0f);
             d["BoardBlue"] = Lit("BoardBlue", Lin(0.05f, 0.20f, 0.58f), 0.35f, 0f);
             d["BoardWhite"] = Lit("BoardWhite", Lin(0.92f, 0.92f, 0.94f), 0.35f, 0f);
             d["BoardPost"] = Lit("BoardPost", Lin(0.12f, 0.13f, 0.15f), 0.5f, 0.5f);
-            // материал прицела: прозрачный, без освещения
-            string rp = MatDir + "Reticle.mat";
-            var reticle = AssetDatabase.LoadAssetAtPath<Material>(rp);
-            if (reticle == null)
-            {
-                reticle = new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit"));
-                AssetDatabase.CreateAsset(reticle, rp);
-            }
-            reticle.SetFloat("_Surface", 1f);
-            reticle.SetFloat("_Blend", 0f);
-            reticle.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            reticle.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            reticle.SetFloat("_ZWrite", 0f);
-            reticle.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            reticle.renderQueue = 3100;
-            EditorUtility.SetDirty(reticle);
-            d["Reticle"] = reticle;
             // трава
             string gp = MatDir + "ShellGrass.mat";
             var grass = AssetDatabase.LoadAssetAtPath<Material>(gp);
@@ -225,13 +201,13 @@ namespace Neurotlon.Games.Football.Editor
 
         static void ImportModels(Dictionary<string, Material> mats)
         {
-            foreach (string model in new[] { "FootBall", "TrainingCone", "MiniGoal", "GoalTarp", "GoalNet", "StopNet", "TargetPanel" })
+            foreach (string model in new[] { "FootBall", "TrainingCone", "MiniGoal", "GoalNet" })
             {
                 string path = ArtDir + model + ".fbx";
                 var importer = AssetImporter.GetAtPath(path) as ModelImporter;
                 if (importer == null) continue;
                 importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
-                importer.isReadable = model == "GoalTarp" || model == "GoalNet" || model == "StopNet" || model == "TrainingCone";                    // чехол прогибается в игре: вершины должны быть доступны
+                importer.isReadable = model == "GoalNet" || model == "TrainingCone";                    // сетка прогибается в игре: вершины должны быть доступны
                 importer.SaveAndReimport();
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 var names = new HashSet<string>();
@@ -338,13 +314,7 @@ namespace Neurotlon.Games.Football.Editor
             Line(root, "Право", hw, -hh, hw, hh, 0.14f, mats["Line"]);
             Line(root, "Верх", hw, hh, -hw, hh, 0.14f, mats["Line"]);
             Line(root, "Лево", -hw, hh, -hw, -hh, 0.14f, mats["Line"]);
-            var z = FootballLayout.ZoneCentre;
-            float s = FootballLayout.ZoneSize / 2f;
-            Line(root, "Зона1", z.x - s, z.z - s, z.x + s, z.z - s, 0.14f, mats["LineYellow"]);
-            Line(root, "Зона2", z.x + s, z.z - s, z.x + s, z.z + s, 0.14f, mats["LineYellow"]);
-            Line(root, "Зона3", z.x + s, z.z + s, z.x - s, z.z + s, 0.14f, mats["LineYellow"]);
-            Line(root, "Зона4", z.x - s, z.z + s, z.x - s, z.z - s, 0.14f, mats["LineYellow"]);
-            foreach (var p in new[] { FootballLayout.SnakeBall, FootballLayout.PassBall, FootballLayout.StopBall, FootballLayout.KickBall })
+            foreach (var p in new[] { FootballLayout.SnakeBall, FootballLayout.GateBall })
             {
                 Line(root, "Метка", p.x - 0.3f, p.z - 0.3f, p.x + 0.3f, p.z + 0.3f, 0.07f, mats["Line"]);
                 Line(root, "Метка", p.x - 0.3f, p.z + 0.3f, p.x + 0.3f, p.z - 0.3f, 0.07f, mats["Line"]);
@@ -524,7 +494,7 @@ namespace Neurotlon.Games.Football.Editor
 
         // ---------- игра ----------
 
-        static void BuildGame(Camera camera, Transform ball, List<Transform> cones, Dictionary<string, Material> mats, FootballTarp tarp, FootballNet goalNet, FootballNet stopNet)
+        static void BuildGame(Camera camera, Transform ball, List<Transform> cones, FootballNet goalNet, FootballKeeper keeper)
         {
             var go = new GameObject("FootballGame");
             var source = go.AddComponent<AudioSource>();
@@ -535,15 +505,14 @@ namespace Neurotlon.Games.Football.Editor
             var game = go.AddComponent<FootballGame>();
             var recorder = go.AddComponent<FootballRecorder>();
             Set(sounds, "source", source);
-            foreach (var n in new[] { "kick", "touch", "good", "soft", "miss", "tick", "end", "tarp", "net", "ground", "post", "target" })
+            foreach (var n in new[] { "kick", "touch", "good", "soft", "miss", "tick", "end", "net", "ground" })
                 Set(sounds, n, AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/" + n + ".wav"));
+            Set(sounds, "keeper", AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/tarp.wav"));
             Set(game, "ball", ball);
             Set(game, "viewCamera", camera);
             Set(game, "sounds", sounds);
-            Set(game, "tarp", tarp);
             Set(game, "goalNet", goalNet);
-            Set(game, "stopNet", stopNet);
-            Set(game, "reticleMaterial", mats["Reticle"]);
+            Set(game, "keeper", keeper);
             var so = new SerializedObject(game);
             var arr = so.FindProperty("cones");
             arr.arraySize = cones.Count;

@@ -54,19 +54,6 @@ namespace Neurotlon.Games.Football.Tests
         }
 
         [Test]
-        public void AFreeBottomEdgeLetsTheNetMoveNearTheGround()
-        {
-            // сетка 3 × 3 вершины, y растёт вверх; нижняя строка — y = 0
-            var positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(2, 0, 0), new Vector3(0, 1, 0), new Vector3(1, 1, 0), new Vector3(2, 1, 0), new Vector3(0, 2, 0), new Vector3(1, 2, 0), new Vector3(2, 2, 0) };
-            var triangles = new[] { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7 };
-            var pinned = FootballNet.ComputeFreedom(triangles, positions, false);
-            var freeBottom = FootballNet.ComputeFreedom(triangles, positions, true);
-            Assert.AreEqual(0f, pinned[1], 1e-5f, "обычная сетка: нижний край пристёгнут");
-            Assert.Greater(freeBottom[1], pinned[1], "занавес: нижний край свободен");
-            Assert.AreEqual(0f, freeBottom[7], 1e-5f, "верхний край по-прежнему закреплён");
-        }
-
-        [Test]
         public void MoreHopsFromTheEdgeMeansMoreFreedom()
         {
             // две клетки: прямоугольник 3 × 3 вершины, центр дальше всего от края

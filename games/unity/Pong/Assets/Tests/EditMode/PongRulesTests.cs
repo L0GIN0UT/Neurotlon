@@ -8,9 +8,9 @@ namespace Neurotlon.Games.Pong.Tests
     {
         const float Dt = 0.01f;
 
-        static PongRules NewRules(float random = 0.5f, Side firstServer = Side.Left)
+        static PongRules NewRules(float random = 0.5f, Side firstServer = Side.Left, int setPoints = 5, int sets = 1)
         {
-            return new PongRules(new PongTuning(), () => random, firstServer);
+            return new PongRules(new PongTuning { SetPoints = setPoints, Sets = sets }, () => random, firstServer);
         }
 
         // Шагает, пока не наступит нужная фаза (или не кончится время).
@@ -25,11 +25,30 @@ namespace Neurotlon.Games.Pong.Tests
             for (float t = 0f; t < seconds && r.Phase != PongPhase.Over; t += Dt) r.Step(Dt, r.BallZ, r.BallZ);
         }
 
-        // Левая ракетка стоит по центру и отбивает, правая далеко от мяча и пропускает.
-        static void RunOnePointForLeft(PongRules r)
+        // Один розыгрыш: ракетка winner идёт за мячом, ракетка соперника далеко и пропускает.
+        static void Point(PongRules r, Side winner)
         {
-            int before = r.ScoreLeft;
-            RunUntil(r, () => r.ScoreLeft > before || r.Phase == PongPhase.Over, () => r.BallZ, () => 99f);
+            int before = r.TotalOf(winner);
+            RunUntil(r, () => r.TotalOf(winner) > before || r.Phase == PongPhase.Over,
+                () => winner == Side.Left ? r.BallZ : 99f, () => winner == Side.Right ? r.BallZ : 99f);
+        }
+
+        static void Points(PongRules r, Side winner, int count)
+        {
+            for (int i = 0; i < count; i++) Point(r, winner);
+        }
+
+        static float SpeedOf(PongRules r)
+        {
+            return (float)Math.Sqrt(r.VelX * r.VelX + r.VelZ * r.VelZ);
+        }
+
+        [Test]
+        public void DefaultMatchIsOneSetToFive()
+        {
+            var tuning = new PongTuning();
+            Assert.AreEqual(5, tuning.SetPoints);
+            Assert.AreEqual(1, tuning.Sets);
         }
 
         [Test]
@@ -56,21 +75,118 @@ namespace Neurotlon.Games.Pong.Tests
         public void MissGivesPointToOpponent()
         {
             var r = NewRules();
-            RunOnePointForLeft(r);
+            Point(r, Side.Left);
             Assert.AreEqual(1, r.ScoreLeft);
             Assert.AreEqual(0, r.ScoreRight);
             Assert.AreEqual(PongPhase.PointPause, r.Phase);
         }
 
         [Test]
-        public void FirstToTargetScoreWins()
+        public void RelaxedPaddleIsAtThePlayersLeftEdgeAndTenseAtTheRight()
+        {
+            // левый игрок смотрит вдоль +X: его правая сторона -Z; у правого игрока +Z
+            Assert.Greater(PongRules.PaddleZ(Side.Left, 0f, 0.6f), 0f);
+            Assert.Less(PongRules.PaddleZ(Side.Left, 1f, 0.6f), 0f);
+            Assert.Less(PongRules.PaddleZ(Side.Right, 0f, 0.6f), 0f);
+            Assert.Greater(PongRules.PaddleZ(Side.Right, 1f, 0.6f), 0f);
+            Assert.AreEqual(0f, PongRules.PaddleZ(Side.Left, 0.5f, 0.6f), 0.0001f);
+        }
+
+        [Test]
+        public void FirstToSetPointsWinsTheSingleSetMatch()
         {
             var r = NewRules();
-            for (int i = 0; i < 40 && r.Phase != PongPhase.Over; i++) RunOnePointForLeft(r);
+            Points(r, Side.Left, 5);
             Assert.AreEqual(PongPhase.Over, r.Phase);
             Assert.AreEqual(Side.Left, r.Winner);
-            Assert.AreEqual(11, r.ScoreLeft);
+            Assert.AreEqual(5, r.ScoreLeft);
             Assert.AreEqual(0, r.ScoreRight);
+            Assert.AreEqual(1, r.SetsLeft);
+        }
+
+        [Test]
+        public void SetLengthIsConfigurable()
+        {
+            var r = NewRules(setPoints: 7);
+            Points(r, Side.Right, 6);
+            Assert.AreNotEqual(PongPhase.Over, r.Phase);
+            Point(r, Side.Right);
+            Assert.AreEqual(Side.Right, r.Winner);
+        }
+
+        [Test]
+        public void DecidingBallAtFourAllWinsTheSetWithoutTwoPointLead()
+        {
+            var r = NewRules();
+            int announced = 0;
+            r.Raised += e => { if (e.Kind == PongEventKind.DecidingBall) announced++; };
+            Points(r, Side.Left, 4);
+            Points(r, Side.Right, 3);
+            Assert.IsFalse(r.DecidingBall);
+            Point(r, Side.Right);
+            Assert.IsTrue(r.DecidingBall);
+            RunUntil(r, () => r.Phase == PongPhase.Rally, () => 0f, () => 0f);
+            Assert.IsTrue(r.DecidingBall);
+            Assert.AreEqual(1, announced);
+            Point(r, Side.Right);
+            Assert.AreEqual(PongPhase.Over, r.Phase);
+            Assert.AreEqual(Side.Right, r.Winner);
+            Assert.AreEqual(5, r.ScoreRight);
+            Assert.AreEqual(4, r.ScoreLeft);
+            Assert.IsFalse(r.DecidingBall);
+        }
+
+        [Test]
+        public void WonSetIsAnnouncedAndTheNextOneStartsAfterThePause()
+        {
+            var r = NewRules(sets: 3);
+            var events = new List<PongEventKind>();
+            r.Raised += e => events.Add(e.Kind);
+            Points(r, Side.Left, 5);
+            Assert.AreEqual(PongPhase.SetPause, r.Phase);
+            Assert.IsNull(r.Winner);
+            Assert.AreEqual(Side.Left, r.LastSetWinner);
+            Assert.AreEqual(1, r.SetNumber);
+            Assert.AreEqual(5, r.ScoreLeft, "во время объявления виден счёт сыгранного сета");
+            CollectionAssert.Contains(events, PongEventKind.SetWon);
+            for (float t = 0f; t < 2.9f; t += Dt) r.Step(Dt, 0f, 0f);
+            Assert.AreEqual(PongPhase.SetPause, r.Phase);
+            for (float t = 0f; t < 0.2f; t += Dt) r.Step(Dt, 0f, 0f);
+            Assert.AreEqual(PongPhase.Serving, r.Phase);
+            Assert.AreEqual(2, r.SetNumber);
+            Assert.AreEqual(0, r.ScoreLeft + r.ScoreRight);
+            Assert.AreEqual(1, r.SetsLeft);
+            Assert.AreEqual(5, r.TotalLeft);
+        }
+
+        [Test]
+        public void ThreeSetMatchEndsEarlyAtTwoSetWins()
+        {
+            var r = NewRules(sets: 3);
+            Points(r, Side.Right, 5);
+            Points(r, Side.Right, 5);
+            Assert.AreEqual(PongPhase.Over, r.Phase);
+            Assert.AreEqual(Side.Right, r.Winner);
+            Assert.AreEqual(2, r.SetsRight);
+            Assert.AreEqual(2, r.SetNumber);
+            Assert.AreEqual(10, r.TotalRight);
+        }
+
+        [Test]
+        public void ThreeSetMatchIsDecidedByTheThirdSet()
+        {
+            var r = NewRules(sets: 3);
+            Points(r, Side.Left, 5);
+            Points(r, Side.Right, 5);
+            Assert.AreNotEqual(PongPhase.Over, r.Phase);
+            Points(r, Side.Right, 2);
+            Points(r, Side.Left, 5);
+            Assert.AreEqual(PongPhase.Over, r.Phase);
+            Assert.AreEqual(Side.Left, r.Winner);
+            Assert.AreEqual(2, r.SetsLeft);
+            Assert.AreEqual(1, r.SetsRight);
+            Assert.AreEqual(10, r.TotalLeft);
+            Assert.AreEqual(7, r.TotalRight);
         }
 
         [Test]
@@ -79,36 +195,31 @@ namespace Neurotlon.Games.Pong.Tests
             var r = NewRules();
             var servers = new List<Side> { r.Server };   // первая подача началась в конструкторе
             r.Raised += e => { if (e.Kind == PongEventKind.Serve) servers.Add(e.Side); };
-            for (int i = 0; i < 4; i++) RunOnePointForLeft(r);
+            Points(r, Side.Left, 4);
+            RunUntil(r, () => servers.Count >= 5, () => 0f, () => 0f);
             // подачи: до очков 0, 1 — левый; 2, 3 — правый; дальше снова левый
-            Assert.AreEqual(Side.Left, servers[0]);
-            Assert.AreEqual(Side.Left, servers[1]);
-            Assert.AreEqual(Side.Right, servers[2]);
-            Assert.AreEqual(Side.Right, servers[3]);
+            CollectionAssert.AreEqual(new[] { Side.Left, Side.Left, Side.Right, Side.Right, Side.Left }, servers);
         }
 
         [Test]
-        public void TimeExpiredWithLeadEndsTheGameForTheLeader()
+        public void ServeCountContinuesAcrossSets()
         {
-            var r = NewRules();
-            RunOnePointForLeft(r);
-            r.TimeExpired();
-            Assert.AreEqual(PongPhase.Over, r.Phase);
-            Assert.AreEqual(Side.Left, r.Winner);
-            Assert.IsFalse(r.Overtime);
+            var r = NewRules(sets: 3);
+            Points(r, Side.Left, 5);
+            RunUntil(r, () => r.Phase == PongPhase.Serving, () => 0f, () => 0f);
+            Assert.AreEqual(Side.Left, r.Server, "после 5 очков матча идёт третья пара подач: левый");
+            Point(r, Side.Left);
+            RunUntil(r, () => r.Phase == PongPhase.Serving, () => 0f, () => 0f);
+            Assert.AreEqual(Side.Right, r.Server);
         }
 
         [Test]
-        public void TimeExpiredWithTieStartsGoldenBallAndNextPointDecides()
+        public void ThereIsNoTimeLimit()
         {
             var r = NewRules();
-            r.TimeExpired();
-            Assert.IsTrue(r.Overtime);
+            Track(r, 600f);
             Assert.AreNotEqual(PongPhase.Over, r.Phase);
             Assert.IsNull(r.Winner);
-            RunOnePointForLeft(r);
-            Assert.AreEqual(PongPhase.Over, r.Phase);
-            Assert.AreEqual(Side.Left, r.Winner);
         }
 
         [Test]
@@ -116,7 +227,7 @@ namespace Neurotlon.Games.Pong.Tests
         {
             var r = NewRules(1f);   // подача под углом
             float limit = r.Tuning.HalfWidth;
-            for (float t = 0f; t < 8f; t += Dt)
+            for (float t = 0f; t < 60f; t += Dt)
             {
                 r.Step(Dt, r.BallZ, r.BallZ);
                 Assert.LessOrEqual(Math.Abs(r.BallZ), limit);
@@ -124,25 +235,56 @@ namespace Neurotlon.Games.Pong.Tests
         }
 
         [Test]
-        public void SpeedStaysWithinMaxInNormalPlay()
+        public void BallSpeedsUpWithEveryHit()
         {
             var r = NewRules();
-            for (float t = 0f; t < 30f; t += Dt)
+            var speeds = new List<float>();
+            r.Raised += e => { if (e.Kind == PongEventKind.PaddleHit) speeds.Add(SpeedOf(r)); };
+            Track(r, 10f);
+            Assert.Greater(speeds.Count, 3);
+            for (int i = 1; i < 4; i++) Assert.Greater(speeds[i], speeds[i - 1]);
+        }
+
+        [Test]
+        public void SpeedStaysWithinMaxBeforeTheRallyDragsOn()
+        {
+            var r = NewRules();
+            for (float t = 0f; t < 15f; t += Dt)
             {
                 r.Step(Dt, r.BallZ, r.BallZ);
-                float speed = (float)Math.Sqrt(r.VelX * r.VelX + r.VelZ * r.VelZ);
-                Assert.LessOrEqual(speed, r.Tuning.MaxSpeed + 0.001f);
+                Assert.LessOrEqual(SpeedOf(r), r.Tuning.MaxSpeed + 0.001f);
             }
         }
 
         [Test]
-        public void GoldenBallSpeedGrowsSoThePointAlwaysEnds()
+        public void LongRallyByTimeGrowsAboveMaxSpeed()
+        {
+            var tuning = new PongTuning { LongRallyHits = 100000 };
+            var r = new PongRules(tuning, () => 0.5f);
+            Track(r, 40f);
+            Assert.Greater(SpeedOf(r), tuning.MaxSpeed);
+            float before = SpeedOf(r);
+            Track(r, 10f);
+            Assert.Greater(SpeedOf(r), before);
+        }
+
+        [Test]
+        public void LongRallyByHitsGrowsAboveMaxSpeed()
+        {
+            var tuning = new PongTuning { LongRallySeconds = 100000f };
+            var r = new PongRules(tuning, () => 0.5f);
+            Track(r, 40f);
+            Assert.Greater(SpeedOf(r), tuning.MaxSpeed);
+        }
+
+        [Test]
+        public void NextRallyStartsAtNormalSpeedAgain()
         {
             var r = NewRules();
-            r.TimeExpired();
-            Track(r, 8f);
-            float speed = (float)Math.Sqrt(r.VelX * r.VelX + r.VelZ * r.VelZ);
-            Assert.Greater(speed, r.Tuning.MaxSpeed, "в золотом мяче скорость выше обычного максимума");
+            Track(r, 40f);
+            Point(r, Side.Left);
+            RunUntil(r, () => r.Phase == PongPhase.Rally, () => 0f, () => 0f);
+            Assert.AreEqual(r.Tuning.StartSpeed, SpeedOf(r), 0.01f);
         }
     }
 }

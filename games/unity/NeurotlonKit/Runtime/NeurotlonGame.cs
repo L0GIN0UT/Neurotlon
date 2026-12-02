@@ -9,17 +9,17 @@ namespace Neurotlon
     // Дартс и футбол: eeg + emg, один игрок. Понг: emg_left + emg_right, побеждает набравший больше.
     //
     // Что заменить в настоящей игре: OnGameStart / OnGameUpdate (механика, читайте Bridge.Value(...)),
-    // BuildResult (очки и победитель). Подключение к мосту, проверку калибровки, обучение, проверку, отсчёт, таймер, Esc,
+    // BuildResult (очки и победитель). Подключение к мосту, проверку калибровки, обучение, пробу, отсчёт, таймер, Esc,
     // потерю датчика и запись result.json делает этот класс.
     //
     // Калибровку датчиков проводит лаунчер до запуска игры; игра её не проводит, а проверяет готовность
     // (NeurotlonReadiness) и без неё сразу пишет aborted.
     //
-    // Порядок: подключение и проверка готовности → обучение (TutorialSteps) → демо-проверка (HasCheck, OnCheckUpdate, PassCheck) →
-    // отсчёт → игра. Очки обучения и проверки в результат не попадают: игра сама заводит для проверки отдельное состояние.
+    // Порядок: подключение и проверка готовности → обучение (TutorialSteps) → проба возможностей (HasTrial, OnTrialUpdate) →
+    // отсчёт → игра. Очки обучения и пробы в результат не попадают: игра сама заводит для них отдельное состояние.
     public class NeurotlonGame : MonoBehaviour
     {
-        public enum Stage { Connecting, Tutorial, Check, Countdown, Playing, SensorLost, ConfirmAbort, Finished }
+        public enum Stage { Connecting, Tutorial, Trial, Countdown, Playing, SensorLost, ConfirmAbort, Finished }
 
         public const float ConnectTimeoutSeconds = 15f;
         public const float CountdownSeconds = 3f;
@@ -27,9 +27,8 @@ namespace Neurotlon
         public const float FinishShowSeconds = 2f;
         public const float Threshold = 0.6f;
         public const float TutorialStepSeconds = NeurotlonTutorial.StepSeconds;     // на одну попытку шага обучения
-        public const float CheckHelpSeconds = 90f;                 // проверка не пройдена за это время: «Позовите волонтёра»
-        public const int CheckHelpFailures = 3;                    // или столько неудачных попыток
-        public const float PrepLimitSeconds = 360f;                // обучение, проверка и отсчёт вместе: не больше 6 минут
+        public const float TrialSeconds = NeurotlonTrial.DefaultSeconds;           // проба возможностей после обучения
+        public const float PrepLimitSeconds = 360f;                // обучение, проба и отсчёт вместе: не больше 6 минут
         public const float HardLimitAfterDurationSeconds = 405f;   // лаунчер убивает игру через duration_s + 420 с: уходим раньше
 
         public NeurotlonLaunch Launch { get; private set; }
@@ -49,9 +48,7 @@ namespace Neurotlon
         bool prepDone;                  // зачётная часть уже началась: лимит подготовки больше не действует
         string[] tutorialTexts = new string[0];
         NeurotlonTutorial tutorial;
-        float checkElapsed;
-        int checkFailures;
-        bool checkPassed;
+        NeurotlonTrial trial;
         bool aborted;
         string startupError;
         readonly NeurotlonCalibrationWatch calibrationWatch = new NeurotlonCalibrationWatch();
@@ -102,7 +99,7 @@ namespace Neurotlon
             if (Input.GetKeyDown(KeyCode.Escape)) ToggleConfirm();
             else if (CurrentStage == Stage.ConfirmAbort && Input.GetKeyDown(KeyCode.Return))
             {
-                bool failedTest = resumeStage == Stage.Check || (resumeStage == Stage.Tutorial && tutorial != null && !tutorial.CanSkipNow);
+                bool failedTest = resumeStage == Stage.Tutorial && tutorial != null && !tutorial.CanSkipNow;
                 Abort(failedTest ? "демо-проверка не пройдена" : "игра прервана оператором");
             }
             CheckFuses();
@@ -111,7 +108,7 @@ namespace Neurotlon
             {
                 case Stage.Connecting: TickConnecting(dt); break;
                 case Stage.Tutorial: TickTutorial(dt); break;
-                case Stage.Check: TickCheck(dt); break;
+                case Stage.Trial: TickTrial(dt); break;
                 case Stage.Countdown: TickCountdown(dt); break;
                 case Stage.Playing: TickPlaying(dt); break;
                 case Stage.SensorLost: TickLost(dt); break;
@@ -136,7 +133,7 @@ namespace Neurotlon
             }
         }
 
-        // --- обучение и проверка ---
+        // --- обучение ---
 
         // Подсказки обучения: по одной на механику (1-2 строки), игрок пробует механики по очереди. Пустой список: обучения нет.
         // Общие формулировки (напрячь, расслабить) берите из NeurotlonTexts.
@@ -173,26 +170,30 @@ namespace Neurotlon
         // Шаг, который сейчас идёт (для игр, которым нужно знать, что показано).
         protected int TutorialIndex { get { return tutorial != null ? tutorial.Index : 0; } }
 
-        // Есть ли демо-проверка перед игрой: игрок сам выполняет минимальное действие, и только потом начинается зачёт.
-        protected virtual bool HasCheck { get { return false; } }
+        // --- проба возможностей ---
 
-        // Проверка началась: заведите отдельное состояние (не то, что пойдёт в результат).
-        protected virtual void OnCheckStart() { }
+        // Есть ли проба после обучения: игрок свободно пробует игру TrialSeconds, очки не идут. Волонтёр заканчивает её
+        // раньше клавишей Enter. Служебный параметр --trial-seconds N меняет длительность (0: без пробы).
+        protected virtual bool HasTrial { get { return true; } }
 
-        // Каждый кадр проверки: читайте сигналы, двигайте картинку и вызовите PassCheck(), когда игрок справился.
-        protected virtual void OnCheckUpdate(float dt) { }
+        // Проба началась: заведите отдельные правила (не те, что пойдут в результат).
+        protected virtual void OnTrialStart() { }
 
-        // Нарисовать экран проверки (инструкция и ход). Фон не затемняется: сцена остаётся видна.
-        protected virtual void DrawCheck() { }
+        // Каждый кадр пробы (на паузе не зовётся): читайте сигналы, двигайте песочницу.
+        protected virtual void OnTrialUpdate(float dt) { }
 
-        // Игрок справился: проверка закончена, дальше отсчёт и игра.
-        protected void PassCheck() { checkPassed = true; }
+        // Нарисовать игровые элементы пробы. Плашку «ПРОБА», остаток времени и подсказку про Enter кит рисует поверх.
+        protected virtual void DrawTrial() { }
 
-        // Неудачная попытка в проверке (бросок мимо и т. п.): после нескольких появится «Позовите волонтёра».
-        protected void ReportCheckFailure() { checkFailures++; }
+        // Проба закончилась (время вышло или Enter): уберите песочницу.
+        protected virtual void OnTrialEnd() { }
 
-        // Показан ли призыв волонтёра: время проверки вышло или неудач слишком много.
-        public bool CheckNeedsHelp { get { return checkElapsed >= CheckHelpSeconds || checkFailures >= CheckHelpFailures; } }
+        // Где стоит плашка пробы: доля высоты экрана, где её центр. По умолчанию под верхней плашкой игры.
+        protected virtual float TrialBannerHeight { get { return 0.17f; } }
+
+        // Ограничено ли время игры. false (понг: матч идёт до победы): предохранитель HardLimitAfterDurationSeconds не
+        // обрывает зачётную часть; предохранитель подготовки действует всегда.
+        protected virtual bool HasTimeLimit { get { return true; } }
 
         // Время вышло, а игра ещё не закончена (например, золотой мяч в понге): верните true и завершите
         // игру сами через FinishGame(). По умолчанию игра заканчивается вместе с таймером.
@@ -270,7 +271,7 @@ namespace Neurotlon
         // сюда не входят: это потеря датчика (SensorLost, 30 с).
         void WatchCalibration(float dt)
         {
-            bool watching = CurrentStage == Stage.Tutorial || CurrentStage == Stage.Check || CurrentStage == Stage.Countdown
+            bool watching = CurrentStage == Stage.Tutorial || CurrentStage == Stage.Trial || CurrentStage == Stage.Countdown
                 || CurrentStage == Stage.Playing || CurrentStage == Stage.SensorLost;
             if (!watching)
             {
@@ -289,7 +290,7 @@ namespace Neurotlon
             tutorial = new NeurotlonTutorial(tutorialTexts.Length, TutorialStepSkippable, TutorialStepTimeout);
             if (tutorialTexts.Length == 0)
             {
-                BeginCheck();
+                BeginTrial();
                 return;
             }
             tutorial.MinTrySeconds = ReadFloatArg("--tutorial-min");     // служебный параметр показа: успеть прочитать подсказку
@@ -324,35 +325,40 @@ namespace Neurotlon
             if (tutorial.State == NeurotlonTutorial.Phase.Finished)
             {
                 OnTutorialEnd();
-                BeginCheck();
+                BeginTrial();
             }
         }
 
-        void BeginCheck()
+        void BeginTrial()
         {
-            checkElapsed = 0f;
-            checkFailures = 0;
-            checkPassed = false;
-            if (!HasCheck)
+            float seconds = HasTrial ? NeurotlonTrial.SecondsFromArgs(System.Environment.GetCommandLineArgs(), TrialSeconds) : 0f;
+            if (seconds <= 0f)
             {
                 CurrentStage = Stage.Countdown;
                 return;
             }
-            OnCheckStart();
-            CurrentStage = Stage.Check;
+            trial = new NeurotlonTrial(seconds);
+            OnTrialStart();
+            CurrentStage = Stage.Trial;
         }
 
-        void TickCheck(float dt)
+        void TickTrial(float dt)
         {
-            if (EnterLostIfNeeded(Stage.Check)) return;
-            checkElapsed += dt;
-            OnCheckUpdate(dt);
-            if (checkPassed) CurrentStage = Stage.Countdown;
+            if (EnterLostIfNeeded(Stage.Trial)) return;
+            if (Input.GetKeyDown(KeyCode.Return)) trial.End();
+            else
+            {
+                OnTrialUpdate(dt);
+                trial.Update(dt);
+            }
+            if (!trial.Finished) return;
+            OnTrialEnd();
+            CurrentStage = Stage.Countdown;
         }
 
-        // Предохранители. Подготовка (обучение, проверка, отсчёт): не дольше PrepLimitSeconds, иначе игра
-        // уйдёт с aborted. Вся игра: не дольше duration_s + HardLimitAfterDurationSeconds. Лаунчер убивает процесс на 420 с,
-        // мы выходим раньше и пишем результат (в зачётной части) или aborted (в подготовке).
+        // Предохранители. Подготовка (обучение, проба, отсчёт): не дольше PrepLimitSeconds, иначе игра уйдёт с aborted.
+        // Вся игра с ограничением по времени (HasTimeLimit): не дольше duration_s + HardLimitAfterDurationSeconds.
+        // Лаунчер убивает процесс на 420 с, мы выходим раньше и пишем результат (в зачётной части) или aborted (в подготовке).
         void CheckFuses()
         {
             if (CurrentStage == Stage.Finished) return;
@@ -363,6 +369,7 @@ namespace Neurotlon
                 Abort("подготовка заняла больше 6 минут");
                 return;
             }
+            if (!preparing && !HasTimeLimit) return;
             if (real > Launch.DurationSeconds + HardLimitAfterDurationSeconds)
             {
                 if (preparing) Abort("игра не началась за отведённое время");
@@ -470,7 +477,7 @@ namespace Neurotlon
             }
             EnsureStyles();
             float cx = Screen.width / 2f, cy = Screen.height / 2f;
-            if (CurrentStage != Stage.Playing && CurrentStage != Stage.Check && CurrentStage != Stage.Tutorial)          // служебные экраны читаются поверх любой картинки
+            if (CurrentStage != Stage.Playing && CurrentStage != Stage.Trial && CurrentStage != Stage.Tutorial)          // служебные экраны читаются поверх любой картинки
             {
                 GUI.color = new Color(0f, 0f, 0f, 0.62f);
                 GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
@@ -485,9 +492,9 @@ namespace Neurotlon
                     DrawTutorial(tutorial.Index);
                     DrawTutorialBanner();
                     break;
-                case Stage.Check:
-                    DrawCheck();
-                    if (CheckNeedsHelp) DrawNotice(NeurotlonTexts.CallVolunteer, VolunteerCallHeight);
+                case Stage.Trial:
+                    DrawTrial();
+                    DrawTrialBanner();
                     break;
                 case Stage.Countdown:
                     Label(cx, cy - 120, "Приготовьтесь", medium);
@@ -528,12 +535,26 @@ namespace Neurotlon
         protected void DrawNotice(string text, float centerHeight)
         {
             EnsureStyles();
-            float height = big.fontSize * 1.5f;
+            Rect band = DrawBand(centerHeight, big.fontSize * 1.5f);
+            Label(Screen.width * 0.5f, band.center.y, text, big);
+        }
+
+        static Rect DrawBand(float centerHeight, float height)
+        {
             var band = new Rect(0f, Screen.height * centerHeight - height * 0.5f, Screen.width, height);
             GUI.color = new Color(0f, 0f, 0f, 0.72f);
             GUI.DrawTexture(band, Texture2D.whiteTexture);
             GUI.color = Color.white;
-            Label(Screen.width * 0.5f, band.center.y, text, big);
+            return band;
+        }
+
+        // Плашка пробы: тёмная полоса, на ней предупреждение, остаток времени и подсказка волонтёру.
+        void DrawTrialBanner()
+        {
+            Rect band = DrawBand(TrialBannerHeight, medium.fontSize * 1.4f + small.fontSize * 1.8f);
+            float cx = Screen.width * 0.5f;
+            Label(cx, band.y + medium.fontSize * 0.8f, NeurotlonTexts.TrialTitle, medium);
+            Label(cx, band.yMax - small.fontSize, NeurotlonTexts.TrialTimeLeft(trial.TimeLeft) + "    " + NeurotlonTexts.TrialEndHint, small);
         }
 
         // Заголовок шага: «Обучение: n из m», а у шага-проверки (его нельзя пропустить) «ПРОВЕРКА», чтобы тренировку и зачёт было видно.
