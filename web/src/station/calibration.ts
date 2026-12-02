@@ -12,6 +12,8 @@ export const EXTRAPOLATE_MS = 250
 export const BASELINE_S = 20
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
+/** Сила резкого сокращения (`strike`), с которой бросок или удар считается долетающим. */
+export const STRIKE_REACH = 0.45
 
 const TRACK_ORDER = ['eeg', 'emg', 'emg_left', 'emg_right']
 
@@ -32,8 +34,9 @@ export function activeStep(state: CalibratingState): CalibrationStepView | null 
   )
 }
 
+/** Понг узнаётся по общему шагу двух игроков; в футболе у каждого датчика свой шаг. */
 export const isPong = (steps: readonly CalibrationStepView[]): boolean =>
-  steps.some((s) => s.signals.length > 1 || s.signals.includes('emg_left'))
+  steps.some((s) => s.signals.length > 1)
 
 const ID_ALIASES: Record<string, 'emg' | 'eeg'> = { muscle: 'emg', brain: 'eeg' }
 
@@ -46,7 +49,7 @@ export function stepKind(step: CalibrationStepView): 'emg' | 'eeg' | null {
   return null
 }
 
-/** Название карточки: «Калибровка ЭМГ» или «Калибровка ЭЭГ» (в понге ЭМГ одна, оба игрока сразу). */
+/** Название карточки: готовое от ядра, иначе по виду шага. */
 export function stepTitle(step: CalibrationStepView): string {
   const given = step.title?.trim()
   if (given) return given
@@ -82,8 +85,25 @@ const sensorKey = (sensor: SensorView): string => sensor.status ?? sensor.state
 export const sensorStateText = (sensor: SensorView): string =>
   t.CALIB.sensorState[sensorKey(sensor)] ?? sensorKey(sensor)
 
-export const stepSubtitle = (step: CalibrationStepView): string =>
-  step.step === 'baseline' ? t.CALIB.stepBaseline : t.CALIB.stepCycle
+export const stepSubtitle = (step: CalibrationStepView): string => t.CALIB.stepSubtitles[step.step]
+
+/** Что назвать в «Приготовьтесь»: «калибровка ЭЭГ: задача» или «Датчик 1 (влево)». */
+export function countdownTitle(step: CalibrationStepView): string {
+  const title = stepTitle(step)
+  const [head, ...rest] = title.split(' ')
+  return head === t.CALIB.titleHead ? t.CALIB.countdownCalibration(rest.join(' ')) : title
+}
+
+export type EegTask = 'count' | 'gaze'
+
+export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task === 'gaze' ? 'gaze' : 'count')
+
+/** Что делать участнику на шаге ЭЭГ: покой или выбранная в настройках задача. */
+export const eegPrompt = (step: CalibrationStepView, task: EegTask): { word: string; hint: string } =>
+  step.step === 'focus' ? t.CALIB.focus[task] : { word: t.CALIB.baselineLook, hint: t.CALIB.baselineHint }
+
+/** Шаги, где участник смотрит и не двигается (оба шага ЭЭГ). */
+export const isEegStep = (step: CalibrationStepView): boolean => step.step !== 'cycle'
 
 export function statusText(step: CalibrationStepView): string {
   switch (step.status) {
@@ -127,7 +147,7 @@ export function secondsLeft(step: CalibrationStepView): number | null {
   if (step.phase_left_s !== null && Number.isFinite(step.phase_left_s)) {
     return Math.max(0, Math.ceil(step.phase_left_s))
   }
-  if (step.step === 'baseline') return Math.max(0, Math.ceil((1 - clamp01(step.progress)) * BASELINE_S))
+  if (isEegStep(step)) return Math.max(0, Math.ceil((1 - clamp01(step.progress)) * BASELINE_S))
   return null
 }
 
@@ -161,7 +181,32 @@ export function trackSignals(steps: readonly CalibrationStepView[]): string[] {
   return [...known, ...all]
 }
 
-export const trackLabel = (signal: string): string => t.CALIB.trackNames[signal] ?? signal
+/** Подписи дорожек дисциплины: в футболе датчики направлений, в понге игроки. */
+export const trackNamesFor = (discipline: string): Record<string, string> =>
+  discipline === 'football' ? { ...t.CALIB.trackNames, ...t.CALIB.footballTrackNames } : t.CALIB.trackNames
+
+export const trackLabel = (signal: string, names: Record<string, string> = t.CALIB.trackNames): string =>
+  names[signal] ?? signal
+
+/** Подсказки проверки сигнала своей дисциплины. */
+export function checkTips(discipline: string, state: CalibratingState): string[] {
+  const tracks = trackSignals(state.steps)
+  const tips: string[] = []
+  if (isPong(state.steps)) tips.push(t.CALIB.tipPong)
+  else if (discipline === 'football' && tracks.length > 1) tips.push(t.CALIB.tipFootball)
+  else if (tracks.some((s) => s.startsWith('emg'))) tips.push(t.CALIB.tipEmg)
+  if (tracks.includes('eeg')) {
+    const task = state.steps.some((s) => s.step === 'focus')
+    tips.push(task ? t.CALIB.tipEegTask[eegTask(state)] : t.CALIB.tipEeg)
+  }
+  return tips
+}
+
+/** Долетит ли бросок или удар такой силы. */
+export const strikeText = (force: number): string =>
+  force >= STRIKE_REACH ? t.CALIB.strikeReaches : t.CALIB.strikeShort
+
+export const forceText = (force: number): string => force.toFixed(2).replace('.', ',')
 
 /** Шаг, который калибрует сигнал (для кнопок «Перекалибровать …»). */
 export const stepFor = (
@@ -213,10 +258,17 @@ export interface Burst {
   rise: number
 }
 
+export interface Strike {
+  signal: string
+  t: number
+  force: number
+}
+
 export interface SignalFrame {
   t: number
   signals: Record<string, { v: number; ok: boolean; r: string | null }>
   bursts: Burst[]
+  strikes?: Strike[]
 }
 
 /** Текст причины недействительного значения по-русски; неизвестная причина — «нет данных». */
@@ -249,7 +301,17 @@ function parseOne(raw: unknown): SignalFrame | null {
       bursts.push({ signal: b.signal, t: b.t_ms, rise: typeof b.rise === 'number' ? b.rise : 0 })
     }
   }
-  return { t: raw.t_ms, signals, bursts }
+  const strikes = parseStrikes(raw.strikes)
+  return { t: raw.t_ms, signals, bursts, ...(strikes.length > 0 && { strikes }) }
+}
+
+function parseStrikes(raw: unknown): Strike[] {
+  if (!Array.isArray(raw)) return []
+  return (raw as unknown[]).flatMap((s) =>
+    isRecord(s) && typeof s.signal === 'string' && typeof s.t_ms === 'number' && typeof s.force === 'number'
+      ? [{ signal: s.signal, t: s.t_ms, force: clamp01(s.force) }]
+      : [],
+  )
 }
 
 export interface SignalBatch {
@@ -274,10 +336,15 @@ export function parseBatch(data: string): SignalBatch {
 export function parseFrames(raw: unknown): SignalFrame[] {
   if (isRecord(raw) && Array.isArray(raw.samples)) {
     const bursts = parseOne({ t_ms: 0, bursts: raw.bursts })?.bursts ?? []
+    const strikes = parseStrikes(raw.strikes)
     const frames = (raw.samples as unknown[]).flatMap((s) => parseOne(s) ?? [])
     const last = frames[frames.length - 1]
-    if (last) last.bursts = [...last.bursts, ...bursts]
-    else if (bursts.length > 0) return [{ t: 0, signals: {}, bursts }]
+    if (last) {
+      last.bursts = [...last.bursts, ...bursts]
+      if (strikes.length > 0) last.strikes = [...(last.strikes ?? []), ...strikes]
+    } else if (bursts.length > 0 || strikes.length > 0) {
+      return [{ t: 0, signals: {}, bursts, ...(strikes.length > 0 && { strikes }) }]
+    }
     return frames
   }
   const one = parseOne(raw)
@@ -329,6 +396,9 @@ const REWIND_MS = 2000
 export class SignalStore {
   private readonly samplesByName = new Map<string, RingBuffer<Sample>>()
   private readonly burstBuffer = new RingBuffer<Burst>(BURSTS_CAPACITY)
+  private readonly strikeBuffer = new RingBuffer<Strike>(BURSTS_CAPACITY)
+  /** Растёт с каждой новой силой и очисткой: по нему экран узнаёт, что подписи пора обновить. */
+  strikeVersion = 0
   /** Поколение моста последнего кадра; null — кадров ещё не было. */
   gen: number | null = null
   /** Время последнего отсчёта моста, мс; null — данных ещё не было. */
@@ -356,6 +426,10 @@ export class SignalStore {
       buffer.push({ t: frame.t, v: value.v, ok: value.ok, r: value.r })
     }
     for (const burst of frame.bursts) this.burstBuffer.push(burst)
+    for (const strike of frame.strikes ?? []) {
+      this.strikeBuffer.push(strike)
+      this.strikeVersion += 1
+    }
     if (Object.keys(frame.signals).length > 0 && (this.lastT === null || frame.t >= this.lastT)) {
       this.lastT = frame.t
       this.lastAt = now
@@ -370,6 +444,15 @@ export class SignalStore {
     return this.burstBuffer.toArray()
   }
 
+  strikes(): Strike[] {
+    return this.strikeBuffer.toArray()
+  }
+
+  /** Последняя сила по каждому сигналу. */
+  lastStrikes(): Record<string, number> {
+    return Object.fromEntries(this.strikes().map((s) => [s.signal, s.force]))
+  }
+
   /** Правый край окна: время последнего отсчёта плюс время, прошедшее с его прихода (не больше предела). */
   windowEnd(now: number): number | null {
     if (this.lastT === null) return null
@@ -379,6 +462,8 @@ export class SignalStore {
   clear(): void {
     this.samplesByName.clear()
     this.burstBuffer.clear()
+    this.strikeBuffer.clear()
+    this.strikeVersion += 1
     this.gen = null
     this.lastT = null
     this.lastAt = 0
@@ -425,7 +510,12 @@ export function valueToY(value: number, top: number, height: number): number {
 }
 
 /** Метки `burst`, попавшие в окно, для сигнала. */
-export function burstsFor(bursts: readonly Burst[], signal: string, end: number, windowMs = WINDOW_MS): Burst[] {
+export function burstsFor<T extends { signal: string; t: number }>(
+  bursts: readonly T[],
+  signal: string,
+  end: number,
+  windowMs = WINDOW_MS,
+): T[] {
   return bursts.filter((b) => b.signal === signal && b.t >= end - windowMs && b.t <= end)
 }
 

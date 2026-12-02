@@ -33,7 +33,8 @@ export const STARTING_HINT = 'Подключаем датчики, это зай
 export const PLAYING = 'Идёт игра'
 export const PLAYING_HINT = 'Следуйте подсказкам на экране игры'
 export const PLAYING_OFFLINE = 'Нет связи с сервером: результат отправится позже'
-export const LIMIT_DEFAULT = 'Лимит очков не получен с сервера, используется 10'
+export const WARNINGS_TITLE = 'Замечание сервера'
+export const WARNINGS_OK = 'Понятно'
 
 export const PLAY = 'Играть'
 export const PLAY_NEXT = 'Дальше'
@@ -152,6 +153,20 @@ export const SETUP = {
     contactLost: 'Нет контакта',
     signal: 'Сигнал есть',
   },
+  eegTask: 'Задача ЭЭГ на сосредоточение',
+  eegTaskCount: 'Счёт в уме: 100 − 7 − 7',
+  eegTaskGaze: 'Прицеливание взглядом',
+  eegTaskHint: {
+    count: 'Участник молча считает, без движения губ.',
+    gaze: 'На экране мишень: участник смотрит в центр и мысленно прицеливается.',
+  } as Record<string, string>,
+  singleSensor: 'Один датчик (запасной режим)',
+  singleSensorHint: 'Вместо датчиков «влево» и «вправо» один: расслабление и напряжение.',
+  singleSensorServer: 'Включено в админке для всех стендов футбола.',
+  footballRoles: {
+    emg_left: 'Датчик 1 (влево)',
+    emg_right: 'Датчик 2 (вправо)',
+  } as Record<string, string>,
   eegMethod: 'Метод ЭЭГ',
   eegMethodAlpha: 'Относительная альфа (способ из нейробиатлона)',
   eegMethodEmotions: 'NeuroSDK Emotions',
@@ -195,8 +210,15 @@ export const CALIB = {
   tenseHint: 'Напрягите мышцу с датчиком',
   relaxHint: 'Расслабьте мышцу с датчиком',
   readyHint: 'Ждём сигнал от датчика',
-  baselineLook: 'Смотрите на точку, глаза открыты',
+  baselineLook: 'Покой: смотрите на точку, глаза открыты',
   baselineHint: 'Спокойно дышите и не двигайтесь',
+  focus: {
+    count: { word: 'Молча считайте: 100 − 7 − 7 и дальше', hint: 'Не шевелите губами, глаза открыты' },
+    gaze: { word: 'Смотрите в центр мишени и мысленно прицеливайтесь', hint: 'Не двигайтесь, глаза открыты' },
+  },
+  retryTask: 'Повторить задачу',
+  redoRest: 'Перекалибровать покой',
+  cycleLead: 'Расслабляйте и напрягайте мышцу с датчиком по подсказкам',
   secondsShort: 'с',
   statusPending: 'Ожидает',
   statusRunning: 'Идёт',
@@ -215,25 +237,46 @@ export const CALIB = {
   stepBoth: 'Калибровка ЭМГ',
   connectingTitle: 'Подключаем датчики…',
   connectingLead: 'Калибровка начнётся, когда все датчики будут подключены.',
-  countdownLead: (kind: string): string => `Приготовьтесь: скоро начнётся калибровка ${kind}`,
-  countdownKind: { emg: 'ЭМГ', eeg: 'ЭЭГ' } as Record<string, string>,
+  titleHead: 'Калибровка',
+  countdownCalibration: (what: string): string => `скоро начнётся калибровка ${what}`,
+  countdownLead: (what: string): string => `Приготовьтесь: ${what}`,
   countdownLabel: 'Секунд до начала',
-  stepCycle: '20 секунд: расслабление и напряжение',
-  stepBaseline: '20 секунд: взгляд на точку',
+  stepSubtitles: {
+    cycle: '20 секунд: расслабление и напряжение',
+    baseline: '20 секунд: покой, взгляд на точку',
+    focus: '20 секунд: задача на сосредоточение',
+  },
   trackNames: {
     eeg: 'ЭЭГ',
     emg: 'ЭМГ',
     emg_left: 'Игрок 1 (слева)',
     emg_right: 'Игрок 2 (справа)',
   } as Record<string, string>,
+  footballTrackNames: {
+    emg_left: 'Датчик 1 (влево)',
+    emg_right: 'Датчик 2 (вправо)',
+  } as Record<string, string>,
   player: (n: number): string => `Игрок ${n}`,
   playerSide: ['слева', 'справа'],
   checkTitle: 'Проверка сигнала',
   checkLead: 'Последние 10 секунд. Серым отмечены участки, где сигнал недействителен.',
   tipEmg: 'Резко напрягите мышцу с датчиком: должна появиться отметка',
-  tipEeg: 'Сосредоточьтесь (например считайте в уме): линия ЭЭГ растёт',
+  tipFootball: 'Резко напрягите мышцу с датчиком 1, потом с датчиком 2: отметка появится на своей линии',
+  tipPong: 'Напрягите мышцу с датчиком: линия растёт. Расслабьте: падает',
+  tipEeg: 'Сосредоточьтесь: линия ЭЭГ растёт',
+  tipEegTask: {
+    count: 'Снова молча считайте: линия ЭЭГ растёт',
+    gaze: 'Смотрите в центр мишени и прицеливайтесь: линия ЭЭГ растёт',
+  },
+  strikeTitle: 'Сила последнего рывка',
+  strikeNone: 'ждём рывок',
+  strikeReaches: 'долетит',
+  strikeShort: 'не долетит',
   recalibrateEmg: 'Перекалибровать ЭМГ',
   recalibrateEeg: 'Перекалибровать ЭЭГ',
+  recalibrateRest: 'ЭЭГ: покой заново',
+  recalibrateTask: 'ЭЭГ: задача заново',
+  recalibrateSensor: (n: number): string => `Датчик ${n} заново`,
   recalibratePlayer: (n: number): string => `Повторить: игрок ${n}`,
   proceed: 'Дальше к игре',
   noSignal: 'Ждём сигнал…',

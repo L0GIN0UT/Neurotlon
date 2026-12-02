@@ -24,11 +24,13 @@ function RssiBars({ rssi }: { rssi: number | null }) {
 function RoleMenu({
   label,
   roles,
+  titles,
   onPick,
   disabled,
 }: {
   label: string
   roles: string[]
+  titles: Record<string, string>
   onPick: (role: string) => void
   disabled: boolean
 }) {
@@ -116,7 +118,7 @@ function RoleMenu({
                   onPick(role)
                 }}
               >
-                {t.SETUP.roles[role] ?? role}
+                {titles[role] ?? role}
               </button>
             </li>
           ))}
@@ -136,8 +138,17 @@ function Serial({ d }: { d: SensorEntry }) {
   )
 }
 
-function AssignedRow({ role, d, send }: { role: string; d: SensorEntry | undefined; send: (c: Command) => void }) {
-  const label = t.SETUP.roles[role] ?? role
+function AssignedRow({
+  role,
+  label,
+  d,
+  send,
+}: {
+  role: string
+  label: string
+  d: SensorEntry | undefined
+  send: (c: Command) => void
+}) {
   if (!d) {
     return (
       <li className="sensor-row assigned vacant" data-testid={`role-${role}`} data-role={role} tabIndex={-1}>
@@ -191,6 +202,7 @@ function AssignedRow({ role, d, send }: { role: string; d: SensorEntry | undefin
 function FoundRow({
   d,
   roles,
+  titles,
   rolesKnown,
   assignedRoles,
   send,
@@ -198,6 +210,7 @@ function FoundRow({
 }: {
   d: SensorEntry
   roles: string[]
+  titles: Record<string, string>
   rolesKnown: boolean
   assignedRoles: Set<string>
   send: (c: Command) => void
@@ -247,7 +260,7 @@ function FoundRow({
             {label}
           </button>
         ) : (
-          <RoleMenu label={label} roles={targets} onPick={assign} disabled={!d.in_range} />
+          <RoleMenu label={label} roles={targets} titles={titles} onPick={assign} disabled={!d.in_range} />
         )}
       </div>
     </li>
@@ -258,12 +271,15 @@ function FoundRow({
 export function SensorList({
   sensors,
   roles,
+  titles = t.SETUP.roles,
   rolesKnown = roles.length > 0,
   send,
   notice = null,
 }: {
   sensors: SensorsView | undefined
   roles: string[]
+  /** Названия ролей дисциплины. */
+  titles?: Record<string, string>
   /** Роли станции определены; без поля (старое ядро) считаем известными, если список не пуст. */
   rolesKnown?: boolean
   send: (command: Command) => void
@@ -332,7 +348,7 @@ export function SensorList({
           </h3>
           <ul className="sensor-rows">
             {roles.map((role) => (
-              <AssignedRow key={role} role={role} d={byRole.get(role)} send={send} />
+              <AssignedRow key={role} role={role} label={titles[role] ?? role} d={byRole.get(role)} send={send} />
             ))}
           </ul>
         </section>
@@ -346,7 +362,7 @@ export function SensorList({
         {free.length > 0 ? (
           <ul className="sensor-rows" data-testid="sensors-found">
             {free.map((d) => (
-              <FoundRow key={d.id} d={d} roles={roles} rolesKnown={rolesKnown} assignedRoles={assignedRoles} send={send} onAssigned={setPending} />
+              <FoundRow key={d.id} d={d} roles={roles} titles={titles} rolesKnown={rolesKnown} assignedRoles={assignedRoles} send={send} onAssigned={setPending} />
             ))}
           </ul>
         ) : view.phase === 'stopped' ? (

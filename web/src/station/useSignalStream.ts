@@ -13,6 +13,8 @@ export interface SignalStream {
   store: SignalStore
   /** Идёт ли поток прямо сейчас. */
   connected: boolean
+  /** Последняя сила резкого сокращения по сигналам: меняется редко, поэтому лежит в состоянии. */
+  strikes: Record<string, number>
 }
 
 /**
@@ -22,6 +24,7 @@ export interface SignalStream {
 export function useSignalStream(config: BridgeConfig): SignalStream {
   const [store] = useState(() => new SignalStore())
   const [connected, setConnected] = useState(false)
+  const [strikes, setStrikes] = useState<Record<string, number>>({})
 
   useEffect(() => {
     let source: EventSource | null = null
@@ -40,7 +43,9 @@ export function useSignalStream(config: BridgeConfig): SignalStream {
       }
       next.onmessage = (event: MessageEvent<string>) => {
         const now = performance.now()
+        const seen = store.strikeVersion
         store.apply(parseBatch(event.data), now)
+        if (store.strikeVersion !== seen) setStrikes(store.lastStrikes())
         setConnected(true)
       }
     }
@@ -54,5 +59,5 @@ export function useSignalStream(config: BridgeConfig): SignalStream {
     }
   }, [config, store])
 
-  return { store, connected }
+  return { store, connected, strikes }
 }

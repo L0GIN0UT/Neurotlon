@@ -7,6 +7,7 @@ import { Icon } from './Icon.tsx'
 import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
 import { SensorsSection } from './SensorsSection.tsx'
+import { StationOptions } from './StationOptions.tsx'
 import * as t from './texts.ts'
 import type { Command, SetupFields, StateView } from './types.ts'
 
@@ -145,9 +146,8 @@ export function SetupScreen({
     if (state.phase === 'ok' || state.error) actions.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' })
   }, [state.phase, state.error])
   // Токен, адрес или сертификат изменились: ядро само (с задержкой) проверит токен и узнает роли.
-  const formKey = `${fields.server_url}
-${fields.token}
-${fields.ca_file}`
+  // «Один датчик» меняет роли датчиков: ядру нужна свежая форма и в этом случае.
+  const formKey = [fields.server_url, fields.token, fields.ca_file, fields.single_sensor].join('\n')
   const lastForm = useRef(formKey)
   const latest = useRef({ fields, send })
   useEffect(() => {
@@ -205,6 +205,7 @@ ${fields.ca_file}`
           action={pick('game', 'game_path')}
         />
         <CameraPicker value={fields.camera} onChange={set('camera')} />
+        <StationOptions state={state} fields={fields} setFields={setFields} />
         <SensorsSection
           state={state}
           fields={fields}
@@ -277,6 +278,8 @@ function same(a: SetupFields, b: SetupFields): boolean {
     a.game_path === b.game_path &&
     a.ca_file === b.ca_file &&
     a.camera === b.camera &&
-    a.sensors === b.sensors
+    a.sensors === b.sensors &&
+    a.eeg_task === b.eeg_task &&
+    a.single_sensor === b.single_sensor
   )
 }

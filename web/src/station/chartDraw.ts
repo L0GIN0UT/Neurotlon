@@ -1,6 +1,7 @@
 // Отрисовка графика сигналов на canvas. Чистая по входу: хранилище, размеры, цвета, время.
 import {
   burstsFor,
+  forceText,
   GRID,
   inWindow,
   splitValid,
@@ -135,6 +136,18 @@ function drawLane(
     ctx.closePath()
     ctx.fill()
   }
+
+  // сила сокращения рядом с отметкой
+  ctx.font = `800 ${1.05 * g.rem}px ${FONT}`
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.fillStyle = colors.burst
+  for (const strike of burstsFor(store.strikes(), signal, end)) {
+    const x = timeToX(strike.t, end, left, width)
+    const label = forceText(strike.force)
+    const fits = Math.min(x + 0.3 * g.rem, left + width - ctx.measureText(label).width)
+    ctx.fillText(label, fits, top + 0.15 * g.rem)
+  }
 }
 
 /** Серый участок: штриховка и подпись причины, если она помещается. */
@@ -188,6 +201,7 @@ export function drawChart(
   now: number,
   g: ChartGeometry,
   colors: ChartColors,
+  names?: Record<string, string>,
 ): void {
   ctx.setTransform(g.dpr, 0, 0, g.dpr, 0, 0)
   ctx.clearRect(0, 0, g.width, g.height)
@@ -217,7 +231,7 @@ export function drawChart(
     ctx.font = `700 ${1.15 * g.rem}px ${FONT}`
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
-    ctx.fillText(trackLabel(signal), left, top - header / 2 - 0.1 * g.rem)
+    ctx.fillText(trackLabel(signal, names), left, top - header / 2 - 0.1 * g.rem)
     drawLane(ctx, store, signal, end, { left, top, width: plotWidth, height: laneHeight }, g, colors)
   })
 

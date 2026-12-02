@@ -255,7 +255,7 @@ describe('calibration screen', () => {
         current: 'eeg',
       }),
     )
-    expect(screen.getByText('Смотрите на точку, глаза открыты')).toBeTruthy()
+    expect(screen.getByText('Покой: смотрите на точку, глаза открыты')).toBeTruthy()
     expect(screen.getByTestId('countdown').textContent).toBe('20с')
     expect(document.querySelector('.baseline-dot')).toBeTruthy()
     expect(screen.getByText('Готово')).toBeTruthy()
@@ -272,7 +272,7 @@ describe('calibration screen', () => {
     expect(screen.getByText('Проверка сигнала')).toBeTruthy()
     expect(screen.getByRole('img', { name: 'Проверка сигнала' }).tagName).toBe('CANVAS')
     expect(screen.getByText('Резко напрягите мышцу с датчиком: должна появиться отметка')).toBeTruthy()
-    expect(screen.getByText('Сосредоточьтесь (например считайте в уме): линия ЭЭГ растёт')).toBeTruthy()
+    expect(screen.getByText('Сосредоточьтесь: линия ЭЭГ растёт')).toBeTruthy()
     const primary = screen.getByRole('button', { name: 'Дальше к игре' })
     expect(document.activeElement).toBe(primary)
 
@@ -307,7 +307,7 @@ describe('calibration screen', () => {
     )
     act(() =>
       FakeEventSource.events()?.emitRaw(
-        snapshot({ kind: 'playing', players: [anna], offline: false, default_limit: false }),
+        snapshot({ kind: 'playing', players: [anna], offline: false }),
       ),
     )
     await screen.findByText('Идёт игра')

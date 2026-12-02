@@ -3,8 +3,14 @@ import type { BridgeConfig } from './bridge.ts'
 import {
   activeStep,
   calibrationStage,
+  checkTips,
   countdownDigit,
+  countdownTitle,
+  eegPrompt,
+  eegTask,
   failedSignals,
+  forceText,
+  isEegStep,
   isPong,
   livePhase,
   partOf,
@@ -17,13 +23,14 @@ import {
   sensorText,
   sensorTone,
   statusText,
-  stepFor,
-  stepKind,
   stepSubtitle,
   stepTitle,
+  strikeText,
+  trackLabel,
+  trackNamesFor,
   trackSignals,
 } from './calibration.ts'
-import type { CalibratingState } from './calibration.ts'
+import type { CalibratingState, EegTask } from './calibration.ts'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
 import { playerName } from './model.ts'
@@ -161,16 +168,31 @@ function PlayerLane({
   )
 }
 
+/** Куда смотреть на шаге ЭЭГ: точка покоя или задачи, при прицеливании — мишень. */
+function Fixation({ step, task }: { step: CalibrationStepView; task: EegTask }) {
+  if (step.step !== 'focus' || task !== 'gaze') return <span className="baseline-dot" aria-hidden />
+  return (
+    <svg className="gaze-target" viewBox="0 0 100 100" aria-hidden data-testid="gaze-target">
+      {[48, 36, 24, 12].map((r) => (
+        <circle key={r} cx="50" cy="50" r={r} />
+      ))}
+      <circle className="gaze-bull" cx="50" cy="50" r="4" />
+    </svg>
+  )
+}
+
 /** Центр экрана, пока шаг идёт: что делать участнику и сколько осталось. */
 function StepPanel({ step, state }: { step: CalibrationStepView; state: CalibratingState }) {
-  if (step.step === 'baseline') {
+  if (isEegStep(step)) {
+    const task = eegTask(state)
+    const prompt = eegPrompt(step, task)
     return (
       <div className="phase phase-baseline">
-        <span className="baseline-dot" aria-hidden />
+        <Fixation step={step} task={task} />
         <div className="phase-live" aria-live="polite" aria-atomic="true">
-          <p className="phase-word phase-word-baseline">{t.CALIB.baselineLook}</p>
+          <p className="phase-word phase-word-baseline">{prompt.word}</p>
         </div>
-        <p className="phase-hint">{t.CALIB.baselineHint}</p>
+        <p className="phase-hint">{prompt.hint}</p>
         <Countdown step={step} />
       </div>
     )
@@ -178,6 +200,7 @@ function StepPanel({ step, state }: { step: CalibrationStepView; state: Calibrat
   const mood = livePhase(step) ?? 'wait'
   return (
     <div className={`phase phase-${mood}`}>
+      <p className="phase-step">{stepTitle(step)}</p>
       <div className="phase-live" aria-live="polite" aria-atomic="true">
         <p className="phase-word">{phaseWord(step)}</p>
       </div>
@@ -248,13 +271,16 @@ function CountdownPanel({
   state: CalibratingState
   send: Send
 }) {
-  const kind = step ? stepKind(step) : null
   const digit = countdownDigit(state)
+  const next = step ? (isEegStep(step) ? eegPrompt(step, eegTask(state)).word : t.CALIB.cycleLead) : null
   return (
     <div className="calib-running calib-countdown" data-testid="calib-countdown">
-      <h2 className="calib-big-title">
-        {kind ? t.CALIB.countdownLead(t.CALIB.countdownKind[kind] ?? '') : t.CALIB.getReady}
-      </h2>
+      <h2 className="calib-big-title">{step ? t.CALIB.countdownLead(countdownTitle(step)) : t.CALIB.getReady}</h2>
+      {next && (
+        <p className="countdown-task" data-testid="countdown-task">
+          {next}
+        </p>
+      )}
       <div className="big-digit-live" aria-live="polite" aria-atomic="true" aria-label={t.CALIB.countdownLabel}>
         {digit !== null && (
           <span key={digit} className="big-digit" data-testid="big-digit">
@@ -278,8 +304,10 @@ function BackButton({ send }: { send: Send }) {
   )
 }
 
-/** Сбой шага: красная плашка с причиной, «Повторить» (в понге — по игроку) и «Назад». */
-function FailedPanel({ step, send }: { step: CalibrationStepView; send: Send }) {
+/** Сбой шага: красная плашка с причиной, «Повторить» (в понге — по игроку) и «Назад».
+ * Проваленную задачу ЭЭГ повторяют отдельно, покой можно переснять тоже. */
+function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: CalibratingState; send: Send }) {
+  const rest = step.step === 'focus' ? state.steps.find((s) => s.step === 'baseline') : undefined
   const perPlayer = step.signals.length > 1
   const failed = failedSignals(step)
   const targets = perPlayer ? (failed.length > 0 ? failed : step.signals) : []
@@ -303,6 +331,11 @@ function FailedPanel({ step, send }: { step: CalibrationStepView; send: Send }) 
       )}
       <div className="calib-actions">
         <BackButton send={send} />
+        {rest && (
+          <button type="button" className="ghost" onClick={() => send({ action: 'calibration_retry', value: rest.id })}>
+            {t.CALIB.redoRest}
+          </button>
+        )}
         {perPlayer ? (
           targets.map((signal, i) => (
             <button
@@ -324,7 +357,7 @@ function FailedPanel({ step, send }: { step: CalibrationStepView; send: Send }) 
             autoFocus
             onClick={() => send({ action: 'calibration_retry', value: step.id })}
           >
-            {t.CALIB.retry}
+            {rest ? t.CALIB.retryTask : t.CALIB.retry}
           </button>
         )}
       </div>
@@ -356,25 +389,74 @@ function LostPanel({ send }: { send: Send }) {
   )
 }
 
+/** Кнопки «перекалибровать» своей дисциплины: понг по игрокам, футбол по датчикам, дартс по шагам. */
+function recalibrations(state: CalibratingState): { label: string; value: string }[] {
+  const muscles = state.steps.filter((s) => s.signals.some((name) => name.startsWith('emg')))
+  const buttons: { label: string; value: string }[] = []
+  if (isPong(state.steps)) {
+    muscles[0]?.signals.forEach((signal, i) => buttons.push({ label: t.CALIB.recalibratePlayer(i + 1), value: signal }))
+  } else if (muscles.length > 1) {
+    muscles.forEach((s, i) => buttons.push({ label: t.CALIB.recalibrateSensor(i + 1), value: s.id }))
+  } else if (muscles[0]) {
+    buttons.push({ label: t.CALIB.recalibrateEmg, value: muscles[0].id })
+  }
+  const eeg = state.steps.filter((s) => s.signals.includes('eeg'))
+  const phases = eeg.some((s) => s.step === 'focus')
+  eeg.forEach((s) => {
+    const label = !phases ? t.CALIB.recalibrateEeg : s.step === 'focus' ? t.CALIB.recalibrateTask : t.CALIB.recalibrateRest
+    buttons.push({ label, value: s.id })
+  })
+  return buttons
+}
+
+/** Сила последнего рывка по датчикам: волонтёр видит, долетит ли бросок или удар. */
+function Strikes({
+  tracks,
+  names,
+  strikes,
+}: {
+  tracks: readonly string[]
+  names: Record<string, string>
+  strikes: Record<string, number>
+}) {
+  return (
+    <ul className="strikes" aria-label={t.CALIB.strikeTitle} aria-live="polite">
+      <li className="strikes-title">{t.CALIB.strikeTitle}</li>
+      {tracks.map((signal) => {
+        const force = strikes[signal]
+        const reaches = force !== undefined && strikeText(force) === t.CALIB.strikeReaches
+        return (
+          <li
+            key={signal}
+            data-testid={`strike-${signal}`}
+            className={`strike card${force === undefined ? '' : reaches ? ' strike-good' : ' strike-short'}`}
+          >
+            <span>{trackLabel(signal, names)}</span>
+            <b>{force === undefined ? t.CALIB.strikeNone : `${forceText(force)}: ${strikeText(force)}`}</b>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** Проверка сигнала: живой график, подсказки и решение волонтёра. */
 function CheckPanel({
   state,
+  discipline,
   config,
   send,
 }: {
   state: CalibratingState
+  discipline: string
   config: BridgeConfig
   send: Send
 }) {
-  const { store } = useSignalStream(config)
+  const { store, strikes } = useSignalStream(config)
   const tracks = useMemo(() => trackSignals(state.steps), [state.steps])
-  const pong = isPong(state.steps)
-  const muscle = stepFor(state.steps, (s) => s.startsWith('emg'))
-  const brain = stepFor(state.steps, (s) => s === 'eeg')
-  const tips = [
-    ...(tracks.some((s) => s.startsWith('emg')) ? [t.CALIB.tipEmg] : []),
-    ...(tracks.includes('eeg') ? [t.CALIB.tipEeg] : []),
-  ]
+  const names = useMemo(() => trackNamesFor(discipline), [discipline])
+  // в понге рывки ничего не бросают: сила нужна только дартсу и футболу
+  const thrown = isPong(state.steps) ? [] : tracks.filter((s) => s.startsWith('emg'))
   return (
     <div className="check">
       <header className="check-head">
@@ -382,44 +464,26 @@ function CheckPanel({
         <p>{t.CALIB.checkLead}</p>
       </header>
       <div className="check-chart card">
-        <SignalChart store={store} tracks={tracks} label={t.CALIB.checkTitle} />
+        <SignalChart store={store} tracks={tracks} names={names} label={t.CALIB.checkTitle} />
       </div>
+      {thrown.length > 0 && <Strikes tracks={thrown} names={names} strikes={strikes} />}
       <ul className="check-tips">
-        {tips.map((tip) => (
+        {checkTips(discipline, state).map((tip) => (
           <li key={tip}>{tip}</li>
         ))}
       </ul>
       <div className="calib-actions">
         <div className="calib-actions-side">
-          {pong
-            ? muscle?.signals.map((signal, i) => (
-                <button
-                  key={signal}
-                  type="button"
-                  className="ghost slim"
-                  onClick={() => send({ action: 'calibration_retry', value: signal })}
-                >
-                  {t.CALIB.recalibratePlayer(i + 1)}
-                </button>
-              ))
-            : muscle && (
-                <button
-                  type="button"
-                  className="ghost slim"
-                  onClick={() => send({ action: 'calibration_retry', value: muscle.id })}
-                >
-                  {t.CALIB.recalibrateEmg}
-                </button>
-              )}
-          {brain && (
+          {recalibrations(state).map((button) => (
             <button
+              key={button.value}
               type="button"
               className="ghost slim"
-              onClick={() => send({ action: 'calibration_retry', value: brain.id })}
+              onClick={() => send({ action: 'calibration_retry', value: button.value })}
             >
-              {t.CALIB.recalibrateEeg}
+              {button.label}
             </button>
-          )}
+          ))}
         </div>
         <div className="calib-actions-side">
           <BackButton send={send} />
@@ -458,10 +522,12 @@ function TopChips({ state }: { state: CalibratingState }) {
 /** Экран «Калибровка»: шаги слева, активный шаг или проверка сигнала в центре. */
 export function CalibrationScreen({
   state,
+  discipline,
   config,
   send,
 }: {
   state: CalibratingState
+  discipline: string
   config: BridgeConfig
   send: Send
 }) {
@@ -475,8 +541,8 @@ export function CalibrationScreen({
 
   let main
   if (lost) main = <LostPanel send={send} />
-  else if (failed) main = <FailedPanel step={failed} send={send} />
-  else if (review) main = <CheckPanel state={state} config={config} send={send} />
+  else if (failed) main = <FailedPanel step={failed} state={state} send={send} />
+  else if (review) main = <CheckPanel state={state} discipline={discipline} config={config} send={send} />
   else if (connecting && (state.sensors.length > 0 || state.connect_error)) main = <ConnectingPanel state={state} send={send} />
   else if (stage === 'countdown') main = <CountdownPanel step={active} state={state} send={send} />
   else if (active) {

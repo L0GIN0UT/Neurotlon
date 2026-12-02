@@ -47,7 +47,7 @@ describe('model', () => {
   it('hints "Play" only for the last player', () => {
     expect(hintsFor(confirm)[0]).toEqual(['Enter', 'Играть'])
     expect(hintsFor({ ...confirm, is_last: false })[0]).toEqual(['Enter', 'Дальше'])
-    expect(hintsFor({ kind: 'playing', players: [], offline: false, default_limit: false })).toEqual([])
+    expect(hintsFor({ kind: 'playing', players: [], offline: false })).toEqual([])
   })
 })
 
