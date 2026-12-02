@@ -7,6 +7,10 @@
     "Discipline": { "enum": ["darts", "football", "pong"] },
     "SessionId": { "type": "string", "format": "uuid" },
     "SignalName": { "enum": ["eeg", "emg", "emg_left", "emg_right"] },
+    "StrikeReach": {
+      "const": 0.45,
+      "description": "Сила strike, с которой бросок долетает и удар докатывается: одна для игр и экрана проверки сигнала."
+    },
     "PongRules": {
       "type": "object",
       "properties": {

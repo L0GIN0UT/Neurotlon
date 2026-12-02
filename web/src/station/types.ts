@@ -32,6 +32,10 @@ export interface SetupFormView {
   /** Старые ядра ещё присылают; веб его не читает и не отправляет. */
   devices?: Record<string, string>
   eeg_method: string
+  /** Задача фазы `focus` в дартсе: `count` (счёт в уме) или `gaze` (прицеливание взглядом). */
+  eeg_task: string
+  /** Футбол: запасной режим с одним датчиком; назначается только здесь, на стенде. */
+  single_sensor: boolean
 }
 
 export type SensorLinkState = 'connecting' | 'connected' | 'failed' | 'lost'
@@ -106,7 +110,7 @@ export interface CalibrationStepView {
   stage?: string
   /** Целая секунда отсчёта 5…1 перед стартом шага. */
   countdown_s?: number | null
-  step: 'cycle' | 'baseline'
+  step: 'cycle' | 'baseline' | 'focus'
   signals: string[]
   status: CalibrationStatus
   progress: number
@@ -136,6 +140,8 @@ export type StateView =
       link: 'connecting' | 'live' | 'lost'
       sensors: SensorView[]
       eeg_method: string | null
+      /** Настройка стенда: что показывать на шаге `focus`; у старого ядра нет. */
+      eeg_task?: string
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean
@@ -146,8 +152,15 @@ export type StateView =
       /** Текст ошибки подключения (через 30 с на `connecting`); null — ошибки нет. */
       connect_error?: string | null
     }
-  | { kind: 'playing'; players: CandidateView[]; offline: boolean; default_limit: boolean }
-  | { kind: 'done'; lines: string[]; seconds_left: number; seconds_total: number }
+  | { kind: 'playing'; players: CandidateView[]; offline: boolean }
+  | {
+      kind: 'done'
+      lines: string[]
+      /** Подробности под строкой с тем же номером: змейка и ворота, счёт по сетам. */
+      details?: (string | null)[]
+      seconds_left: number
+      seconds_total: number
+    }
   | { kind: 'problem'; reason: string; players: CandidateView[] }
   | { kind: 'blocked'; message: string }
   | { kind: 'rejected'; items: RejectedItem[]; exported_to: string | null }
@@ -165,6 +178,8 @@ export type StateView =
       roles: string[]
       /** Роли определены (токен проверен); у старого ядра поля нет, тогда по непустому `roles`. */
       roles_known?: boolean
+      /** Подсказка, если от прежней настройки остались роли, которых больше нет. */
+      roles_hint?: string | null
       /** Живой поиск датчиков; у старого ядра поля нет. */
       sensors?: SensorsView
       scan: {
@@ -179,6 +194,8 @@ export interface StatusView {
   pending: number
   rejected: number
   online: boolean | null
+  /** Замечания сервера к принятым результатам, пока волонтёр не нажал «Понятно». */
+  warnings?: string[]
 }
 
 export interface Snapshot {
@@ -206,6 +223,7 @@ export type Command =
         | 'back'
         | 'calibration_continue'
         | 'calibration_restart'
+        | 'dismiss_warnings'
         | 'show_rejected'
         | 'close_rejected'
         | 'export_rejected'

@@ -18,6 +18,7 @@ import {
   PlayingScreen,
   ProblemScreen,
   RejectedScreen,
+  ServerWarnings,
 } from './StatusScreens.tsx'
 import * as t from './texts.ts'
 import type { Command, Snapshot } from './types.ts'
@@ -66,14 +67,13 @@ function Body({
     case 'starting':
       return <BusyScreen title={t.STARTING} hint={t.STARTING_HINT} players={state.players} send={send} />
     case 'calibrating':
-      return <CalibrationScreen state={state} config={config} send={send} />
+      return <CalibrationScreen state={state} discipline={discipline} config={config} send={send} />
     case 'playing':
       return (
         <PlayingScreen
           players={state.players}
           discipline={discipline}
           offline={state.offline}
-          defaultLimit={state.default_limit}
           send={send}
         />
       )
@@ -81,6 +81,7 @@ function Body({
       return (
         <DoneScreen
           lines={state.lines}
+          details={state.details}
           secondsLeft={state.seconds_left}
           secondsTotal={state.seconds_total}
         />
@@ -104,9 +105,8 @@ function Connected({ config }: { config: BridgeConfig }) {
     if (!snapshot) return
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.altKey || event.metaKey) return
-      // Enter на сфокусированной второстепенной кнопке нажимает её, а не «Дальше».
+      // Enter на сфокусированной второстепенной кнопке нажимает её, а не главное действие экрана.
       if (
-        snapshot.state.kind === 'calibrating' &&
         event.key === 'Enter' &&
         event.target instanceof HTMLButtonElement &&
         event.target.dataset.primary === undefined
@@ -140,15 +140,21 @@ function Connected({ config }: { config: BridgeConfig }) {
     <div className="station" style={accentStyle(accent)}>
       <Backdrop discipline={snapshot?.discipline ?? ''} />
       <TopBar snapshot={snapshot} connection={connection} />
-      <main className="stage">
-        <AnimatePresence custom={direction}>
-          {snapshot && (
-            <Screen key={screenKey(snapshot.state)} direction={direction}>
-              <Body snapshot={snapshot} config={config} send={send} commandError={commandError} />
-            </Screen>
-          )}
-        </AnimatePresence>
-      </main>
+      {/* замечания стоят в потоке над экраном: кнопки под ними не прячутся */}
+      <div className="stage-column">
+        {snapshot && snapshot.state.kind !== 'setup' && (
+          <ServerWarnings warnings={snapshot.status.warnings ?? []} send={send} />
+        )}
+        <main className="stage">
+          <AnimatePresence custom={direction}>
+            {snapshot && (
+              <Screen key={screenKey(snapshot.state)} direction={direction}>
+                <Body snapshot={snapshot} config={config} send={send} commandError={commandError} />
+              </Screen>
+            )}
+          </AnimatePresence>
+        </main>
+      </div>
       <BottomBar snapshot={snapshot} onShowRejected={() => send({ action: 'show_rejected' })} />
     </div>
   )

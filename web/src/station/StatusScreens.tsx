@@ -66,13 +66,11 @@ export function PlayingScreen({
   players,
   discipline,
   offline,
-  defaultLimit,
   send,
 }: {
   players: CandidateView[]
   discipline: string
   offline: boolean
-  defaultLimit: boolean
   send: (command: Command) => void
 }) {
   return (
@@ -89,11 +87,6 @@ export function PlayingScreen({
             {t.PLAYING_OFFLINE}
           </Chip>
         )}
-        {defaultLimit && (
-          <Chip tone="warn" icon="info">
-            {t.LIMIT_DEFAULT}
-          </Chip>
-        )}
       </div>
       <BackButton send={send} />
     </div>
@@ -102,10 +95,13 @@ export function PlayingScreen({
 
 export function DoneScreen({
   lines,
+  details = [],
   secondsLeft,
   secondsTotal,
 }: {
   lines: string[]
+  /** Подробности под строкой с тем же номером. */
+  details?: (string | null)[]
   secondsLeft: number
   secondsTotal: number
 }) {
@@ -134,6 +130,7 @@ export function DoneScreen({
       <ul className="results card">
         {lines.map((line, i) => {
           const { label, value } = splitResult(line)
+          const detail = details[i]
           return (
             <motion.li
               key={line}
@@ -147,6 +144,7 @@ export function DoneScreen({
                   {value}
                 </span>
               )}
+              {detail && <span className="results-detail">{detail}</span>}
             </motion.li>
           )
         })}
@@ -186,6 +184,27 @@ export function ProblemScreen({
         </button>
       </div>
     </div>
+  )
+}
+
+/** Замечания сервера к принятым результатам: висят, пока волонтёр не прочитает. */
+export function ServerWarnings({ warnings, send }: { warnings: string[]; send: (command: Command) => void }) {
+  if (warnings.length === 0) return null
+  return (
+    <aside className="server-warnings" role="alert" data-testid="server-warnings">
+      <span className="server-warnings-icon" aria-hidden>
+        <Icon name="warning" />
+      </span>
+      <div>
+        <b>{t.WARNINGS_TITLE}</b>
+        {warnings.map((text) => (
+          <p key={text}>{text}</p>
+        ))}
+      </div>
+      <button type="button" className="setup-action" onClick={() => send({ action: 'dismiss_warnings' })}>
+        {t.WARNINGS_OK}
+      </button>
+    </aside>
   )
 }
 

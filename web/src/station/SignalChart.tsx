@@ -35,10 +35,13 @@ export function SignalChart({
   store,
   tracks,
   label,
+  names: trackNames,
 }: {
   store: SignalStore
   tracks: readonly string[]
   label: string
+  /** Подписи дорожек дисциплины. */
+  names: Record<string, string>
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const trackKey = tracks.join(',')
@@ -74,7 +77,7 @@ export function SignalChart({
     window.addEventListener('resize', resize)
 
     const tick = () => {
-      drawChart(ctx, store, names, performance.now(), { width, height, dpr, rem }, colors)
+      drawChart(ctx, store, names, performance.now(), { width, height, dpr, rem }, colors, trackNames)
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -84,7 +87,7 @@ export function SignalChart({
       observer?.disconnect()
       window.removeEventListener('resize', resize)
     }
-  }, [store, trackKey])
+  }, [store, trackKey, trackNames])
 
   return (
     <div className="signal-chart">

@@ -17,6 +17,9 @@ function modeOptions(current: string): SelectOption[] {
   return options
 }
 
+const roleTitles = (discipline: string | null): Record<string, string> =>
+  discipline === 'football' ? { ...t.SETUP.roles, ...t.SETUP.footballRoles } : t.SETUP.roles
+
 /** Раздел «Датчики»: режим, метод ЭЭГ и живой список датчиков по ролям дисциплины. */
 export function SensorsSection({
   state,
@@ -64,6 +67,7 @@ export function SensorsSection({
         <SensorList
           sensors={state.sensors}
           roles={state.roles}
+          titles={roleTitles(state.discipline)}
           rolesKnown={state.roles_known ?? state.roles.length > 0}
           send={send}
           notice={notice}
