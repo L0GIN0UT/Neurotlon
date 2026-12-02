@@ -30,11 +30,13 @@ CONNECT_TIMEOUT_S = 1.0
 RING_SECONDS = 15.0  # сколько секунд значений хранить для потока `/api/signals`
 SAMPLE_RATE_HZ = 50
 BURST_RING = 64
+STRIKE_RING = 64
 MAX_LINE_BYTES = 64 * 1024
 CLOSE_TIMEOUT_S = 3.0
 FEATURE_CALIBRATION_STATE = "calibration_state"
 # Шаги, после которых у сигнала готова шкала (`rest` без `contract` её не даёт).
 FINAL_STEPS = frozenset({"cycle", "contract", "baseline"})
+STEP_FOCUS = "focus"  # вторая фаза ЭЭГ: дополняет `baseline` и не стирает его
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class Hello:
     features: tuple[str, ...] = ()
     eeg_method: str | None = None
     calibrated: tuple[str, ...] = ()
+    focused: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,16 @@ class BurstRecord:
 
 
 @dataclass(frozen=True)
+class StrikeRecord:
+    """Сила резкого сокращения: приходит примерно через 0,3 с после своего `burst`."""
+
+    n: int
+    signal: str
+    t_ms: int
+    force: float
+
+
+@dataclass(frozen=True)
 class LinkView:
     """Неизменяемый снимок состояния связи для одного шага машины."""
 
@@ -91,6 +104,7 @@ class LinkView:
     calibrated: frozenset[str] = frozenset()
     progress: Mapping[str, StepProgress] = field(default_factory=dict)
     generation: int = 0  # растёт с каждым новым `hello` (мост перезапускался или переподключились)
+    focused: frozenset[str] = frozenset()  # сигналы со шкалой по двум фазам (`focus` пройден)
 
     @property
     def emulated(self) -> bool:
@@ -104,6 +118,7 @@ class SignalBatch:
     samples: tuple[SampleRecord, ...]
     bursts: tuple[BurstRecord, ...]
     generation: int
+    strikes: tuple[StrikeRecord, ...] = ()
 
 
 class BridgeLink(Protocol):
@@ -117,8 +132,10 @@ class BridgeLink(Protocol):
         """Новый участник: калибровка всех сигналов стирается."""
         ...
 
-    def recent(self, after_seq: int, after_burst: int, limit: int) -> SignalBatch:
-        """Не более `limit` последних значений новее `after_seq` и события новее `after_burst`."""
+    def recent(
+        self, after_seq: int, after_burst: int, limit: int, after_strike: int = 0
+    ) -> SignalBatch:
+        """Не более `limit` последних значений новее `after_seq` и события новее своих номеров."""
         ...
 
     def close(self) -> None:
@@ -148,7 +165,9 @@ def parse_hello(data: dict[str, Any]) -> Hello:
     features = tuple(f for f in data.get("features") or [] if isinstance(f, str))
     method = data.get("eeg_method")
     calibrated = tuple(s for s in data.get("calibrated") or [] if isinstance(s, str))
-    return Hello(tuple(signals), features, method if isinstance(method, str) else None, calibrated)
+    focused = tuple(s for s in data.get("focused") or [] if isinstance(s, str))
+    name = method if isinstance(method, str) else None
+    return Hello(tuple(signals), features, name, calibrated, focused)
 
 
 def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
@@ -207,12 +226,15 @@ class SocketBridgeLink:
         self._states: dict[str, str] = {}
         self._batteries: dict[str, int | None] = {}
         self._calibrated: set[str] = set()
+        self._focused: set[str] = set()
         self._progress: dict[str, StepProgress] = {}
         self._generation = 0
         self._seq = 0
         self._burst_n = 0
+        self._strike_n = 0
         self._samples: deque[SampleRecord] = deque(maxlen=int(RING_SECONDS * SAMPLE_RATE_HZ))
         self._bursts: deque[BurstRecord] = deque(maxlen=BURST_RING)
+        self._strikes: deque[StrikeRecord] = deque(maxlen=STRIKE_RING)
         self._thread = threading.Thread(target=self._run, name="bridge-link", daemon=True)
         self._thread.start()
 
@@ -228,20 +250,26 @@ class SocketBridgeLink:
                 frozenset(self._calibrated),
                 dict(self._progress),
                 self._generation,
+                frozenset(self._focused),
             )
 
-    def recent(self, after_seq: int, after_burst: int, limit: int) -> SignalBatch:
+    def recent(
+        self, after_seq: int, after_burst: int, limit: int, after_strike: int = 0
+    ) -> SignalBatch:
         with self._lock:
             fresh = [s for s in self._samples if s.seq > after_seq][-limit:]
             bursts = tuple(b for b in self._bursts if b.n > after_burst)
+            strikes = tuple(s for s in self._strikes if s.n > after_strike)
             cursor = fresh[-1].seq if fresh else after_seq
-            return SignalBatch(cursor, tuple(fresh), bursts, self._generation)
+            return SignalBatch(cursor, tuple(fresh), bursts, self._generation, strikes)
 
     # --- команды ---
 
     def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
         with self._lock:
-            self._calibrated.discard(signal)  # мост стирает прежнюю шкалу при старте шага
+            if step != STEP_FOCUS:  # новый шаг стирает прежнюю шкалу; `focus` оставляет `baseline`
+                self._calibrated.discard(signal)
+            self._focused.discard(signal)
             self._progress.pop(signal, None)
         message: dict[str, Any] = {"type": "calibrate", "signal": signal, "step": step}
         if duration_s is not None:
@@ -251,6 +279,7 @@ class SocketBridgeLink:
     def reset(self) -> bool:
         with self._lock:
             self._calibrated.clear()
+            self._focused.clear()
             self._progress.clear()
         return self._send({"type": "reset"})
 
@@ -341,8 +370,10 @@ class SocketBridgeLink:
                 self._states = dict(hello.signals)
                 self._batteries = {}
                 self._calibrated = set(hello.calibrated)
+                self._focused = set(hello.focused)
                 self._progress = {}
                 self._bursts.clear()
+                self._strikes.clear()
             case "sample":
                 record = parse_sample(data, self._seq + 1)
                 if record is not None:
@@ -364,11 +395,26 @@ class SocketBridgeLink:
                     self._burst_n += 1
                     rise = _number(data.get("rise"))
                     self._bursts.append(BurstRecord(self._burst_n, signal, int(t_ms), rise))
+            case "strike":
+                signal, t_ms = data.get("signal"), _number(data.get("t_ms"))
+                force = _number(data.get("force"))
+                if isinstance(signal, str) and t_ms is not None and force is not None:
+                    self._strike_n += 1
+                    force = min(1.0, max(0.0, force))
+                    self._strikes.append(StrikeRecord(self._strike_n, signal, int(t_ms), force))
             case _:
                 pass
 
     def _apply_progress(self, signal: str, progress: StepProgress) -> None:
         self._progress[signal] = progress
+        if progress.step == STEP_FOCUS:  # неудача `focus` не стирает результат `baseline`
+            if progress.status == "done":
+                self._focused.add(signal)
+                self._calibrated.add(signal)
+            else:
+                self._focused.discard(signal)
+            return
+        self._focused.discard(signal)
         if progress.status == "done" and progress.step in FINAL_STEPS:
             self._calibrated.add(signal)
         else:

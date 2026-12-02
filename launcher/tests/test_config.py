@@ -114,7 +114,7 @@ def test_tls_and_fallback_defaults(tmp_path: Path) -> None:
     config = parse_config(VALID, tmp_path)
     assert config.ca_file is None
     assert config.allow_insecure_http is False
-    assert config.fallback_duration_s == 240
+    assert config.fallback_duration_s is None
 
 
 def test_ca_file_and_fallback_from_config(tmp_path: Path) -> None:

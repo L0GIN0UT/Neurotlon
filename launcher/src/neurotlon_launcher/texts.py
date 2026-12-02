@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
 BAD_CODE = "Это не похоже на ID. Пример: NT07 или просто 7"
 UNKNOWN_PARTICIPANT = "Участник с таким ID не найден"
 ALREADY_PICKED = "Этот участник уже выбран, нужен другой игрок"
@@ -25,6 +27,56 @@ SENSORS_BRIDGE_BUSY = "Мост датчиков уже запущен: оста
 SENSORS_DISCOVERY_LOST = "Поиск датчиков остановился: нажмите «Искать снова»"
 LAUNCH_FAILED = "Не удалось запустить игру: смотрите launcher.log"
 RESTARTED = "Лаунчер был перезапущен во время игры, результата нет"
+
+
+_WARNINGS = {
+    "sets_off_rules": "счёт по сетам не по настройкам понга",
+    "not_opponents": "игроки не из одной пары сетки",
+}
+
+FOOTBALL_OLD_ROLES = (
+    "Футбол больше не использует ЭЭГ: назначьте датчик 1 (влево) и датчик 2 (вправо) "
+    "из списка найденных"
+)
+
+
+def warning_lines(warnings: Sequence[tuple[str, str]]) -> tuple[str, ...]:
+    """Замечания квитанции для волонтёра: одна строка на вид, с кодами участников."""
+    grouped: dict[str, list[str]] = {}
+    for code, kind in warnings:
+        codes = grouped.setdefault(kind, [])
+        if code not in codes:
+            codes.append(code)
+    return tuple(
+        f"{', '.join(codes)}: {_WARNINGS.get(kind, kind)}. "
+        "Результат принят, сообщите администратору"
+        for kind, codes in grouped.items()
+    )
+
+
+def result_details(
+    components: Mapping[str, int] | None,
+    sets: Sequence[tuple[int, int]] | None,
+    wins: int | None,
+) -> str | None:
+    """Подробности под строкой результата: змейка и ворота, исход и счёт по сетам."""
+    if components is not None:
+        return f"Змейка: {components['snake']} · Ворота: {components['goal']}"
+    parts = [] if wins is None else ["Победа" if wins else "Поражение"]
+    if sets:
+        parts.append("по сетам " + ", ".join(f"{mine}:{theirs}" for mine, theirs in sets))
+    return " · ".join(parts) or None
+
+
+def sensors_unassigned(roles: str) -> str:
+    return f"Назначьте датчики: {roles}"
+
+
+def sensors_changed(roles: str) -> str:
+    return (
+        "Настройка «Один датчик» в админке изменилась: откройте настройку стенда "
+        f"(Ctrl+Alt+S) и назначьте датчики: {roles}"
+    )
 
 
 def sensors_discovery_failed(reason: str) -> str:

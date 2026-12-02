@@ -8,24 +8,28 @@
 
 Сценарий экрана: «Подключаем датчики…» (калибровка стартует, только когда все нужные датчики на
 связи), затем для каждого шага отсчёт «Приготовьтесь» 5…1 и только потом команда `calibrate`
-в мост. Окно ЭЭГ отмеряет сам лаунчер по времени после старта шага.
+в мост. Окна ЭЭГ (покой и задача) отмеряет сам лаунчер по времени после старта шага.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
 from .bridge_link import LinkView, StepProgress
 
-StepKind = Literal["cycle", "baseline"]
+StepKind = Literal["cycle", "baseline", "focus"]
 StepStatus = Literal["pending", "running", "done", "failed"]
 
 # Ритм шагов по умолчанию (мост берёт его из настроек, лаунчер `segments` и `duration_s` не шлёт).
 CYCLE_DURATION_S = 20.0
 CYCLE_SEGMENTS = 4
 BASELINE_DURATION_S = 20.0
+FOCUS_DURATION_S = 20.0
+EEG_KINDS: frozenset[str] = frozenset({"baseline", "focus"})  # окно отмеряет лаунчер
+FEATURE_EEG_FOCUS = "eeg_focus"  # мост умеет вторую фазу ЭЭГ
 TIMEOUT_FACTOR = 2.0
 TIMEOUT_EXTRA_S = 5.0
 TIMEOUT_MIN_S = 20.0
@@ -40,8 +44,11 @@ EEG_GRACE_S = 8.0  # запас сверх окна ЭЭГ, потом шаг с
 
 STEP_EMG = "emg"
 STEP_EEG = "eeg"
+STEP_FOCUS = "eeg_focus"
 TITLE_EMG = "Калибровка ЭМГ"
 TITLE_EEG = "Калибровка ЭЭГ"
+TITLE_EEG_REST = "Калибровка ЭЭГ: покой"
+TITLE_EEG_TASK = "Калибровка ЭЭГ: задача"
 # прежние имена шагов: команда `calibration_retry` их ещё понимает
 STEP_ALIASES = {"muscle": STEP_EMG, "brain": STEP_EEG}
 SENSOR_TITLES = {
@@ -50,6 +57,9 @@ SENSOR_TITLES = {
     "emg_left": "ЭМГ игрока 1 (слева)",
     "emg_right": "ЭМГ игрока 2 (справа)",
 }
+# футбол: датчики не игроков, а направлений (окно дописывает перед названием «Датчик»)
+FOOTBALL_TITLES = {"emg_left": "1 (влево)", "emg_right": "2 (вправо)"}
+FOOTBALL_STEP_TITLES = {"emg_left": "Датчик 1 (влево)", "emg_right": "Датчик 2 (вправо)"}
 
 BRIDGE_SILENT = "Мост датчиков не отвечает"
 LINK_DROPPED = "Связь с мостом прервалась"
@@ -61,6 +71,7 @@ CONNECT_TIMEOUT = (
 )
 NO_EEG_DATA = "Нет данных от датчика ЭЭГ: повторите"
 EEG_FAILED = "ЭЭГ не откалибровалась: смотрите на точку, дышите спокойно, повторите"
+FOCUS_FAILED = "Задача ЭЭГ не пройдена: сосредоточьтесь на задаче и повторите"
 
 TEXT_WEAK = "Мышца с датчиком напряглась слабо: напрягите сильнее"
 TEXT_NO_SIGNAL = "Нет сигнала с датчика: проверьте, что он плотно прилегает"
@@ -85,6 +96,7 @@ class PlanStep:
     duration_s: float
     segments_total: int | None = None
     title: str = ""
+    requires: str | None = None  # функция моста из `hello.features`, без неё шага нет
 
     @property
     def timeout_s(self) -> float:
@@ -93,14 +105,44 @@ class PlanStep:
 
 
 def plan_for(discipline: str) -> tuple[PlanStep, ...]:
-    """Дартс и футбол: ЭМГ, потом ЭЭГ; понг: ЭМГ обоих игроков одним шагом, одновременно."""
+    """Прежний набор шагов (до `docs/rules.md`).
+
+    Стенд берёт `station_plan`; на эту функцию ссылается только `neurotlon-game-check`
+    (`games/`): убрать вместе с переводом проверки игр на новые шаги.
+    """
     if discipline == "pong":
-        signals = ("emg_left", "emg_right")
-        return (PlanStep(STEP_EMG, "cycle", signals, CYCLE_DURATION_S, CYCLE_SEGMENTS, TITLE_EMG),)
+        return station_plan("pong", ("emg_left", "emg_right"))
     return (
-        PlanStep(STEP_EMG, "cycle", ("emg",), CYCLE_DURATION_S, CYCLE_SEGMENTS, TITLE_EMG),
+        _cycle(STEP_EMG, ("emg",), TITLE_EMG),
         PlanStep(STEP_EEG, "baseline", ("eeg",), BASELINE_DURATION_S, None, TITLE_EEG),
     )
+
+
+def _cycle(step_id: str, signals: tuple[str, ...], title: str) -> PlanStep:
+    return PlanStep(step_id, "cycle", signals, CYCLE_DURATION_S, CYCLE_SEGMENTS, title)
+
+
+def station_plan(discipline: str, signals: tuple[str, ...]) -> tuple[PlanStep, ...]:
+    """Шаги стенда по `docs/rules.md` для набора сигналов дисциплины.
+
+    Дартс: ЭМГ, ЭЭГ покой и (если мост умеет) ЭЭГ задача. Футбол: датчики по очереди или один
+    `emg`. Понг: ЭМГ обоих игроков одним шагом, одновременно.
+    """
+    if discipline == "pong":
+        return (_cycle(STEP_EMG, signals, TITLE_EMG),)
+    if discipline == "football":
+        if len(signals) == 1:
+            return (_cycle(STEP_EMG, signals, TITLE_EMG),)
+        return tuple(_cycle(s, (s,), FOOTBALL_STEP_TITLES[s]) for s in signals)
+    rest = PlanStep(STEP_EEG, "baseline", ("eeg",), BASELINE_DURATION_S, None, TITLE_EEG_REST)
+    task = PlanStep(
+        STEP_FOCUS, "focus", ("eeg",), FOCUS_DURATION_S, None, TITLE_EEG_TASK, FEATURE_EEG_FOCUS
+    )
+    return (_cycle(STEP_EMG, ("emg",), TITLE_EMG), rest, task)
+
+
+def sensor_titles(discipline: str) -> Mapping[str, str]:
+    return {**SENSOR_TITLES, **FOOTBALL_TITLES} if discipline == "football" else SENSOR_TITLES
 
 
 @dataclass(frozen=True)
@@ -175,14 +217,46 @@ class _Sent:
     started: float = 0.0  # когда шаг ушёл в мост: окно ЭЭГ отмеряется от этого момента
 
 
+Key = tuple[str, str]  # (id шага, сигнал): у `eeg` два шага, покой и задача
+
+
+@dataclass(frozen=True)
+class _Scales:
+    """Что у моста готово: обычная шкала и шкала по двум фазам ЭЭГ."""
+
+    calibrated: frozenset[str] = frozenset()
+    focused: frozenset[str] = frozenset()
+
+    def ready(self, step: PlanStep, signal: str) -> bool:
+        return signal in (self.focused if step.kind == "focus" else self.calibrated)
+
+
+def _progress_of(link: LinkView, signal: str, kind: StepKind) -> StepProgress | None:
+    """Последнее сообщение моста по этому шагу сигнала (чужой шаг не в счёт)."""
+    progress = link.progress.get(signal)
+    return progress if progress is not None and progress.step == kind else None
+
+
+def _default_reason(kind: StepKind) -> str:
+    """Причина сбоя шага, если мост своей не назвал."""
+    return {"baseline": EEG_FAILED, "focus": FOCUS_FAILED}.get(kind, STEP_FAILED)
+
+
 class CalibrationRun:
     """Ход калибровки одной сессии. Не потокобезопасен: вызывающий сериализует доступ."""
 
-    def __init__(self, plan: tuple[PlanStep, ...], *, fresh: bool = True) -> None:
+    def __init__(
+        self,
+        plan: tuple[PlanStep, ...],
+        *,
+        fresh: bool = True,
+        titles: Mapping[str, str] = SENSOR_TITLES,
+    ) -> None:
         self.plan = plan
         self.fresh = fresh  # новая сессия участника: прежняя калибровка стирается командой `reset`
-        self._sent: dict[str, _Sent] = {}
-        self._failed: dict[str, str] = {}
+        self._titles = titles
+        self._sent: dict[Key, _Sent] = {}
+        self._failed: dict[Key, str] = {}
         self._reset_tried = False
         self._reset_gen: int | None = None  # поколение `hello`, для которого сброс отправлен
         self._done_here: set[str] = set()  # сигналы, откалиброванные в этом заходе
@@ -194,12 +268,19 @@ class CalibrationRun:
         self._connect_since: float | None = None
         self._connect_failed = False
         self._countdown: dict[str, float] = {}  # шаг -> начало отсчёта «Приготовьтесь»
-        self._redo: set[str] = set()  # сигналы на повтор: прежняя калибровка шага не в счёт
+        self._redo: set[Key] = set()  # части на повтор: прежняя калибровка шага не в счёт
         self._now = 0.0  # время последнего `update`: по нему вид считает отсчёт
 
     @property
     def signals(self) -> tuple[str, ...]:
-        return tuple(s for step in self.plan for s in step.signals)
+        return tuple(dict.fromkeys(s for step in self.plan for s in step.signals))
+
+    def steps(self, link: LinkView) -> tuple[PlanStep, ...]:
+        """Шаги, которые мост умеет выполнить; пока `hello` не было, показываются все."""
+        features = link.hello.features if link.hello else None
+        return tuple(
+            s for s in self.plan if s.requires is None or features is None or s.requires in features
+        )
 
     # --- шаг по времени ---
 
@@ -211,21 +292,21 @@ class CalibrationRun:
             self._countdown.clear()  # мост пропал: отсчёт после возвращения идёт заново
             return []
         commands: list[Command] = []
-        calibrated = link.calibrated
+        scales = _Scales(link.calibrated, link.focused)
         if self.fresh and self._reset_gen != link.generation:
             if self._needs_reset(link):
                 self._reset_tried = True
                 self._reset_gen = link.generation  # откатывается, если команда не ушла
                 self._done_here.clear()
                 commands.append(Reset())
-                calibrated = frozenset()  # стёртое мостом ещё не видно в `link`
+                scales = _Scales()  # стёртое мостом ещё не видно в `link`
             else:
                 self._reset_gen = link.generation  # новый `hello` показал чистое состояние
-        self._collect(link, calibrated, now)
-        if not self._check_connected(link, calibrated, now):
+        self._collect(link, scales, now)
+        if not self._check_connected(link, scales, now):
             return commands  # «Подключаем датчики…»: ни отсчёта, ни калибровки
-        for step in self.plan:
-            parts = [self._part(s, link, calibrated) for s in step.signals]
+        for step in self.steps(link):
+            parts = [self._part(step, s, link, scales) for s in step.signals]
             if all(p.status == "done" for p in parts):
                 continue
             if any(p.status in ("running", "failed") for p in parts):
@@ -235,13 +316,18 @@ class CalibrationRun:
             break
         return commands
 
-    def _check_connected(self, link: LinkView, calibrated: frozenset[str], now: float) -> bool:
+    def _check_connected(self, link: LinkView, scales: _Scales, now: float) -> bool:
         """Стадия подключения: сценарий начинается, когда все нужные датчики на связи."""
         if self._connected:
             return True
         if self._connect_since is None:
             self._connect_since = now
-        needed = [s for s in self.signals if s in self._redo or s not in calibrated]
+        needed = {
+            signal
+            for step in self.steps(link)
+            for signal in step.signals
+            if (step.id, signal) in self._redo or not scales.ready(step, signal)
+        }
         if all(link.states.get(s) in READY_STATES for s in needed):
             self._connected = True
             self._connect_failed = False
@@ -272,7 +358,7 @@ class CalibrationRun:
             self._countdown.pop(step.id, None)
             for signal in waiting:
                 if now - self._sensor_wait.setdefault(signal, now) >= SENSOR_WAIT_S:
-                    self._failed[signal] = SENSOR_MISSING
+                    self._failed[(step.id, signal)] = SENSOR_MISSING
             return []
         began = self._countdown.setdefault(step.id, now)
         if now - began < COUNTDOWN_S:
@@ -285,8 +371,10 @@ class CalibrationRun:
         """Команда не ушла (нет связи): считать её неотправленной."""
         if isinstance(command, Reset):
             self._reset_gen = None
-        else:
-            self._sent.pop(command.signal, None)
+            return
+        for key, sent in list(self._sent.items()):
+            if key[1] == command.signal and sent.step == command.step:
+                del self._sent[key]
 
     def _watch_link(self, link: LinkView, now: float) -> None:
         if link.link == "live":
@@ -296,72 +384,72 @@ class CalibrationRun:
         if self._down_since is None:
             self._down_since = now
         if link.link == "lost":
-            for signal in list(self._sent):  # шаг оборван вместе с мостом
-                self._failed[signal] = LINK_DROPPED
-                del self._sent[signal]
+            for key in list(self._sent):  # шаг оборван вместе с мостом
+                self._failed[key] = LINK_DROPPED
+                del self._sent[key]
         elif now - self._down_since >= LINK_WAIT_S:
             self._silent = True
 
-    def _collect(self, link: LinkView, calibrated: frozenset[str], now: float) -> None:
+    def _collect(self, link: LinkView, scales: _Scales, now: float) -> None:
         """Завершение шага, провал от моста и тайм-аут молчащего моста."""
         for step in self.plan:
             for signal in step.signals:
-                sent = self._sent.get(signal)
+                key = (step.id, signal)
+                sent = self._sent.get(key)
                 if sent is None:
                     continue
-                progress = link.progress.get(signal)
+                progress = _progress_of(link, signal, step.kind)
                 if progress is not None and progress != sent.last:
                     sent.last, sent.at = progress, now  # мост жив: тайм-аут отсчитывается заново
                     if progress.segment is not None:
                         seen = self._seen_segments.get(signal, 0)
                         self._seen_segments[signal] = max(seen, progress.segment)
                 problem = self._eeg_problem(step, sent, progress, now)
-                if signal in calibrated:  # `calibrate` стёр сигнал из списка: он вернулся
+                if scales.ready(step, signal):  # `calibrate` стёр сигнал из списка: он вернулся
                     self._done_here.add(signal)
-                    del self._sent[signal]
-                elif progress is not None and progress.status == "failed":
-                    bad = progress.reason or (EEG_FAILED if step.kind == "baseline" else None)
-                    self._failed[signal] = bad or STEP_FAILED
-                    del self._sent[signal]
-                elif problem is not None:
-                    self._failed[signal] = problem
-                    del self._sent[signal]
-                elif now - sent.at > step.timeout_s:
-                    self._failed[signal] = BRIDGE_SILENT
-                    del self._sent[signal]
+                    del self._sent[key]
+                    continue
+                if progress is not None and progress.status == "failed":
+                    problem = progress.reason or _default_reason(step.kind)
+                if problem is None and now - sent.at > step.timeout_s:
+                    problem = BRIDGE_SILENT
+                if problem is not None:
+                    self._failed[key] = problem
+                    del self._sent[key]
 
     @staticmethod
     def _eeg_problem(
         step: PlanStep, sent: _Sent, progress: StepProgress | None, now: float
     ) -> str | None:
         """ЭЭГ: окно отмеряет лаунчер. Нет данных или шаг не уложился в окно: причина по-русски."""
-        if step.kind != "baseline":
+        if step.kind not in EEG_KINDS:
             return None
         elapsed = now - sent.started
         if progress is None and elapsed > EEG_NO_DATA_S:
             return NO_EEG_DATA
         if elapsed > step.duration_s + EEG_GRACE_S:
-            return EEG_FAILED
+            return _default_reason(step.kind)
         return None
 
-    def _part(self, signal: str, link: LinkView, calibrated: frozenset[str]) -> PartView:
-        if signal in self._redo and signal not in self._sent:
-            if signal in self._failed:  # повтор не дошёл до старта: сбой датчика на ожидании
-                return self._failed_part(signal)
+    def _part(self, step: PlanStep, signal: str, link: LinkView, scales: _Scales) -> PartView:
+        key = (step.id, signal)
+        if key in self._redo and key not in self._sent:
+            if key in self._failed:  # повтор не дошёл до старта: сбой датчика на ожидании
+                return self._failed_part(key)
             return PartView(signal, "pending", 0.0)  # прежняя калибровка не в счёт
-        if signal in calibrated:  # и шаг, который мост только что завершил
+        if scales.ready(step, signal):  # и шаг, который мост только что завершил
             return PartView(signal, "done", 1.0)
-        if signal in self._sent:
-            progress = link.progress.get(signal)
+        if key in self._sent:
+            progress = _progress_of(link, signal, step.kind)
             return PartView(signal, "running", progress.progress if progress else 0.0)
-        if signal in self._failed:
-            return self._failed_part(signal)
+        if key in self._failed:
+            return self._failed_part(key)
         if self._silent:
             return PartView(signal, "failed", 0.0, BRIDGE_SILENT)
         return PartView(signal, "pending", 0.0)
 
-    def _failed_part(self, signal: str) -> PartView:
-        return PartView(signal, "failed", 0.0, reason_text(self._failed[signal]))
+    def _failed_part(self, key: Key) -> PartView:
+        return PartView(key[1], "failed", 0.0, reason_text(self._failed[key]))
 
     def _start(
         self, step: PlanStep, signals: tuple[str, ...], now: float, duration: float | None = None
@@ -370,11 +458,12 @@ class CalibrationRun:
         if signals:
             self._countdown.pop(step.id, None)
         for signal in signals:
-            self._failed.pop(signal, None)
-            self._sent[signal] = _Sent(step.kind, now, started=now)
-            self._redo.discard(signal)
+            key = (step.id, signal)
+            self._failed.pop(key, None)
+            self._sent[key] = _Sent(step.kind, now, started=now)
+            self._redo.discard(key)
             commands.append(
-                Calibrate(signal, step.kind, duration if step.kind == "baseline" else None)
+                Calibrate(signal, step.kind, duration if step.kind in EEG_KINDS else None)
             )
         return commands
 
@@ -402,6 +491,7 @@ class CalibrationRun:
 
         На стадии подключения любой ключ даёт датчикам ещё одно окно ожидания.
         Повторённый шаг идёт заново и с отсчётом: `calibrate` уходит в мост после него.
+        Новый покой стирает в мосте обе фазы ЭЭГ, поэтому за ним повторяется и задача.
         """
         self._now = now
         if not self._connected:
@@ -416,13 +506,23 @@ class CalibrationRun:
                 return self._wait_again(now)
             self._sensor_wait.clear()
             for signal in signals:
-                if signal in self._sent:
+                if (step.id, signal) in self._sent:
                     continue  # шаг уже идёт: повтор не нужен
-                self._failed.pop(signal, None)
-                self._redo.add(signal)
+                self._mark_redo(step, signal)
+                if step.kind == "baseline":
+                    for task in self.plan:
+                        if task.kind == "focus" and signal in task.signals:
+                            self._mark_redo(task, signal)
             self._countdown.pop(step.id, None)  # отсчёт, если он шёл, начнётся заново
             return []
         return []
+
+    def _mark_redo(self, step: PlanStep, signal: str) -> None:
+        key = (step.id, signal)
+        self._sent.pop(key, None)
+        self._failed.pop(key, None)
+        self._countdown.pop(step.id, None)
+        self._redo.add(key)
 
     def _wait_again(self, now: float) -> list[Command]:
         """Моста нет: «Повторить» даёт ему ещё одно окно ожидания."""
@@ -435,12 +535,11 @@ class CalibrationRun:
     # --- вид для экрана ---
 
     def view(self, link: LinkView) -> CalibrationView:
-        calibrated = (
-            link.calibrated
-        )  # при обрыве связи остаётся то, что мост сообщал в последний раз
+        # при обрыве связи остаётся то, что мост сообщал в последний раз
+        scales = _Scales(link.calibrated, link.focused)
         if self.fresh and self._reset_gen != link.generation:
-            calibrated = frozenset()  # сброс не подтверждён: прежняя калибровка не показывается
-        steps = tuple(self._step_view(step, link, calibrated) for step in self.plan)
+            scales = _Scales()  # сброс не подтверждён: прежняя калибровка не показывается
+        steps = tuple(self._step_view(step, link, scales) for step in self.steps(link))
         current = next((s for s in steps if s.status != "done"), None)
         stage = "review"
         if current is not None:
@@ -469,7 +568,7 @@ class CalibrationRun:
                 status = "missing"
             else:
                 status = "connecting"
-            title = SENSOR_TITLES.get(signal, signal)
+            title = self._titles.get(signal, signal)
             items.append(SensorStatus(signal, title, status, state, link.batteries.get(signal)))
         return tuple(items)
 
@@ -487,8 +586,8 @@ class CalibrationRun:
         left = COUNTDOWN_S - (self._now - began)
         return None if left <= 0 else min(COUNTDOWN_S, max(1, math.ceil(left)))
 
-    def _step_view(self, step: PlanStep, link: LinkView, calibrated: frozenset[str]) -> StepView:
-        parts = tuple(self._part(s, link, calibrated) for s in step.signals)
+    def _step_view(self, step: PlanStep, link: LinkView, scales: _Scales) -> StepView:
+        parts = tuple(self._part(step, s, link, scales) for s in step.signals)
         statuses = {p.status for p in parts}
         status: StepStatus
         if "running" in statuses:
@@ -500,9 +599,10 @@ class CalibrationRun:
         else:
             status = "pending"
         running = [
-            link.progress[p.signal]
+            found
             for p in parts
-            if p.status == "running" and p.signal in link.progress
+            if p.status == "running"
+            and (found := _progress_of(link, p.signal, step.kind)) is not None
         ]
         lead: StepProgress | None = running[0] if running else None
         progress = sum(p.progress for p in parts) / len(parts)
@@ -512,7 +612,7 @@ class CalibrationRun:
         if countdown_s is not None:
             stage = "countdown"
         phase = lead.phase if lead else (stage if stage in ("countdown", "waiting") else None)
-        if status == "running" and step.kind == "baseline":
+        if status == "running" and step.kind in EEG_KINDS:
             progress, phase_left = self._window(step, parts, progress, phase_left)
         return StepView(
             step.id,
@@ -536,9 +636,9 @@ class CalibrationRun:
     ) -> tuple[float, float | None]:
         """Окно ЭЭГ идёт по часам лаунчера, не по ходу моста: отсчёт не зависит от подключений."""
         started = [
-            self._sent[p.signal].started
+            self._sent[(step.id, p.signal)].started
             for p in parts
-            if p.status == "running" and p.signal in self._sent
+            if p.status == "running" and (step.id, p.signal) in self._sent
         ]
         if not started:
             return progress, phase_left

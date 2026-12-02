@@ -88,7 +88,7 @@ def test_state_requires_token(bridge: tuple[BridgeServer, StationMachine]) -> No
     assert data["discipline"] == "darts"
     assert data["camera"] == "USB Camera"
     assert data["state"] == {"kind": "idle", "input": "", "notice": None, "taken": []}
-    assert data["status"] == {"pending": 2, "rejected": 1, "online": True}
+    assert data["status"] == {"pending": 2, "rejected": 1, "online": True, "warnings": []}
 
 
 def test_foreign_host_is_rejected_against_dns_rebinding(

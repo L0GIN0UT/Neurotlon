@@ -18,6 +18,7 @@ from typing import Any, Protocol
 from neurotlon_contracts.contract import SchemaUnavailableError, eeg_methods
 from neurotlon_contracts.sensor_devices import DeviceRef
 
+from . import texts
 from .api import (
     DisciplineConfig,
     HttpStationApi,
@@ -29,9 +30,12 @@ from .config import (
     DEFAULT_BRIDGE_HOST,
     DEFAULT_BRIDGE_PORT,
     DEFAULT_EEG_METHOD,
+    DEFAULT_EEG_TASK,
+    EEG_TASKS,
     ConfigError,
     load_config,
 )
+from .disciplines import single_sensor
 from .sensors import SensorService, duplicate_devices, missing_roles
 
 TOKEN_FILE = "station.token"
@@ -44,11 +48,12 @@ ROLE_TITLES = {
     "emg_left": "датчик игрока 1 (слева)",
     "emg_right": "датчик игрока 2 (справа)",
 }
+FOOTBALL_ROLE_TITLES = {"emg_left": "датчик 1 (влево)", "emg_right": "датчик 2 (вправо)"}
 SENSORS_MODE = "Режим датчиков: настоящие датчики или эмулятор"
 NO_BRIDGE_IN_BUILD = "Мост датчиков не входит в эту установку: выберите «запускаю мост отдельно»"
-SENSORS_MISSING = "Назначьте датчики: {roles}"
 SENSORS_DUPLICATE = "Один и тот же датчик назначен двум сигналам"
 EEG_METHOD_BAD = "Метод ЭЭГ: выберите один из предложенных"
+EEG_TASK_BAD = "Задача ЭЭГ: выберите одну из предложенных"
 
 URL_REQUIRED = "Введите адрес сервера, например https://192.168.1.10"
 URL_SCHEME = "Адрес должен начинаться с https://: токен станции не отправляется открыто"
@@ -61,6 +66,12 @@ CERT_BAD = "Сертификат зала не принят: проверьте,
 OFFLINE = "Нет связи с сервером"
 UNAUTHORIZED = "Токен не подходит: возможно, он скопирован не полностью или станцию пересоздали"
 CERT_REJECTED = "Сертификат сервера не принят: укажите файл сертификата зала"
+
+
+def role_titles(discipline: str, roles: list[str]) -> str:
+    """Названия ролей датчиков дисциплины через запятую (пустой список — пустая строка)."""
+    titles = {**ROLE_TITLES, **FOOTBALL_ROLE_TITLES} if discipline == "football" else ROLE_TITLES
+    return ", ".join(titles[r] for r in roles)
 
 
 class ConfigSource(Protocol):
@@ -88,6 +99,8 @@ class SetupForm:
     eeg_method: str = (
         DEFAULT_EEG_METHOD  # метод ЭЭГ: alpha | emotions (bridge-protocol.schema.json)
     )
+    eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача фазы `focus`, count | gaze
+    single_sensor: bool = False  # футбол: один датчик (запасная настройка стенда)
 
 
 @dataclass(frozen=True)
@@ -95,6 +108,7 @@ class CheckResult:
     discipline: str | None
     error: str | None
     game: str = ""  # файл игры, который будет запускаться
+    server_single: bool = False  # режим одного датчика включён в админке
 
     @property
     def ok(self) -> bool:
@@ -154,6 +168,8 @@ class SetupService:
             # для прежнего окна: сигнал -> серийный номер; назначение ведёт `state.sensors`
             "devices": {r: d.serial for r, d in self.sensors.saved_devices().items() if d.serial},
             "eeg_method": DEFAULT_EEG_METHOD,
+            "eeg_task": DEFAULT_EEG_TASK,
+            "single_sensor": False,
             "has_token": bool(self.saved_token()),
         }
         try:
@@ -167,6 +183,8 @@ class SetupService:
         form["ca_file"] = str(config.ca_file) if config.ca_file else ""
         form["camera"] = config.camera_name or ""
         form["eeg_method"] = config.eeg_method
+        form["eeg_task"] = config.eeg_task
+        form["single_sensor"] = config.single_sensor
         if config.bridge_mode in ("hardware", "emulate"):
             form["sensors"] = config.bridge_mode
         elif self.sensors.available:
@@ -265,7 +283,8 @@ class SetupService:
             return CheckResult(None, f"Сервер ответил ошибкой: {exc}")
         finally:
             client.close()
-        return CheckResult(config.discipline, None)
+        server = single_sensor(config.rules, False)
+        return CheckResult(config.discipline, None, server_single=server)
 
     def check(self, form: SetupForm) -> CheckResult:
         url, token, ca_file, error = self._validate(form)
@@ -275,12 +294,15 @@ class SetupService:
         if found.discipline is None:
             return found
         discipline = found.discipline
+        server = found.server_single
         game = self.resolve_game(form.game_path, discipline)
         if not game:
-            return CheckResult(discipline, GAME_NOT_BUNDLED)
-        return CheckResult(discipline, self._sensor_problem(form, discipline), game)
+            return CheckResult(discipline, GAME_NOT_BUNDLED, server_single=server)
+        single = server or form.single_sensor
+        problem = self._sensor_problem(form, discipline, single)
+        return CheckResult(discipline, problem, game, server)
 
-    def _sensor_problem(self, form: SetupForm, discipline: str) -> str | None:
+    def _sensor_problem(self, form: SetupForm, discipline: str, single: bool) -> str | None:
         if form.sensors not in ("", "hardware", "emulate"):
             return SENSORS_MODE
         if form.sensors and not self.sensors.available:
@@ -291,11 +313,13 @@ class SetupService:
             return str(exc)
         if form.eeg_method not in allowed:
             return EEG_METHOD_BAD
+        if form.eeg_task not in EEG_TASKS:
+            return EEG_TASK_BAD
         if form.sensors == "hardware":
-            missing = missing_roles(discipline, form.devices)
+            missing = missing_roles(discipline, form.devices, single)
             if missing:
-                return SENSORS_MISSING.format(roles=", ".join(ROLE_TITLES[r] for r in missing))
-            if duplicate_devices(discipline, form.devices):
+                return texts.sensors_unassigned(role_titles(discipline, missing))
+            if duplicate_devices(discipline, form.devices, single):
                 return SENSORS_DUPLICATE
         return None
 
@@ -324,6 +348,10 @@ class SetupService:
         if camera:
             lines.append(f"camera_name = {_toml(camera)}")
         lines += [
+            "",
+            "[station]",
+            f"eeg_task = {_toml(form.eeg_task)}",
+            f"single_sensor = {'true' if form.single_sensor else 'false'}",
             "",
             "[game]",
             f"command = [{_toml(str(game))}]",

@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from neurotlon_launcher.api import HttpStationApi, Offline
+from neurotlon_launcher.api import HttpStationApi, Offline, ReceiptWarning
 from neurotlon_launcher.game import SubprocessGameRunner
 from neurotlon_launcher.heartbeat import HeartbeatLoop
 from neurotlon_launcher.machine import Confirm, Done, StationMachine
@@ -48,10 +48,10 @@ class Link:
         self.api = api
         self.up = True
 
-    def submit_result(self, payload: dict[str, Any]) -> None:
+    def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]:
         if not self.up:
             raise Offline("cable unplugged")
-        self.api.submit_result(payload)
+        return self.api.submit_result(payload)
 
 
 class Rig:

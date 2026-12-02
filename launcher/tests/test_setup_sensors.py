@@ -635,3 +635,78 @@ def test_probe_and_check_threads_do_not_keep_the_process_alive(rig: Rig) -> None
     for thread in threading.enumerate():
         if thread.name in {"setup-probe", "setup-check"}:
             assert thread.daemon
+
+
+# --- футбол по новой методике и настройки стенда ---
+
+
+def old_football_roles(tmp_path: Path) -> None:
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "bridge.toml").write_text('[devices]\neeg = "BB-1"\nemg = "CA-1"\n', encoding="utf-8")
+
+
+def test_old_football_roles_are_replaced_with_a_clear_request(tmp_path: Path) -> None:
+    old_football_roles(tmp_path)
+    made = Rig(tmp_path, "football")
+    made.start()
+    state = made.check()
+    assert state["roles"] == ["emg_left", "emg_right"]
+    assert state["error"] == "Назначьте датчики: датчик 1 (влево), датчик 2 (вправо)"
+    assert state["roles_hint"] == texts.FOOTBALL_OLD_ROLES
+    assert made.session.assigned() == {}
+    made.station.stop()
+
+
+def test_single_sensor_toggle_rebuilds_the_roles(tmp_path: Path) -> None:
+    old_football_roles(tmp_path)
+    made = Rig(tmp_path, "football")
+    made.start()
+    assert made.station.command("setup_form", made.form(single_sensor=True))
+    settle(made, 1.0)
+    wait_until(lambda: made.state()["roles_known"])
+    state = made.state()
+    assert (state["roles"], state["single_sensor_server"], state["roles_hint"]) == (
+        ["emg"],
+        False,
+        None,
+    )
+    assert set(made.session.assigned()) == {"emg"}  # прежняя роль годится запасному режиму
+    assert made.station.command("setup_check", made.form(single_sensor=True))
+    assert made.wait_phase("ok")["error"] is None
+    assert made.station.command("setup_form", made.form())
+    state = made.state()
+    assert (state["phase"], state["roles"]) == ("form", ["emg_left", "emg_right"])
+    made.station.stop()
+
+
+def test_server_single_sensor_wins_on_the_setup_screen_and_settings_are_saved(
+    tmp_path: Path,
+) -> None:
+    old_football_roles(tmp_path)
+    outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": True})
+    made = Rig(tmp_path, "football", outcome=outcome)
+    made.start()
+    assert made.station.command("setup_check", made.form(eeg_task="gaze"))
+    state = made.wait_phase("ok")
+    assert (state["roles"], state["single_sensor_server"]) == (["emg"], True)
+    assert made.station.command("setup_save", made.form(eeg_task="gaze"))
+    saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
+    # локальный выбор сохраняется как был: настройка админки действует поверх него
+    assert saved["station"] == {"eeg_task": "gaze", "single_sensor": False}
+    assert made.service.defaults()["eeg_task"] == "gaze"
+    made.station.stop()
+
+
+@pytest.mark.parametrize("changes", [{"eeg_task": 3}, {"single_sensor": "yes"}])
+def test_station_settings_from_the_window_are_type_checked(
+    rig: Rig, changes: dict[str, Any]
+) -> None:
+    assert rig.station.command("setup_check", rig.form(**changes)) is False
+
+
+def test_unknown_eeg_task_fails_the_check(rig: Rig) -> None:
+    rig.start()
+    assert rig.station.command("setup_check", rig.form(eeg_task="sleep"))
+    wait_until(lambda: rig.state()["phase"] != "checking")
+    assert rig.state()["error"] == setup.EEG_TASK_BAD

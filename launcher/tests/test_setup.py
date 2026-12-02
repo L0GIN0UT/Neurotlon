@@ -196,6 +196,8 @@ def test_defaults_are_empty_without_config(tmp_path: Path) -> None:
         "sensors": "",
         "devices": {},
         "eeg_method": "alpha",
+        "eeg_task": "count",
+        "single_sensor": False,
         "games_bundled": False,
         "has_token": False,
     }

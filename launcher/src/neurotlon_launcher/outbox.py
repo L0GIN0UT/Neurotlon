@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +21,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     attempts INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sent', 'rejected')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    warnings TEXT
 )
 """
 
@@ -68,6 +70,8 @@ class ResultQueue(Protocol):
 
     def pending_count(self) -> int: ...
 
+    def dismiss_warnings(self) -> None: ...
+
 
 class Outbox:
     """Порядок отправки — порядок добавления (rowid). Повтор `session_id` не создаёт дубль."""
@@ -81,6 +85,9 @@ class Outbox:
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.execute(_SCHEMA)
         self._db.execute(_ACTIVE_SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(outbox)")}
+        if "warnings" not in columns:  # буфер прежней версии лаунчера
+            self._db.execute("ALTER TABLE outbox ADD COLUMN warnings TEXT")
 
     def close(self) -> None:
         with self._lock:
@@ -184,8 +191,27 @@ class Outbox:
             ).fetchone()
         return int(row[0])
 
-    def mark_sent(self, session_id: str) -> None:
+    def mark_sent(self, session_id: str, warnings: Sequence[tuple[str, str]] = ()) -> None:
+        """Результат принят; `warnings` — пары (код участника, замечание) для волонтёра."""
         self._update(session_id, "sent", None)
+        if warnings:
+            with self._lock:
+                self._db.execute(
+                    "UPDATE outbox SET warnings = ? WHERE session_id = ?",
+                    (json.dumps([list(w) for w in warnings]), session_id),
+                )
+
+    def warnings(self) -> list[tuple[str, str]]:
+        """Непрочитанные замечания сервера в порядке отправки; переживают перезапуск."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT warnings FROM outbox WHERE warnings IS NOT NULL ORDER BY rowid"
+            ).fetchall()
+        return [(str(code), str(kind)) for row in rows for code, kind in json.loads(row[0])]
+
+    def dismiss_warnings(self) -> None:
+        with self._lock:
+            self._db.execute("UPDATE outbox SET warnings = NULL")
 
     def mark_rejected(self, session_id: str, error: str) -> None:
         self._update(session_id, "rejected", error)

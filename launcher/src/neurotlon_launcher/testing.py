@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from neurotlon_launcher.api import DisciplineConfig, Eligibility, Team
+from neurotlon_launcher.api import DisciplineConfig, Eligibility, ReceiptWarning, Team
 from neurotlon_launcher.bridge_link import (
     BurstRecord,
     Hello,
@@ -18,6 +18,7 @@ from neurotlon_launcher.bridge_link import (
     SampleRecord,
     SignalBatch,
     StepProgress,
+    StrikeRecord,
 )
 from neurotlon_launcher.game import GameOutcome, GameRequest
 from neurotlon_launcher.outbox import ActiveSession, OutboxItem
@@ -48,6 +49,7 @@ class FakeApi:
         self.photos: dict[str, bytes] = {}
         self.photo_calls: list[str] = []
         self.started: list[tuple[uuid.UUID, str, list[str]]] = []
+        self.receipt: tuple[ReceiptWarning, ...] = ()
 
     def get_config(self) -> DisciplineConfig:
         if isinstance(self.config, Exception):
@@ -75,7 +77,7 @@ class FakeApi:
             raise self.start_error
         self.started.append((session_id, discipline, participant_codes))
 
-    def submit_result(self, payload: dict[str, Any]) -> None:
+    def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]:
         raise AssertionError("the machine never submits directly")
 
     def heartbeat(
@@ -94,6 +96,10 @@ class FakeQueue:
         self.active: ActiveSession | None = None
         self.rejected_items: list[OutboxItem] = []
         self.exports = 0
+        self.dismissed = 0
+
+    def dismiss_warnings(self) -> None:
+        self.dismissed += 1
 
     def add(self, payload: dict[str, Any]) -> None:
         self.items.append(payload)
@@ -184,6 +190,7 @@ class FakeLink:
         self.states: dict[str, str] = {}
         self.batteries: dict[str, int | None] = {}
         self.calibrated: set[str] = set()
+        self.focused: set[str] = set()
         self.progress: dict[str, StepProgress] = {}
         self.generation = 0
         self.calls: list[tuple[str, ...]] = []
@@ -191,6 +198,7 @@ class FakeLink:
         self.closed = False
         self.samples: list[SampleRecord] = []
         self.bursts: list[BurstRecord] = []
+        self.strikes: list[StrikeRecord] = []
 
     def view(self) -> LinkView:
         return LinkView(
@@ -201,22 +209,28 @@ class FakeLink:
             frozenset(self.calibrated),
             dict(self.progress),
             self.generation,
+            frozenset(self.focused),
         )
 
     def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
         self.calls.append(("calibrate", signal, step))
         self.durations[signal] = duration_s
-        self.calibrated.discard(signal)
+        if step != "focus":
+            self.calibrated.discard(signal)
+        self.focused.discard(signal)
         self.progress.pop(signal, None)
         return self.link == "live"
 
     def reset(self) -> bool:
         self.calls.append(("reset",))
         self.calibrated.clear()
+        self.focused.clear()
         self.progress.clear()
         return self.link == "live"
 
-    def recent(self, after_seq: int, after_burst: int, limit: int) -> SignalBatch:
+    def recent(
+        self, after_seq: int, after_burst: int, limit: int, after_strike: int = 0
+    ) -> SignalBatch:
         fresh = [s for s in self.samples if s.seq > after_seq][-limit:]
         cursor = fresh[-1].seq if fresh else after_seq
         return SignalBatch(
@@ -224,6 +238,7 @@ class FakeLink:
             tuple(fresh),
             tuple(b for b in self.bursts if b.n > after_burst),
             self.generation,
+            tuple(s for s in self.strikes if s.n > after_strike),
         )
 
     def close(self) -> None:
@@ -236,13 +251,16 @@ class FakeLink:
         states: dict[str, str],
         calibrated: tuple[str, ...] = (),
         eeg_method: str | None = None,
+        features: tuple[str, ...] = ("calibration_state",),
+        focused: tuple[str, ...] = (),
     ) -> None:
         self.link = "live"
         self.generation += 1
         self.states = dict(states)
         self.calibrated = set(calibrated)
+        self.focused = set(focused)
         self.progress = {}
-        self.hello = Hello(tuple(states.items()), ("calibration_state",), eeg_method, calibrated)
+        self.hello = Hello(tuple(states.items()), features, eeg_method, calibrated, focused)
 
     def drop(self) -> None:
         self.link = "lost"
@@ -253,7 +271,12 @@ class FakeLink:
     def finish(self, signal: str, step: str) -> None:
         self.progress[signal] = StepProgress(step, "done", 1.0)
         self.calibrated.add(signal)
+        if step == "focus":
+            self.focused.add(signal)
 
     def fail(self, signal: str, step: str, reason: str) -> None:
         self.progress[signal] = StepProgress(step, "failed", 0.0, reason)
-        self.calibrated.discard(signal)
+        if step == "focus":
+            self.focused.discard(signal)
+        else:
+            self.calibrated.discard(signal)

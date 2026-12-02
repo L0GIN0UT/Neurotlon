@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import ssl
 import uuid
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -93,15 +94,35 @@ class DisciplineConfig:
     section: str
     duration_s: int
     max_points: int | None = None
+    rules: Mapping[str, Any] = field(default_factory=dict)  # пусто: сервер их не прислал
+
+
+@dataclass(frozen=True)
+class ReceiptWarning:
+    """Замечание сервера к принятому результату (`ResultReceipt.warnings`)."""
+
+    participant_code: str
+    code: str
+
+
+def _receipt_warnings(response: httpx2.Response) -> tuple[ReceiptWarning, ...]:
+    """Замечания из квитанции; результат уже принят, поэтому непонятный ответ не ошибка."""
+    try:
+        items = response.json()["warnings"]
+        return tuple(ReceiptWarning(str(w["participant_code"]), str(w["code"])) for w in items)
+    except (ValueError, KeyError, TypeError):
+        return ()
 
 
 def _config_from(data: dict[str, Any]) -> DisciplineConfig:
     raw = data.get("max_points")
+    rules = data.get("rules")
     return DisciplineConfig(
         data["discipline"],
         data["section"],
         int(data["duration_s"]),
         int(raw) if raw is not None else None,
+        dict(rules) if isinstance(rules, dict) else {},
     )
 
 
@@ -137,7 +158,7 @@ class StationApi(Protocol):
         self, session_id: uuid.UUID, discipline: str, participant_codes: list[str]
     ) -> None: ...
 
-    def submit_result(self, payload: dict[str, Any]) -> None: ...
+    def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]: ...
 
     def heartbeat(
         self,
@@ -286,8 +307,8 @@ class HttpStationApi:
             },
         )
 
-    def submit_result(self, payload: dict[str, Any]) -> None:
-        self._request("POST", "/results", json_body=payload)
+    def submit_result(self, payload: dict[str, Any]) -> tuple[ReceiptWarning, ...]:
+        return _receipt_warnings(self._request("POST", "/results", json_body=payload))
 
     def heartbeat(
         self,

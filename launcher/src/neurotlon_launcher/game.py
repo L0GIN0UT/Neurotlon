@@ -7,7 +7,7 @@ import logging
 import socket
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Protocol
@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 
 PROTOCOL = 1
 GRACE_S = 420.0  # на обучение и отсчёт перед игрой (калибровку до запуска игры проводит лаунчер)
+# Понг не ограничен по времени (матч идёт по сетам): это лишь аварийный предел зависшей игры.
+PONG_LIMIT_S = 7200.0
 # начала сообщений `Crashed`: по ним `neurotlon-game-check` отличает причины
 DETAIL_START_FAILED = "не удалось запустить игру"
 DETAIL_TIMEOUT = "игра не завершилась вовремя"
@@ -49,6 +51,8 @@ class GameRequest:
     duration_s: int
     players: tuple[Player, ...]
     max_points: int | None = None  # лимит очков за секцию; нет у понга и без связи
+    signals: tuple[str, ...] | None = None  # `launch.signals`; None: поля нет
+    rules: Mapping[str, Any] | None = None  # `launch.rules`; None: значения по умолчанию
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,8 @@ class GameEntry:
     points: int | None = None
     wins: int | None = None
     reason: str | None = None
+    components: Mapping[str, int] | None = None  # футбол: баллы за змейку и ворота
+    sets: tuple[tuple[int, int], ...] | None = None  # понг: (свои, соперника) по сетам
 
 
 @dataclass(frozen=True)
@@ -122,6 +128,10 @@ def launch_document(
     }
     if request.max_points is not None and request.discipline != "pong":
         launch["max_points"] = request.max_points
+    if request.signals:
+        launch["signals"] = list(request.signals)
+    if request.rules:
+        launch["rules"] = dict(request.rules)
     return launch
 
 
@@ -150,10 +160,25 @@ def parse_result(path: Path, request: GameRequest) -> GameOutcome:
     for code in codes:
         raw = by_code[code]
         if raw["outcome"] == "completed":
-            entries.append(GameEntry(code, "completed", int(raw["points"]), raw.get("wins"), None))
+            entries.append(_completed_entry(code, raw))
         else:
             entries.append(GameEntry(code, "not_completed", None, None, raw.get("reason", "other")))
     return Finished(tuple(entries))
+
+
+def _completed_entry(code: str, raw: dict[str, Any]) -> GameEntry:
+    """Доигравший участник с подробностями; границы и суммы уже проверил `result_problem`."""
+    components = raw.get("components")
+    sets = raw.get("sets")
+    return GameEntry(
+        code,
+        "completed",
+        int(raw["points"]),
+        raw.get("wins"),
+        None,
+        None if components is None else {name: int(value) for name, value in components.items()},
+        None if sets is None else tuple((int(mine), int(theirs)) for mine, theirs in sets),
+    )
 
 
 BRIDGE_WAIT_S = 20.0
@@ -214,6 +239,7 @@ class SubprocessGameRunner:
         monotonic: Callable[[], float] = time.monotonic,
         bridge_ready: Callable[[], bool] | None = None,
         bridge_wait_s: float = BRIDGE_WAIT_S,
+        pong_limit_s: float | None = None,
     ) -> None:
         self._command = command
         self._workdir = workdir
@@ -221,6 +247,7 @@ class SubprocessGameRunner:
         self._bridge = (bridge_host, bridge_port)
         self._fullscreen = fullscreen
         self._grace_s = grace_s
+        self._pong_limit_s = pong_limit_s  # None: понг ограничен как все (проверка игр)
         self._monotonic = monotonic
         self._request: GameRequest | None = None
         self._proc: ManagedProcess | None = None
@@ -274,7 +301,10 @@ class SubprocessGameRunner:
             self._close_log()
             self._early = Crashed(f"{DETAIL_START_FAILED}: {exc}")
             return
-        self._deadline = self._monotonic() + request.duration_s + self._grace_s
+        limit = float(request.duration_s)
+        if request.discipline == "pong" and self._pong_limit_s is not None:
+            limit = max(limit, self._pong_limit_s)
+        self._deadline = self._monotonic() + limit + self._grace_s
         log.info("game started: %s, session %s", self._command, request.session_id)
 
     def poll(self) -> GameOutcome | None:

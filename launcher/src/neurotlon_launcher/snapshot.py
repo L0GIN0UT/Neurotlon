@@ -100,6 +100,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
             "connect_error": None,
             "sensors": [],
             "eeg_method": None,
+            "eeg_task": machine.eeg_task,
             "steps": [],
             "current": None,
             "ready": False,
@@ -113,6 +114,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
         "connect_error": screen.run.connect_error,
         "sensors": [_sensor_view(s) for s in screen.run.sensors],
         "eeg_method": link.hello.eeg_method if link.hello else None,
+        "eeg_task": machine.eeg_task,
         "steps": [_step_view(step) for step in screen.run.steps],
         "current": screen.run.current,
         "ready": screen.run.ready,
@@ -148,12 +150,12 @@ def state_view(machine: StationMachine) -> dict[str, Any]:
                 "kind": "playing",
                 "players": _candidates(state.players),
                 "offline": state.offline,
-                "default_limit": state.default_limit,
             }
         case Done():
             return {
                 "kind": "done",
                 "lines": list(state.lines),
+                "details": list(state.details),
                 "seconds_left": round(max(0.0, machine.done_seconds_left()), 1),
                 "seconds_total": DONE_SECONDS,
             }
@@ -194,6 +196,7 @@ def snapshot(
             "pending": status.pending,
             "rejected": status.rejected,
             "online": status.online,
+            "warnings": list(status.warnings),
         },
         "state": state_view(machine),
     }
