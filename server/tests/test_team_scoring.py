@@ -4,10 +4,13 @@ import pytest
 
 from neurotlon_server.scoring import (
     DisciplineIn,
+    PlaceholderScoring,
     ResultIn,
+    awaiting_technical,
     discipline_tallies,
     football_k,
     is_final,
+    score_participants,
     score_teams,
 )
 
@@ -198,3 +201,44 @@ def test_technical_win_is_a_match_without_a_finished_opponent() -> None:
 def test_results_are_final_when_everything_live_is_locked(statuses: list[str], final: bool) -> None:
     results = [res(i, i, status=status) for i, status in enumerate(statuses, start=1)]
     assert is_final([*results, res(99, 9, status="confirmed", voided=True)]) is final
+
+
+def walkover(session: str = "w") -> list[ResultIn]:
+    return [
+        pong(1, 1, 1, session),
+        res(2, 2, "pong", outcome="not_completed", points=None, session=session),
+    ]
+
+
+def personal(results: list[ResultIn]) -> int:
+    return score_participants(results, PEOPLE, DISCIPLINES, PlaceholderScoring())[1].total
+
+
+def test_an_automatic_walkover_win_scores_nothing_until_the_admin_confirms() -> None:
+    results = walkover()
+    assert awaiting_technical(results) == {1}
+    assert (personal(results), values(results, "pong")) == (0, {1: 0, 2: 0})
+    confirmed = [pong(1, 1, 1, "w", technical=True), results[1]]
+    assert awaiting_technical(confirmed) == set()
+    assert (personal(confirmed), values(confirmed, "pong")) == (10, {1: 1, 2: 0})
+
+
+def test_an_opponent_without_a_live_row_does_not_finish_the_match() -> None:
+    alone = [pong(1, 1, 1, "w")]
+    voided = [pong(1, 1, 1, "w"), pong(2, 2, 0, "w", voided=True)]
+    assert awaiting_technical(alone) == awaiting_technical(voided) == {1}
+
+
+def test_a_finished_match_and_a_loser_wait_for_nothing() -> None:
+    finished = [pong(1, 1, 1, "m"), pong(2, 2, 0, "m")]
+    lost = [
+        pong(1, 1, 0, "w"),
+        res(2, 2, "pong", outcome="not_completed", points=None, session="w"),
+    ]
+    assert awaiting_technical(finished) == awaiting_technical(lost) == set()
+    assert personal(finished) == 10
+
+
+def test_the_walkover_section_still_counts_as_passed() -> None:
+    score = score_participants(walkover(), PEOPLE, DISCIPLINES, PlaceholderScoring())[1]
+    assert (score.sections_passed, score.awaiting_technical) == (1, 1)

@@ -636,26 +636,43 @@ describe('предварительный расчёт и снятие фикса
 })
 
 describe('техническая победа', () => {
-  test('ставится отдельным действием с причиной', async () => {
+  test('ставится отдельным действием: соперник, подтверждение, обновление списка', async () => {
     const server = createFakeServer('admin', 'boss')
     server.routes.set('GET /conflicts', () => json([]))
+    const team = (number: number, code: string) => ({
+      id: number,
+      number,
+      name: `T${number}`,
+      color: '#000000',
+      members: [{ code, display_name: null, number_in_team: 1 }],
+    })
+    server.routes.set('GET /teams', () => json({ teams: [team(1, 'NT03'), team(2, 'NT04')] }))
+    server.routes.set('GET /results', () => json({ total: 1, items: [stored()] }))
     server.routes.set('POST /results/technical-win', () =>
       json(stored({ discipline: 'pong', points: 0, wins: 1, technical_win: true }), 201),
     )
     renderJudge(server)
     await openTab('Поиск и правка')
+    fireEvent.click(screen.getByRole('button', { name: 'Найти' }))
+    await waitFor(() => expect(server.count('GET /results')).toBe(1))
     const form = screen.getByRole('form', { name: 'Техническая победа в понге' })
     const submit = within(form).getByRole('button', { name: 'Поставить техническую победу' }) as HTMLButtonElement
     fireEvent.change(within(form).getByLabelText('ID победителя'), { target: { value: '3' } })
+    expect(await within(form).findByText('Соперник по паре: NT04')).toBeDefined()
     expect(submit.disabled).toBe(true)
     fireEvent.change(within(form).getByLabelText('Причина технической победы (в журнал)'), {
       target: { value: 'соперник снят' },
     })
     fireEvent.click(submit)
+    const dialog = await screen.findByRole('dialog', { name: 'Поставить техническую победу?' })
+    expect(dialog.textContent).toContain('Соперник по паре: NT04')
+    expect(server.count('POST /results/technical-win')).toBe(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Да, поставить' }))
     expect(await within(form).findByText(/техническая победа/, { selector: 'p[role="status"]' })).toBeDefined()
     expect(server.bodies('POST /results/technical-win')).toEqual([
       { participant_code: 'NT03', section: 'bci', reason: 'соперник снят' },
     ])
+    await waitFor(() => expect(server.count('GET /results')).toBe(2))
   })
 
   test('отменяется из правки результата с причиной', async () => {
@@ -675,5 +692,58 @@ describe('техническая победа', () => {
     await waitFor(() =>
       expect(server.bodies('PATCH /results/*')).toEqual([{ technical_win: false, change_reason: 'ошибка' }]),
     )
+  })
+})
+
+describe('тексты фиксации и конфликты', () => {
+  test('фиксация публикует очки и её можно снять', async () => {
+    const server = createFakeServer('admin', 'boss')
+    server.routes.set('GET /conflicts', () => json([]))
+    server.routes.set('GET /corrections', () => json([]))
+    server.routes.set('GET /results', () => json({ total: 1, items: [stored()] }))
+    renderJudge(server)
+    await openTab('Итоги')
+    expect(await screen.findByText('Фиксацию можно снять: очки и победитель снова скроются.')).toBeDefined()
+    expect(screen.queryByText(/нельзя отменить/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать итоги' }))
+    expect((await screen.findByRole('dialog')).textContent).toContain('появятся на табло')
+  })
+
+  test('техническая победа видна в конфликте', async () => {
+    const server = createFakeServer('admin', 'boss')
+    const result = (id: number, technical_win: boolean) => ({
+      id,
+      points: 0,
+      wins: 1,
+      outcome: 'completed',
+      reason: null,
+      technical_win,
+      source: 'admin',
+      finished_at: '2027-01-01T09:00:00Z',
+      created_at: '2027-01-01T09:00:00Z',
+    })
+    server.routes.set('GET /conflicts', () =>
+      json([{ participant_code: 'NT03', discipline: 'pong', section: 'bci', results: [result(1, true), result(2, false)] }]),
+    )
+    renderJudge(server)
+    const labels = await screen.findAllByRole('radio')
+    expect(labels[0]?.closest('label')?.textContent).toContain('техническая победа')
+    expect(labels[1]?.closest('label')?.textContent).not.toContain('техническая победа')
+  })
+})
+
+describe('ждёт технической победы', () => {
+  test('виден в итогах и в правке результата', async () => {
+    const server = createFakeServer('admin', 'boss')
+    server.routes.set('GET /conflicts', () => json([]))
+    server.routes.set('GET /corrections', () => json([]))
+    const row = stored({ discipline: 'pong', points: 0, wins: 1, awaiting_technical_win: true })
+    server.routes.set('GET /results', () => json({ total: 1, items: [row] }))
+    renderJudge(server)
+    await openTab('Итоги')
+    expect(await screen.findByText('Ждут технической победы (не засчитаны): 1')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Перейти к победам' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Найти' }))
+    expect(await screen.findByText(/^Ждёт технической победы: соперник не доиграл/)).toBeDefined()
   })
 })

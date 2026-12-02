@@ -97,6 +97,7 @@ def build_workbook(db: Session, scoring: SectionScoring) -> Workbook:
             "Итого",
             "Секций пройдено",
             "Нужно решение",
+            "Понг: ждёт технической победы",
         ],
         bold=True,
     )
@@ -111,6 +112,7 @@ def build_workbook(db: Session, scoring: SectionScoring) -> Workbook:
                     member.total,
                     member.sections_passed,
                     "да" if member.conflicts else None,
+                    "да" if member.awaiting_technical else None,
                 ],
             )
     for sheet in workbook.worksheets:

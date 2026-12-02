@@ -67,6 +67,7 @@ class ParticipantScore:
     by_section: dict[tuple[str, str], int] = field(default_factory=dict)
     passed_by_discipline: dict[str, int] = field(default_factory=dict)
     conflicts_by_discipline: dict[str, int] = field(default_factory=dict)
+    awaiting_technical: int = 0  # pong wins that count only after a technical win
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,26 @@ def group_live(results: Iterable[ResultIn]) -> dict[tuple[int, str, str], list[R
         if not result.voided and result.status in COUNTED_STATUSES:
             groups[(result.participant_id, result.discipline, result.section)].append(result)
     return groups
+
+
+def awaiting_technical(results: Iterable[ResultIn]) -> set[int]:
+    """Ids of pong results whose `wins=1` was sent without a finished opponent.
+
+    They are kept as sent but score nothing, for the team or the player, until the admin sets
+    a technical win."""
+    live = [r for r in results if not r.voided and r.discipline == "pong"]
+    finished: dict[str, set[int]] = defaultdict(set)
+    for r in live:
+        if r.outcome == "completed":
+            finished[r.session_id].add(r.participant_id)
+    return {
+        r.id
+        for r in live
+        if r.outcome == "completed"
+        and r.wins == 1
+        and not r.technical
+        and not finished[r.session_id] - {r.participant_id}
+    }
 
 
 def pong_matches(
@@ -293,15 +314,17 @@ def score_participants(
     disciplines: Iterable[DisciplineIn],
     scoring: SectionScoring,
 ) -> dict[int, ParticipantScore]:
+    rows_in = list(results)
+    waiting = awaiting_technical(rows_in)
     by_code = {d.code: d for d in disciplines}
     per_person: dict[int, list[list[ResultIn]]] = defaultdict(list)
-    for (participant_id, _, _), rows in group_live(results).items():
+    for (participant_id, _, _), rows in group_live(rows_in).items():
         per_person[participant_id].append(rows)
 
     scores: dict[int, ParticipantScore] = {}
     for person in participants:
         total = bci = physical = 0
-        passed = conflicts = 0
+        passed = conflicts = unconfirmed = 0
         by_discipline: dict[str, int] = {}
         by_section: dict[tuple[str, str], int] = {}
         passed_by: dict[str, int] = {}
@@ -312,6 +335,9 @@ def score_participants(
                 conflicts_by[rows[0].discipline] = conflicts_by.get(rows[0].discipline, 0) + 1
                 continue
             row = rows[0]
+            if row.id in waiting:
+                unconfirmed += 1
+                row = replace(row, wins=0)
             points = scoring.score(row, by_code[row.discipline])
             total += points
             passed += row.outcome == "completed"
@@ -335,6 +361,7 @@ def score_participants(
             by_section,
             passed_by,
             conflicts_by,
+            unconfirmed,
         )
     return scores
 

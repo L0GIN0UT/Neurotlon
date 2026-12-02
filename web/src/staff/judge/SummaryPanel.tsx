@@ -25,6 +25,8 @@ interface Totals {
   legacyFootball: number
   /** Результаты понга, принятые со счётом не по настройкам. */
   offRules: number
+  /** Победы в понге, ждущие технической победы. */
+  awaiting: number
 }
 
 async function loadTotals(api: StaffApi): Promise<Totals> {
@@ -42,6 +44,7 @@ async function loadTotals(api: StaffApi): Promise<Totals> {
     openCorrections: corrections.length,
     legacyFootball: active.filter(lacksComponents).length,
     offRules: active.filter(setsOffRules).length,
+    awaiting: active.filter((r) => r.awaiting_technical_win).length,
   }
 }
 
@@ -53,6 +56,7 @@ function unreadyItems(t: Totals): string[] {
   if (t.legacyFootball > 0) {
     items.push(`Футбольных результатов без разбивки (не входят в K): ${t.legacyFootball}`)
   }
+  if (t.awaiting > 0) items.push(`Победы в понге ждут технической победы: ${t.awaiting}`)
   if (t.confirmed === 0) items.push('Нет подтверждённых результатов для фиксации')
   return items
 }
@@ -194,6 +198,13 @@ export function SummaryPanel({ api, onNavigate }: Props) {
               }
               link={{ label: 'Перейти к правке', onClick: () => onNavigate('search') }}
             />
+            {totals.awaiting > 0 && (
+              <CheckItem
+                ok={false}
+                text={`Ждут технической победы (не засчитаны): ${totals.awaiting}`}
+                link={{ label: 'Перейти к победам', onClick: () => onNavigate('search') }}
+              />
+            )}
             {totals.offRules > 0 && (
               <CheckItem
                 ok={false}

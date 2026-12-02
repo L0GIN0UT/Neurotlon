@@ -3,7 +3,7 @@ import { DISCIPLINES } from '../shared/types.ts'
 import type { Discipline, Section } from '../shared/types.ts'
 import { formatSets } from '../shared/rules.ts'
 import type { StoredResult } from './api.ts'
-import { lacksComponents } from './resultPatch.ts'
+import { AWAITING_TECHNICAL, lacksComponents } from './resultPatch.ts'
 
 export const SECTIONS: Section[] = ['bci', 'physical']
 
@@ -50,6 +50,10 @@ export function scoreCell(
     return { text: 'не пройдено', tone: 'warn', title: result.comment ?? undefined }
   }
   const points = result.points ?? 0
+  if (discipline === 'pong' && result.awaiting_technical_win) {
+    const note = 'Победа ждёт технической победы: пока не засчитана'
+    return { text: `${points} · ${AWAITING_TECHNICAL}`, tone: 'warn', title: note, note }
+  }
   if (discipline === 'pong') {
     const verdict = result.wins === 1 ? 'победа' : result.wins === 0 ? 'поражение' : ''
     return {

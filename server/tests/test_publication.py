@@ -141,12 +141,23 @@ def test_walkover_counts_only_after_a_technical_win(
     post(client, stations, walkover_body(1, [[2, 4]]))
     admin = admin_client(app, db)
     assert team(app, admin)["by_discipline"]["pong"] == 0  # automatic wins=1 is not a match
+    assert team(app, admin)["top"]["pong"][0]["points"] == 0  # nor personal points
+    (waiting,) = [r for r in admin.get(f"{API}/results").json()["items"] if r["wins"] == 1]
+    assert (waiting["awaiting_technical_win"], waiting["wins"]) == (True, 1)  # kept as sent
+    sheet = load_workbook(BytesIO(admin.get(f"{API}/export.xlsx").content))["Участники"]
+    header, *lines = [list(r) for r in sheet.iter_rows(values_only=True)]
+    marked = {
+        line[1]: dict(zip(header, line, strict=True))["Понг: ждёт технической победы"]
+        for line in lines
+    }
+    assert (marked["Name 3"], marked["Name 4"]) == ("да", None)
     response = win(admin)
     assert response.status_code == 201, response.text
     validate("StoredResult", response.json())
     assert (response.json()["technical_win"], response.json()["wins"]) == (True, 1)
     assert team(app, admin)["by_discipline"]["pong"] == 1
     assert team(app, admin)["top"]["pong"][0]["points"] == 10  # personal points
+    assert response.json()["awaiting_technical_win"] is False
     audit = db.scalars(select(AuditLog).where(AuditLog.action == "result.technical_win")).one()
     assert audit.reason == "no show"
     assert win(admin).status_code == 409

@@ -128,6 +128,7 @@ export interface ConflictResult {
   wins: number | null
   components?: Components | null
   sets?: SetScore[] | null
+  technical_win?: boolean
   outcome: 'completed' | 'not_completed'
   reason: string | null
   source: string
@@ -164,6 +165,10 @@ export interface StoredResult {
   voided: boolean
   /** Техническая победа в понге, поставленная админом. */
   technical_win?: boolean
+  /** Понг: матч доиграли оба. */
+  match_finished?: boolean
+  /** Победа без доигравшего соперника: не засчитана до технической победы. */
+  awaiting_technical_win?: boolean
   /** Предупреждения из квитанции приёма (коды сервера). */
   warnings?: string[]
 }

@@ -109,6 +109,7 @@ def test_conflict_appears_and_counts_nothing(app: FastAPI, client: TestClient, d
         "sets",
         "outcome",
         "reason",
+        "technical_win",
         "source",
         "finished_at",
         "created_at",

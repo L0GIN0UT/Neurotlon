@@ -12,6 +12,7 @@ from neurotlon_contracts.contract import entry_details_problem
 from neurotlon_server.audit import write_audit
 from neurotlon_server.auth import Db, Now, require_role
 from neurotlon_server.codes import normalize_code
+from neurotlon_server.db import begin_immediate
 from neurotlon_server.errors import ProblemError, conflict, not_found
 from neurotlon_server.models import (
     CorrectionRequest,
@@ -64,6 +65,8 @@ class ResultOut(BaseModel):
     version: int
     voided: bool
     technical_win: bool
+    match_finished: bool  # pong: both players of the session completed
+    awaiting_technical_win: bool  # wins=1 without a finished opponent: not counted yet
     # Found when the result was received (the same codes as in the receipt).
     warnings: list[str]
 
@@ -90,7 +93,29 @@ class ResultPatch(BaseModel):
     ]
 
 
-def _out(row: SectionResult, code: str, session: GameSession | None) -> ResultOut:
+def _finished_matches(db: Db, session_ids: set[str]) -> set[str]:
+    """Pong sessions in which both players completed."""
+    return set(
+        db.scalars(
+            select(SectionResult.session_id)
+            .where(
+                SectionResult.session_id.in_(session_ids),
+                SectionResult.discipline == "pong",
+                SectionResult.outcome == "completed",
+                SectionResult.voided_at.is_(None),
+            )
+            .group_by(SectionResult.session_id)
+            .having(func.count() == 2)
+        )
+    )
+
+
+def _single_out(db: Db, row: SectionResult, code: str) -> ResultOut:
+    finished = row.session_id in _finished_matches(db, {row.session_id})
+    return _out(row, code, db.get(GameSession, row.session_id), finished)
+
+
+def _out(row: SectionResult, code: str, session: GameSession | None, finished: bool) -> ResultOut:
     found = (session.warnings or []) if session else []
     return ResultOut(
         warnings=[w["code"] for w in found if w["participant_code"] == code],
@@ -112,6 +137,15 @@ def _out(row: SectionResult, code: str, session: GameSession | None) -> ResultOu
         version=row.version,
         voided=row.voided_at is not None,
         technical_win=row.technical is not None,
+        match_finished=finished,
+        awaiting_technical_win=(
+            row.discipline == "pong"
+            and row.outcome == "completed"
+            and row.wins == 1
+            and row.technical is None
+            and row.voided_at is None
+            and not finished
+        ),
     )
 
 
@@ -293,7 +327,11 @@ def list_results(
         s.session_id: s
         for s in db.scalars(select(GameSession).where(GameSession.session_id.in_(ids)))
     }
-    items = [_out(row, code, sessions.get(row.session_id)) for row, code in rows]
+    finished = _finished_matches(db, ids)
+    items = [
+        _out(row, code, sessions.get(row.session_id), row.session_id in finished)
+        for row, code in rows
+    ]
     return ResultPage(total=total, items=items)
 
 
@@ -482,11 +520,12 @@ def cancel_technical_win(
     )
     db.commit()
     db.refresh(row)
-    return _out(row, code, db.get(GameSession, row.session_id))
+    return _single_out(db, row, code)
 
 
 @router.patch("/{result_id}")
 def patch_result(result_id: int, body: ResultPatch, db: Db, now: Now, user: Staff) -> ResultOut:
+    begin_immediate(db)  # the match must not get a technical win while it is being edited
     row = db.get(SectionResult, result_id)
     if row is None:
         raise not_found("Result not found")
@@ -532,7 +571,7 @@ def patch_result(result_id: int, body: ResultPatch, db: Db, now: Now, user: Staf
     )
     db.commit()
     db.refresh(row)
-    return _out(row, code, db.get(GameSession, row.session_id))
+    return _single_out(db, row, code)
 
 
 class UnlockRequest(BaseModel):

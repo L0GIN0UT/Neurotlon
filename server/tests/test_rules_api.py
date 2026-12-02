@@ -213,7 +213,10 @@ def test_replay_ignores_fewer_goal_balls(
 ) -> None:
     body = football_body(snake=5, goal=3)
     assert post(client, stations, body).status_code == 201
-    admin_client(app, db).patch(f"{API}/disciplines/football", json={"rules": {"goal_balls": 1}})
+    row = db.get(Discipline, "football")  # the admin cannot go below recorded goals
+    assert row is not None
+    row.rules = {"goal_balls": 1}
+    db.commit()
     assert post(client, stations, body).status_code == 200
 
 

@@ -186,7 +186,13 @@ describe('футбол: змейка и ворота', () => {
 })
 
 describe('понг по сетам', () => {
-  const pong = row({ discipline: 'pong', points: 8, wins: 1, sets: [[5, 3], [3, 1]] })
+  const pong = row({
+    discipline: 'pong',
+    points: 8,
+    wins: 1,
+    sets: [[5, 3], [3, 1]],
+    match_finished: true,
+  })
 
   test('меняются только сеты', () => {
     const draft = { ...draftOf(pong), sets: [['3', '5']] as [string, string][], changeReason: 'r' }
@@ -238,5 +244,25 @@ describe('лимиты и неизменённые значения', () => {
     const skipped = row({ outcome: 'not_completed', points: null, reason: 'health' })
     const draft = { ...draftOf(skipped), outcome: 'completed' as const, points: '400', changeReason: 'r' }
     expect(buildPatch(skipped, draft, 180)).toEqual({ error: 'Очки — целое число от 0 до 180' })
+  })
+})
+
+describe('ничья по сетам', () => {
+  const walkover = row({ discipline: 'pong', points: 6, wins: 1, sets: [[5, 1], [1, 5]], match_finished: false })
+
+  test('комментарий прерванного матча с равными сетами проходит', () => {
+    expect(buildPatch(walkover, { ...draftOf(walkover), comment: 'ok', changeReason: 'r' })).toEqual({
+      patch: { comment: 'ok', change_reason: 'r' },
+    })
+  })
+
+  test('равные сеты прерванного матча можно записать', () => {
+    const draft = { ...draftOf(walkover), sets: [['5', '2'], ['2', '5']] as [string, string][], changeReason: 'r' }
+    expect(buildPatch(walkover, draft)).toEqual({ patch: { sets: [[5, 2], [2, 5]], change_reason: 'r' } })
+  })
+
+  test('нетронутые равные сеты доигранного матча не мешают комментарию', () => {
+    const finished = { ...walkover, match_finished: true }
+    expect('patch' in buildPatch(finished, { ...draftOf(finished), comment: 'ok', changeReason: 'r' })).toBe(true)
   })
 })

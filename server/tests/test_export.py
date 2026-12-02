@@ -76,6 +76,7 @@ def test_export_headers_and_sheets(app: FastAPI, db: Session, played: None) -> N
         "Итого",
         "Секций пройдено",
         "Нужно решение",
+        "Понг: ждёт технической победы",
     ]
 
 

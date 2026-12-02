@@ -228,6 +228,12 @@ export function ResultEditor({ api, row, maxPoints = null, goalBalls = null, onS
           </button>
         </p>
       )}
+      {!row.voided && row.awaiting_technical_win && (
+        <p className="warning">
+          Ждёт технической победы: соперник не доиграл, победа пока не засчитана ни команде, ни
+          участнику. Поставить её можно формой «Техническая победа в понге».
+        </p>
+      )}
       {!row.voided && setsOffRules(row) && (
         <p className="warning">
           При приёме счёт по сетам не совпал с настройками понга: проверьте результат.

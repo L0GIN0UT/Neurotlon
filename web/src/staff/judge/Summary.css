@@ -149,11 +149,6 @@
   margin: 0;
 }
 
-.staff .card.summary-action .irreversible {
-  color: var(--warn);
-  font-weight: 600;
-}
-
 .staff .card.summary-action ul {
   margin: 0;
   padding-left: 20px;

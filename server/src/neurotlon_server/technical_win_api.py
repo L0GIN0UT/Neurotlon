@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from neurotlon_server.audit import write_audit
 from neurotlon_server.auth import Db, Now
+from neurotlon_server.db import begin_immediate
 from neurotlon_server.errors import ProblemError
 from neurotlon_server.models import GameSession, Participant, SectionResult, User
 from neurotlon_server.results import (
@@ -25,12 +26,11 @@ from neurotlon_server.results_admin_api import (
     ResultOut,
     Staff,
     _guarded_update,
-    _live_session_rows,
-    _out,
+    _single_out,
     _snapshot,
 )
 from neurotlon_server.scoreboard_api import load_inputs
-from neurotlon_server.scoring import COUNTED_STATUSES, is_final
+from neurotlon_server.scoring import is_final
 
 router = APIRouter(prefix="/api/v1/results", tags=["results"])
 
@@ -61,6 +61,7 @@ def _opponent(db: Db, winner: Participant) -> Participant:
 
 
 def _pong_rows(db: Db, participant: Participant, section: str) -> list[SectionResult]:
+    """Every result of the section that is not voided."""
     return list(
         db.scalars(
             select(SectionResult).where(
@@ -68,18 +69,32 @@ def _pong_rows(db: Db, participant: Participant, section: str) -> list[SectionRe
                 SectionResult.discipline == "pong",
                 SectionResult.section == section,
                 SectionResult.voided_at.is_(None),
-                SectionResult.status.in_(COUNTED_STATUSES),
             )
         )
+    )
+
+
+def _refuse_if_opponent_has_won(opponent: Participant, theirs: list[SectionResult]) -> None:
+    """One match of a pair has one winner: whatever session the opponent's result is in."""
+    held = [r for r in theirs if r.outcome == "completed" or r.technical is not None]
+    if not held:
+        return
+    numbers = ", ".join(f"№{r.id}" for r in held)
+    if any(r.technical is not None for r in held):
+        raise _refused(
+            f"Соперник {opponent.code}: уже стоит техническая победа ({numbers}), "
+            "сначала отмените её, чтобы аннулировать этот исход"
+        )
+    raise _refused(
+        f"Соперник {opponent.code}: есть доигранный результат понга в этой части ({numbers}). "
+        "Сначала аннулируйте его: на вкладке «Конфликты» оставьте строки одного матча "
+        "или исправьте этот результат на «не пройдено»"
     )
 
 
 def _on_existing(db: Db, row: SectionResult) -> tuple[dict[str, Any], SectionResult]:
     if row.technical is not None:
         raise _refused("Техническая победа уже стоит")
-    others = [o for o in _live_session_rows(db, row.session_id) if o.id != row.id]
-    if any(o.outcome == "completed" for o in others):
-        raise _refused("Соперник доиграл матч: исправьте результат обычной правкой")
     before = _snapshot(row) | {"version": row.version}
     values: dict[str, Any] = {
         "outcome": "completed",
@@ -151,18 +166,18 @@ def _new_match(
 
 @router.post("/technical-win", status_code=201)
 def technical_win(body: TechnicalWin, db: Db, now: Now, user: Staff) -> ResultOut:
+    begin_immediate(db)  # a parallel request must see this one's rows, or wait for them
     winner = find_participants(db, [body.participant_code])[body.participant_code]
     opponent = _opponent(db, winner)
     mine = _pong_rows(db, winner, body.section)
     theirs = _pong_rows(db, opponent, body.section)
+    _refuse_if_opponent_has_won(opponent, theirs)
     if len(mine) > 1 or len(theirs) > 1:
         raise _refused("Сначала разрешите конфликт результатов этой секции")
     if mine:
         before, row = _on_existing(db, mine[0])
         db.refresh(row)
     else:
-        if any(r.outcome == "completed" for r in theirs):
-            raise _refused("Соперник доиграл матч: исправьте результат обычной правкой")
         before, row = None, _new_match(db, winner, opponent, body.section, user, now)
     write_audit(
         db,
@@ -176,4 +191,4 @@ def technical_win(body: TechnicalWin, db: Db, now: Now, user: Staff) -> ResultOu
     )
     db.commit()
     db.refresh(row)
-    return _out(row, winner.code, db.get(GameSession, row.session_id))
+    return _single_out(db, row, winner.code)

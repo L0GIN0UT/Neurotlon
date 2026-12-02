@@ -639,6 +639,8 @@ paths:
         частично. Если правила меняют `throws` или `goal_balls`, а лимит секции равен
         вычисленному по прежним правилам (дартс `2 × throws`, футбол `5 + goal_balls`),
         лимит переходит к новому. Изменение пишется в аудит; действует со следующей сессии.
+        Уменьшить `goal_balls` ниже голов записанного неаннулированного результата нельзя
+        (`409 goal_balls_in_use`).
       security:
         - volunteerSession: []
       parameters:
@@ -665,6 +667,8 @@ paths:
         "403":
           $ref: "#/components/responses/Problem"
         "404":
+          $ref: "#/components/responses/Problem"
+        "409":
           $ref: "#/components/responses/Problem"
         "422":
           $ref: "#/components/responses/Problem"
@@ -979,7 +983,8 @@ paths:
         участника — он становится `completed` с `wins: 1`; нет — записывается матч, соперник
         `not_completed` (`no_show`). Учитывается в командном счёте и личных очках. Отмена —
         `PATCH /results/{id}` с `technical_win: false`. Аудит `result.technical_win`.
-        `409 technical_win_refused`: соперник доиграл, нет пары, конфликт, уже стоит.
+        `409 technical_win_refused`: у соперника в этой части есть неаннулированный `completed`
+        результат или техническая победа (в любой сессии), нет пары, конфликт, уже стоит.
       security:
         - volunteerSession: []
       requestBody:
@@ -1909,6 +1914,8 @@ components:
         - version
         - voided
         - technical_win
+        - match_finished
+        - awaiting_technical_win
         - warnings
       additionalProperties: false
       properties:
@@ -1955,6 +1962,14 @@ components:
         technical_win:
           type: boolean
           description: Техническая победа, поставленная админом.
+        match_finished:
+          type: boolean
+          description: Понг — оба игрока сессии `completed`.
+        awaiting_technical_win:
+          type: boolean
+          description: |
+            `wins: 1` при недоигравшем сопернике: хранится, но не засчитывается ни команде, ни
+            участнику до технической победы админа.
         warnings:
           type: array
           description: Предупреждения этого участника из квитанции приёма.
@@ -2027,6 +2042,7 @@ components:
         - invalid_entries
         - result_voided
         - technical_win_refused
+        - goal_balls_in_use
 
     Problem:
       type: object
