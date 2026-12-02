@@ -167,3 +167,7 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.staff .summary-score {
+  margin-bottom: 16px;
+}

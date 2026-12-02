@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { DisciplineIcon } from '../../shared/icons/DisciplineIcon.tsx'
 import { DISCIPLINE_NAMES } from '../../shared/messages.ts'
 import type { DisciplineSettings, StaffApi } from '../api.ts'
+import { RuleFields } from './RuleFields.tsx'
+import { changedRules, ruleDraft, rulesProblem } from './ruleDraft.ts'
 import { ErrorText } from '../ui.tsx'
 import { useAction, useLoader } from '../hooks.ts'
 
@@ -29,7 +31,8 @@ export function DisciplinesTab({ api }: { api: StaffApi }) {
     <section className="stack">
       <p className="hint">
         Лимит очков за секцию действует для дартса и футбола (физика и BCI); понг считается по победам.
-        Новое время применяется со следующей сессии, идущая не обрывается. Изменение пишется в журнал.
+        Новые настройки применяются со следующей сессии, идущая не обрывается. Изменение пишется в
+        журнал.
       </p>
       <ErrorText error={list.error} />
       <div className="discipline-grid">
@@ -41,6 +44,15 @@ export function DisciplinesTab({ api }: { api: StaffApi }) {
   )
 }
 
+function fieldValues(discipline: DisciplineSettings): Record<Field, string> {
+  return {
+    game_duration_s: String(discipline.game_duration_s),
+    physical_duration_s: String(discipline.physical_duration_s),
+    win_points: String(discipline.win_points),
+    max_section_points: String(discipline.max_section_points),
+  }
+}
+
 interface CardProps {
   api: StaffApi
   discipline: DisciplineSettings
@@ -49,27 +61,30 @@ interface CardProps {
 
 function DisciplineCard({ api, discipline, onSaved }: CardProps) {
   const action = useAction()
-  const [values, setValues] = useState<Record<Field, string>>({
-    game_duration_s: String(discipline.game_duration_s),
-    physical_duration_s: String(discipline.physical_duration_s),
-    win_points: String(discipline.win_points),
-    max_section_points: String(discipline.max_section_points),
-  })
+  const [values, setValues] = useState<Record<Field, string>>(() => fieldValues(discipline))
+  const [rules, setRules] = useState(() => ruleDraft(discipline))
   const [saved, setSaved] = useState(false)
   const name = DISCIPLINE_NAMES[discipline.code]
 
-  const changes: Partial<Record<Field, number>> = {}
+  const changes: Partial<Omit<DisciplineSettings, 'code'>> = {}
   let valid = true
   for (const field of FIELDS) {
     const value = Number(values[field.id])
     if (!Number.isInteger(value) || value < field.min || value > field.max) valid = false
     else if (value !== discipline[field.id]) changes[field.id] = value
   }
+  const ruleError = rulesProblem(discipline.code, rules)
+  const newRules = ruleError ? null : changedRules(discipline, rules)
+  if (newRules) changes.rules = newRules
   const dirty = Object.keys(changes).length > 0
 
   async function save() {
     setSaved(false)
-    if (await action.run(() => api.patchDiscipline(discipline.code, changes))) {
+    const updated = await action.run(() => api.patchDiscipline(discipline.code, changes))
+    if (updated) {
+      // сервер мог сам сдвинуть лимит вслед за правилами
+      setValues(fieldValues(updated))
+      setRules(ruleDraft(updated))
       setSaved(true)
       onSaved()
     }
@@ -111,14 +126,23 @@ function DisciplineCard({ api, discipline, onSaved }: CardProps) {
           </label>
         ))}
       </div>
+      <RuleFields
+        code={discipline.code}
+        draft={rules}
+        onChange={(next) => {
+          setSaved(false)
+          setRules(next)
+        }}
+      />
       {!valid && <p className="error">Проверьте значения: целые числа в допустимых пределах</p>}
+      {ruleError && <p className="error">{ruleError}</p>}
       <ErrorText error={action.error} />
       <div className="discipline-actions">
         <button
           type="button"
           className="primary"
           aria-label={`Сохранить ${name}`}
-          disabled={!dirty || !valid || action.busy}
+          disabled={!dirty || !valid || ruleError !== null || action.busy}
           onClick={() => void save()}
         >
           Сохранить

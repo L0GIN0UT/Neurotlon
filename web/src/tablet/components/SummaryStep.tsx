@@ -1,3 +1,4 @@
+import { formatSets } from '../../shared/rules.ts'
 import type { Discipline } from '../api.ts'
 import { DISCIPLINE_NAMES, REASON_TEXTS } from '../messages.ts'
 import type { EntryInput } from '../payload.ts'
@@ -44,6 +45,9 @@ export function SummaryStep({
               {entry.completed ? (
                 <span>
                   Очки: {entry.points}
+                  {entry.components &&
+                    ` (змейка ${entry.components.snake}, ворота ${entry.components.goal})`}
+                  {entry.sets && ` · сеты ${formatSets(entry.sets)}`}
                   {discipline === 'pong' && winner !== null && (
                     <> {winner === entry.code ? '· победа' : '· поражение'}</>
                   )}

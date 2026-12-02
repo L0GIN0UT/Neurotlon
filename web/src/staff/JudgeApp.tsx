@@ -44,6 +44,8 @@ function JudgeTabs({ api }: { api: StaffApi }) {
   const limits: Partial<Record<Discipline, number>> = Object.fromEntries(
     (settings.data ?? []).map((d) => [d.code, d.max_section_points]),
   )
+  const goalBalls =
+    (settings.data ?? []).find((d) => d.code === 'football')?.rules?.goal_balls ?? null
   return (
     <>
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
@@ -53,9 +55,9 @@ function JudgeTabs({ api }: { api: StaffApi }) {
       />
       {tab === 'conflicts' && <ConflictsPanel api={api} />}
       {tab === 'corrections' && (
-        <CorrectionsPanel api={api} limits={limits} />
+        <CorrectionsPanel api={api} limits={limits} goalBalls={goalBalls} />
       )}
-      {tab === 'search' && <SearchPanel api={api} limits={limits} />}
+      {tab === 'search' && <SearchPanel api={api} limits={limits} goalBalls={goalBalls} />}
       {tab === 'lock' && <SummaryPanel api={api} onNavigate={setTab} />}
     </>
   )

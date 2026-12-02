@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
+import { snapshot } from '../board/fixtures.ts'
 import { createFakeServer, json, problem } from '../test/fakeServer.ts'
 import type { FakeServer } from '../test/fakeServer.ts'
 import type { StoredResult } from './api.ts'
@@ -554,5 +555,45 @@ describe('длинный список результатов', () => {
     await openTab('Поиск и правка')
     fireEvent.click(await screen.findByRole('button', { name: 'Найти' }))
     expect(await screen.findByText('Показано 1 из 450: уточните поиск.')).toBeDefined()
+  })
+})
+
+describe('командный счёт на странице результатов', () => {
+  test('очки за дисциплины, значения команд и предупреждение о футболе без разбивки', async () => {
+    const server = createFakeServer('admin', 'boss')
+    server.routes.set('GET /conflicts', () => json([]))
+    server.routes.set('GET /corrections', () => json([]))
+    server.routes.set('GET /results', () =>
+      json({ total: 1, items: [stored({ discipline: 'football', points: 9 })] }),
+    )
+    server.routes.set('GET /scoreboard', () => json(snapshot))
+    renderJudge(server)
+    await openTab('Итоги')
+    const section = await screen.findByRole('region', { name: 'Командный счёт' })
+    const red = (await within(section).findByRole('rowheader', { name: 'Красные' })).closest('tr')
+    expect(red?.textContent).toContain('сумма 80')
+    expect(red?.textContent).toContain('K 23 (змейка 63, ворота 32)')
+    expect(red?.textContent).toContain('матчей 1')
+    expect(
+      await screen.findByText('Футбольные результаты без разбивки, не входят в K: 1'),
+    ).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Перейти к правке' }))
+    expect(await screen.findByRole('heading', { name: 'Поиск и правка результатов' })).toBeDefined()
+  })
+})
+
+describe('счёт понга не по настройкам', () => {
+  test('виден в итогах и в правке результата', async () => {
+    const server = createFakeServer('admin', 'boss')
+    server.routes.set('GET /conflicts', () => json([]))
+    server.routes.set('GET /corrections', () => json([]))
+    const row = stored({ discipline: 'pong', points: 11, wins: 1, sets: [[11, 7]], warnings: ['sets_off_rules'] })
+    server.routes.set('GET /results', () => json({ total: 1, items: [row] }))
+    renderJudge(server)
+    await openTab('Итоги')
+    expect(await screen.findByText('Результаты понга, принятые со счётом не по настройкам: 1')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить в поиске' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Найти' }))
+    expect(await screen.findByText(/При приёме счёт по сетам не совпал/)).toBeDefined()
   })
 })

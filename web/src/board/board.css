@@ -156,6 +156,40 @@ body.board-body {
   color: #9fb0d6;
 }
 
+/* Подпись под числами: из чего они получены (в футболе суммы за змейку и ворота). */
+.detail {
+  width: 100%;
+  text-align: center;
+  font-size: calc(var(--u) * 2);
+  line-height: 1.2;
+  color: #9fb0d6;
+  white-space: nowrap;
+}
+
+.detail.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: calc(var(--u) * 1.6);
+}
+
+.detail.split span {
+  color: color-mix(in srgb, var(--team) 35%, #fff);
+}
+
+.detail.split span:first-child {
+  text-align: right;
+}
+
+.detail.split span:last-child {
+  text-align: left;
+}
+
+.detail i {
+  font-style: normal;
+  font-weight: 700;
+}
+
 /* Топ-5 игроков: пять равных строк на всю высоту полосы */
 .top {
   min-width: 0;
@@ -365,6 +399,16 @@ body.board-body {
 
 .overlay .versus {
   font-size: calc(40px * var(--scale));
+  gap: calc(12px * var(--scale));
+}
+
+.overlay .detail {
+  display: block;
+  font-size: calc(15px * var(--scale));
+}
+
+.overlay .detail.split {
+  display: grid;
   gap: calc(12px * var(--scale));
 }
 

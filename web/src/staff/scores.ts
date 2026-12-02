@@ -1,7 +1,9 @@
 // Баллы участника в списке админки: по результатам секций, ничего не хранится отдельно.
 import { DISCIPLINES } from '../shared/types.ts'
 import type { Discipline, Section } from '../shared/types.ts'
+import { formatSets } from '../shared/rules.ts'
 import type { StoredResult } from './api.ts'
+import { lacksComponents } from './resultPatch.ts'
 
 export const SECTIONS: Section[] = ['bci', 'physical']
 
@@ -10,6 +12,8 @@ export interface Cell {
   text: string
   /** Пояснение к ячейке (всплывающая подсказка). */
   title?: string
+  /** Пометка текстом для скринридера: цвета и подсказки ему не слышны. */
+  note?: string
   tone: 'none' | 'good' | 'warn'
 }
 
@@ -51,12 +55,19 @@ export function scoreCell(
     return {
       text: verdict ? `${points} · ${verdict}` : String(points),
       tone: result.wins === 1 ? 'good' : 'none',
-      title: 'Счёт матча',
+      title: result.sets ? `Счёт по сетам: ${formatSets(result.sets)}` : 'Счёт матча',
     }
   }
+  const text = limit === undefined ? String(points) : `${points} из ${limit}`
+  if (lacksComponents(result)) {
+    const note = 'Нет разбивки змейка/ворота: не входит в командное K'
+    return { text, tone: 'warn', title: note, note }
+  }
+  const parts = result.components
   return {
-    text: limit === undefined ? String(points) : `${points} из ${limit}`,
+    text,
     tone: 'none',
+    ...(parts ? { title: `Змейка ${parts.snake}, ворота ${parts.goal}` } : {}),
   }
 }
 

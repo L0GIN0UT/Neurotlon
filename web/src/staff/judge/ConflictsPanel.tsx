@@ -3,6 +3,7 @@ import { DISCIPLINE_NAMES, SECTION_NAMES } from '../../shared/messages.ts'
 import type { Conflict, StaffApi } from '../api.ts'
 import { ErrorText } from '../ui.tsx'
 import { formatTime } from '../format.ts'
+import { describeScore } from '../resultPatch.ts'
 import { useAction, useLoader } from '../hooks.ts'
 
 export function ConflictsPanel({ api }: { api: StaffApi }) {
@@ -60,7 +61,7 @@ function ConflictCard({ api, conflict, onResolved }: CardProps) {
               />{' '}
               Оставить №{result.id}:{' '}
               {result.outcome === 'completed'
-                ? `очки ${result.points ?? 0}${result.wins === null ? '' : `, побед ${result.wins}`}`
+                ? describeScore(result)
                 : 'не пройдено'}
               , источник {result.source}, {formatTime(result.finished_at)}
             </label>

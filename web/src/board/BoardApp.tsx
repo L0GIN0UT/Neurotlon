@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { DisciplineIcon } from '../shared/icons/DisciplineIcon.tsx'
 import { BOARD_DISCIPLINES, bandMax, disciplineName, duelTeams, teamStyle } from './model.ts'
-import { Top, Versus } from './parts.tsx'
+import { Top, ValueDetail, Versus } from './parts.tsx'
 import { useScoreboard } from './useScoreboard.ts'
 import type { BoardTeam, SourceFactory } from './useScoreboard.ts'
 import './board.css'
@@ -26,6 +26,7 @@ function Band({
         </span>
         <span className="band-name">{name}</span>
         <Versus a={a} b={b} discipline={discipline} />
+        <ValueDetail a={a} b={b} discipline={discipline} />
       </div>
       <Top rows={b?.top[discipline] ?? []} side="b" team={b} max={max} />
     </section>
@@ -55,18 +56,18 @@ export function BoardApp({ createSource }: Props) {
       {board !== null && a === undefined && <p className="empty">Ждём жеребьёвки</p>}
       {a !== undefined && (
         <>
-          <header className="duel" aria-label="Счёт дуэли">
+          <header className="duel" aria-label="Командный счёт">
             <h2 className="team-name name-a" style={teamStyle(a)}>
               {a.name}
             </h2>
-            <span className="duel-score score-a" style={teamStyle(a)} aria-label="Победы команды A">
-              <span className="digits">{a.duel_score}</span>
+            <span className="duel-score score-a" style={teamStyle(a)} aria-label="Очки команды A">
+              <span className="digits">{a.score}</span>
             </span>
             <span className="vs">
               <span className="digits">VS</span>
             </span>
-            <span className="duel-score score-b" style={teamStyle(b)} aria-label="Победы команды B">
-              <span className="digits">{b?.duel_score ?? 0}</span>
+            <span className="duel-score score-b" style={teamStyle(b)} aria-label="Очки команды B">
+              <span className="digits">{b?.score ?? 0}</span>
             </span>
             <h2 className="team-name name-b" style={teamStyle(b)}>
               {b?.name ?? ''}

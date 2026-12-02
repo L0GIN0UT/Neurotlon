@@ -6,7 +6,7 @@ import type { BoardTeam, Scoreboard } from './useScoreboard.ts'
 /** Порядок полос на табло и строк в оверлее. */
 export const BOARD_DISCIPLINES = ['darts', 'football', 'pong'] as const
 
-/** Команды A и B: первые две по номеру (жеребьёвка делит команды на дуэли попарно). */
+/** Команды A и B: первые две по номеру (команды делятся на пары по номерам). */
 export function duelTeams(board: Scoreboard | null): [BoardTeam | undefined, BoardTeam | undefined] {
   const sorted = [...(board?.teams ?? [])].sort((a, b) => a.number - b.number)
   return [sorted[0], sorted[1]]

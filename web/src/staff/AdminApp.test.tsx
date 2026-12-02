@@ -1648,3 +1648,69 @@ describe('экспорт', () => {
     expect(card?.classList.contains('standalone')).toBe(true)
   })
 })
+
+describe('дисциплины: настройки правил', () => {
+  function setup() {
+    const server = createFakeServer('admin')
+    const rows = [
+      {
+        code: 'pong',
+        game_duration_s: 120,
+        physical_duration_s: 300,
+        win_points: 10,
+        max_section_points: 10,
+        rules: { points_to_win: 5, sets: 1 },
+      },
+      {
+        code: 'football',
+        game_duration_s: 180,
+        physical_duration_s: 180,
+        win_points: 10,
+        max_section_points: 8,
+        rules: { goal_balls: 3, element_limit_s: 90, single_sensor: false },
+      },
+    ]
+    server.routes.set('GET /disciplines', () => json(rows))
+    server.routes.set('PATCH /disciplines/*', (body, url) => {
+      const row = rows.find((r) => url.pathname.endsWith(r.code))
+      const patch = body as { rules?: { goal_balls?: number } }
+      if (row) Object.assign(row.rules, patch.rules)
+      if (row && patch.rules?.goal_balls) row.max_section_points = 5 + patch.rules.goal_balls
+      return json(row)
+    })
+    return server
+  }
+
+  test('понг: только нечётные значения, отправляется изменённое поле', async () => {
+    const server = setup()
+    renderAdmin(server)
+    await openTab('Дисциплины')
+    const group = await screen.findByRole('group', { name: 'Понг' })
+    const save = within(group).getByRole('button', { name: 'Сохранить Понг' }) as HTMLButtonElement
+    const points = within(group).getByLabelText('Очков в сете, нечёт. (Понг)')
+    fireEvent.change(points, { target: { value: '6' } })
+    expect(within(group).getByText('Очков в сете: нечётное число от 3 до 21')).toBeDefined()
+    expect(save.disabled).toBe(true)
+    fireEvent.change(points, { target: { value: '7' } })
+    fireEvent.click(save)
+    await within(group).findByText('Сохранено')
+    expect(server.bodies('PATCH /disciplines/*')).toEqual([{ rules: { points_to_win: 7 } }])
+  })
+
+  test('футбол: лимит, сдвинутый сервером, показывается после сохранения', async () => {
+    const server = setup()
+    renderAdmin(server)
+    await openTab('Дисциплины')
+    const group = await screen.findByRole('group', { name: 'Футбол' })
+    fireEvent.change(within(group).getByLabelText('Ударов по воротам, шт. (Футбол)'), {
+      target: { value: '5' },
+    })
+    fireEvent.click(within(group).getByRole('checkbox'))
+    fireEvent.click(within(group).getByRole('button', { name: 'Сохранить Футбол' }))
+    await within(group).findByText('Сохранено')
+    expect(server.bodies('PATCH /disciplines/*')).toEqual([
+      { rules: { goal_balls: 5, single_sensor: true } },
+    ])
+    expect((within(group).getByLabelText('Лимит секции, очк. (Футбол)') as HTMLInputElement).value).toBe('10')
+  })
+})

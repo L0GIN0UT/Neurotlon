@@ -12,9 +12,11 @@ interface Props {
   api: StaffApi
   /** Лимит очков за секцию по дисциплинам. */
   limits?: Partial<Record<Discipline, number>>
+  /** Ударов по воротам по настройкам футбола. */
+  goalBalls?: number | null
 }
 
-export function SearchPanel({ api, limits = {} }: Props) {
+export function SearchPanel({ api, limits = {}, goalBalls = null }: Props) {
   const action = useAction()
   const [participant, setParticipant] = useState('')
   const [discipline, setDiscipline] = useState<Discipline | ''>('')
@@ -83,6 +85,7 @@ export function SearchPanel({ api, limits = {} }: Props) {
           api={api}
           row={row}
           maxPoints={limits[row.discipline] ?? null}
+          goalBalls={goalBalls}
           onSaved={(saved) =>
             setRows((current) => current?.map((r) => (r.id === saved.id ? saved : r)) ?? null)
           }

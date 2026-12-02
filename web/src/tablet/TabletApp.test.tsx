@@ -314,7 +314,7 @@ describe('section points limit', () => {
   })
 
   test('an empty field needs points, and exactly the limit is recorded', async () => {
-    const server = createServer('football')
+    const server = createServer('darts')
     await toEntry(server)
     fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
     expect(await screen.findByText('Введите очки за секцию')).toBeDefined()
@@ -338,8 +338,7 @@ describe('section points limit', () => {
 })
 
 describe('football flow', () => {
-  test('one section points field replaces elements and accuracy', async () => {
-    const server = createServer('football')
+  async function toEntry(server: Server) {
     setEligibility(server)
     renderApp(server)
     await login()
@@ -347,16 +346,48 @@ describe('football flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
     await screen.findByRole('heading', { name: 'Ввод результата' })
-    expect(screen.queryByRole('button', { name: /Элемент 1/ })).toBeNull()
-    expect(screen.queryByLabelText('Очки за точность')).toBeNull()
-    enterPoints('8')
+  }
+
+  const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+  const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } })
+
+  test('snake and goal are two fields, points are their sum', async () => {
+    const server = createServer('football')
+    await toEntry(server)
+    expect(screen.queryByLabelText('Очки за секцию')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
-    expect(await screen.findByText('Очки: 8')).toBeDefined()
+    expect(await screen.findByText('Введите баллы и за змейку, и за ворота')).toBeDefined()
+    type('Змейка (0–5)', '4')
+    fireEvent.click(screen.getByRole('button', { name: 'Увеличить ворота на 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Увеличить ворота на 1' }))
+    expect(screen.getByText('Очки за секцию: 6')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    expect(await screen.findByText('Очки: 6 (змейка 4, ворота 2)')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Записать' }))
     await screen.findByRole('heading', { name: 'Записано' })
     expect((server.bodies('POST /results') as ResultSubmission[])[0]?.entries).toEqual([
-      { participant_code: 'NT07', outcome: 'completed', points: 8 },
+      { participant_code: 'NT07', outcome: 'completed', points: 6, components: { snake: 4, goal: 2 } },
     ])
+  })
+
+  test('goal balls come from the rules', async () => {
+    const server = createServer('football')
+    server.routes.set('GET /me/config', () =>
+      json({
+        discipline: 'football',
+        section: 'physical',
+        duration_s: 180,
+        max_points: 10,
+        rules: { goal_balls: 5, element_limit_s: 90, single_sensor: false },
+      }),
+    )
+    await toEntry(server)
+    expect(field('Ворота (0–5)').max).toBe('5')
+    type('Змейка (0–5)', '6')
+    type('Ворота (0–5)', '5')
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    expect(screen.getAllByText('Змейка — целое число от 0 до 5').length).toBeGreaterThan(0)
+    expect(server.bodies('POST /results')).toEqual([])
   })
 })
 
@@ -386,24 +417,36 @@ describe('not completed', () => {
 })
 
 describe('pong flow', () => {
-  test('needs two players, one winner, and sends wins', async () => {
-    const server = createServer('pong')
+  async function toEntry(server: Server) {
     server.routes.set('GET /participants/*', () => json(eligibility('NT03')))
     renderApp(server)
     await login()
-
     await addParticipant('ID игрока', '3')
     expect((screen.getByRole('button', { name: 'Далее' }) as HTMLButtonElement).disabled).toBe(true)
     await addParticipant('ID игрока', 'NT14')
     fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
     await screen.findByRole('heading', { name: 'Ввод результата' })
+  }
 
-    const points = screen.getAllByLabelText('Очки')
-    fireEvent.change(points[0] as HTMLElement, { target: { value: '7' } })
-    fireEvent.change(points[1] as HTMLElement, { target: { value: '11' } })
+  const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+  test('needs the score of the sets and a winner that agrees with it', async () => {
+    const server = createServer('pong')
+    await toEntry(server)
+    expect(screen.queryByLabelText('Очки')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    expect(await screen.findByText('Введите счёт по сетам')).toBeDefined()
+
+    type('Сет 1: NT03', '3')
+    type('Сет 1: NT14', '5')
     fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
     expect(await screen.findByText('Выберите победителя')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Победил NT03' }))
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    expect(await screen.findByText('Победитель не совпадает со счётом по сетам')).toBeDefined()
 
     fireEvent.click(screen.getByRole('button', { name: 'Победил NT14' }))
     fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
@@ -411,9 +454,46 @@ describe('pong flow', () => {
     await screen.findByRole('heading', { name: 'Записано' })
 
     expect((server.bodies('POST /results') as ResultSubmission[])[0]?.entries).toEqual([
-      { participant_code: 'NT03', outcome: 'completed', points: 7, wins: 0 },
-      { participant_code: 'NT14', outcome: 'completed', points: 11, wins: 1 },
+      { participant_code: 'NT03', outcome: 'completed', points: 3, wins: 0, sets: [[3, 5]] },
+      { participant_code: 'NT14', outcome: 'completed', points: 5, wins: 1, sets: [[5, 3]] },
     ])
+  })
+
+  test('the number and length of sets follow the settings', async () => {
+    const server = createServer('pong')
+    server.routes.set('GET /me/config', () =>
+      json({
+        discipline: 'pong',
+        section: 'physical',
+        duration_s: 300,
+        max_points: null,
+        rules: { points_to_win: 7, sets: 3 },
+      }),
+    )
+    await toEntry(server)
+    expect(screen.getByText(/Сет до 7 очков, сетов в матче: 3/)).toBeDefined()
+    type('Сет 1: NT03', '7')
+    type('Сет 1: NT14', '2')
+    fireEvent.click(screen.getByRole('button', { name: 'Победил NT03' }))
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    expect(await screen.findByText('Матч не закончен: для победы нужно выиграть сетов: 2')).toBeDefined()
+    type('Сет 2: NT03', '7')
+    type('Сет 2: NT14', '6')
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    expect(await screen.findByText('Очки: 14 · сеты 7:2, 7:6 · победа')).toBeDefined()
+  })
+
+  test('when one player did not finish there are no sets', async () => {
+    const server = createServer('pong')
+    await toEntry(server)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Не пройдено' })[1] as HTMLElement)
+    expect(screen.queryByText('Счёт по сетам')).toBeNull()
+    type('Очки', '2')
+    fireEvent.click(screen.getByRole('button', { name: 'К сводке' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Записать' }))
+    await screen.findByRole('heading', { name: 'Записано' })
+    const entries = (server.bodies('POST /results') as ResultSubmission[])[0]?.entries
+    expect(entries?.[0]).toEqual({ participant_code: 'NT03', outcome: 'completed', points: 2, wins: 1 })
   })
 })
 
@@ -641,5 +721,47 @@ describe('participant input', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Сканировать QR' }))
     expect(await screen.findByText('Камера недоступна. Введите ID вручную.')).toBeDefined()
     expect(screen.getByLabelText('ID участника')).toBeDefined()
+  })
+})
+
+describe('settings changed in the admin', () => {
+  async function toEntry() {
+    await addParticipant('ID участника', '7')
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
+    await screen.findByRole('heading', { name: 'Ввод результата' })
+  }
+
+  const config = (goal_balls: number) =>
+    json({
+      discipline: 'football',
+      section: 'physical',
+      duration_s: 180,
+      max_points: 5 + goal_balls,
+      rules: { goal_balls, element_limit_s: 90, single_sensor: false },
+    })
+
+  test('a new record reads the config again without a reload', async () => {
+    const server = createServer('football')
+    setEligibility(server)
+    server.routes.set('GET /me/config', () => config(3))
+    renderApp(server)
+    await login()
+    await screen.findByRole('heading', { name: 'Участник' })
+    server.routes.set('GET /me/config', () => config(5))
+    await toEntry()
+    expect(screen.getByLabelText('Ворота (0–5)')).toBeDefined()
+  })
+
+  test('without a connection the last copy is used', async () => {
+    const server = createServer('football')
+    setEligibility(server)
+    server.routes.set('GET /me/config', () => config(4))
+    renderApp(server)
+    await login()
+    await screen.findByRole('heading', { name: 'Участник' })
+    server.routes.set('GET /me/config', () => Promise.reject(new TypeError('Failed to fetch')))
+    await toEntry()
+    expect(screen.getByLabelText('Ворота (0–4)')).toBeDefined()
   })
 })

@@ -10,9 +10,11 @@ interface Props {
   api: StaffApi
   /** Лимит очков за секцию по дисциплинам. */
   limits?: Partial<Record<Discipline, number>>
+  /** Ударов по воротам по настройкам футбола. */
+  goalBalls?: number | null
 }
 
-export function CorrectionsPanel({ api, limits = {} }: Props) {
+export function CorrectionsPanel({ api, limits = {}, goalBalls = null }: Props) {
   const list = useLoader(() => api.corrections('open'))
   const corrections = list.data ?? []
   return (
@@ -25,6 +27,7 @@ export function CorrectionsPanel({ api, limits = {} }: Props) {
           api={api}
           correction={correction}
           limits={limits}
+          goalBalls={goalBalls}
           onDone={list.reload}
         />
       ))}
@@ -37,7 +40,7 @@ interface CardProps extends Props {
   onDone: () => void
 }
 
-function CorrectionCard({ api, correction, limits = {}, onDone }: CardProps) {
+function CorrectionCard({ api, correction, limits = {}, goalBalls = null, onDone }: CardProps) {
   const action = useAction()
   const [rows, setRows] = useState<StoredResult[] | null>(null)
   const label = `Запрос ${correction.id}`
@@ -75,6 +78,7 @@ function CorrectionCard({ api, correction, limits = {}, onDone }: CardProps) {
           api={api}
           row={row}
           maxPoints={limits[row.discipline] ?? null}
+          goalBalls={goalBalls}
           onSaved={(saved) =>
             setRows((current) => current?.map((r) => (r.id === saved.id ? saved : r)) ?? null)
           }

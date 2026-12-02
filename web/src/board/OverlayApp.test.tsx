@@ -46,18 +46,18 @@ describe('оверлей OBS', () => {
     expect(FakeEventSource.instances.map((s) => s.url)).toEqual(['/api/v1/scoreboard/stream'])
   })
 
-  test('по умолчанию score: названия, счёт дуэли и суммы по дисциплинам без игроков', () => {
+  test('по умолчанию score: названия, командный счёт и значения по дисциплинам без игроков', () => {
     renderOverlay()
     push(snapshot)
     expect(screen.getByText('Красные')).toBeDefined()
     expect(screen.getByText('Синие')).toBeDefined()
-    expect(screen.getByLabelText('Победы команды A').textContent).toBe('2')
-    expect(screen.getByLabelText('Победы команды B').textContent).toBe('1')
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('2')
+    expect(screen.getByLabelText('Очки команды B').textContent).toBe('1')
     const rows = Array.from(document.querySelectorAll('.row'))
     expect(rows.map((r) => r.querySelector('.versus')?.textContent)).toEqual([
       '80vs15',
-      '40vs0',
-      '10vs20',
+      '23vs21',
+      '1vs2',
     ])
     for (const row of rows) expect(row.querySelector('svg[data-icon]')).not.toBeNull()
     expect(screen.queryByText('Аня')).toBeNull()
@@ -77,9 +77,9 @@ describe('оверлей OBS', () => {
   test('обновляется по новому событию', () => {
     renderOverlay()
     push(snapshot)
-    push({ teams: snapshot.teams.map((t) => ({ ...t, name: `${t.name}!`, duel_score: 7 })) })
+    push({ teams: snapshot.teams.map((t) => ({ ...t, name: `${t.name}!`, score: 3 })) })
     expect(screen.getByText('Красные!')).toBeDefined()
-    expect(screen.getByLabelText('Победы команды A').textContent).toBe('7')
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('3')
   })
 
   test('scale задаёт размер через --scale', () => {

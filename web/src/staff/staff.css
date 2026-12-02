@@ -426,6 +426,12 @@ body:has(.staff) {
   align-content: start;
 }
 
+/* Настройки правил идут под временем и лимитами. */
+.staff .discipline-fields.discipline-rules {
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, currentcolor 18%, transparent);
+}
+
 .staff .with-unit {
   position: relative;
   display: block;
@@ -888,4 +894,14 @@ body:has(.staff) {
 .staff button.icon-btn svg {
   width: 17px;
   height: 17px;
+}
+
+/* Текст только для скринридера. */
+.staff .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
