@@ -30,25 +30,18 @@ def signals_for(discipline: str | None, single_sensor: bool = False) -> tuple[st
     return SIGNALS.get(discipline or "", ())
 
 
-def single_sensor(rules: Mapping[str, Any] | None, local: bool) -> bool:
-    """Режим одного датчика футбола: включён на сервере или в настройках стенда.
-
-    Сервер отдаёт `single_sensor` всегда, и `false` по умолчанию не отличить от «не задано»,
-    поэтому включённая настройка сервера имеет приоритет, а выключенная оставляет локальную.
-    """
-    return bool(rules and rules.get(SINGLE_SENSOR_RULE) is True) or local
-
-
 def launch_rules(
     discipline: str, rules: Mapping[str, Any] | None, single: bool
 ) -> dict[str, Any] | None:
-    """`rules` для `launch.json`; `None` — настроек нет, игра берёт значения по умолчанию."""
-    if not rules:
-        return None
-    result = dict(rules)
+    """`rules` для `launch.json`; `None` — настроек нет, игра берёт значения по умолчанию.
+
+    Режим одного датчика футбола назначается только настройкой стенда: значение сервера
+    заменяется ею.
+    """
+    result = dict(rules or {})
     if discipline == "football":
         result[SINGLE_SENSOR_RULE] = single  # то же, что говорят `signals`
-    return result
+    return result or None
 
 
 def session_duration(discipline: str, duration_s: int, rules: Mapping[str, Any] | None) -> int:

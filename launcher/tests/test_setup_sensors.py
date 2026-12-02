@@ -666,11 +666,7 @@ def test_single_sensor_toggle_rebuilds_the_roles(tmp_path: Path) -> None:
     settle(made, 1.0)
     wait_until(lambda: made.state()["roles_known"])
     state = made.state()
-    assert (state["roles"], state["single_sensor_server"], state["roles_hint"]) == (
-        ["emg"],
-        False,
-        None,
-    )
+    assert (state["roles"], state["roles_hint"]) == (["emg"], None)
     assert set(made.session.assigned()) == {"emg"}  # прежняя роль годится запасному режиму
     assert made.station.command("setup_check", made.form(single_sensor=True))
     assert made.wait_phase("ok")["error"] is None
@@ -680,21 +676,31 @@ def test_single_sensor_toggle_rebuilds_the_roles(tmp_path: Path) -> None:
     made.station.stop()
 
 
-def test_server_single_sensor_wins_on_the_setup_screen_and_settings_are_saved(
-    tmp_path: Path,
+@pytest.mark.parametrize("server", [False, True])
+def test_only_the_station_setting_decides_the_roles_and_is_saved(
+    tmp_path: Path, server: bool
 ) -> None:
     old_football_roles(tmp_path)
-    outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": True})
+    outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": server})
     made = Rig(tmp_path, "football", outcome=outcome)
     made.start()
-    assert made.station.command("setup_check", made.form(eeg_task="gaze"))
-    state = made.wait_phase("ok")
-    assert (state["roles"], state["single_sensor_server"]) == (["emg"], True)
-    assert made.station.command("setup_save", made.form(eeg_task="gaze"))
+    assert made.station.command("setup_check", made.form(eeg_task="gaze", single_sensor=True))
+    assert made.wait_phase("ok")["roles"] == ["emg"]
+    assert made.station.command("setup_save", made.form(eeg_task="gaze", single_sensor=True))
     saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
-    # локальный выбор сохраняется как был: настройка админки действует поверх него
-    assert saved["station"] == {"eeg_task": "gaze", "single_sensor": False}
-    assert made.service.defaults()["eeg_task"] == "gaze"
+    assert saved["station"] == {"eeg_task": "gaze", "single_sensor": True}
+    assert made.service.defaults()["single_sensor"] is True
+    made.station.stop()
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_server_value_does_not_switch_the_station_to_one_sensor(
+    tmp_path: Path, server: bool
+) -> None:
+    outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": server})
+    made = Rig(tmp_path, "football", outcome=outcome)
+    made.start()
+    assert made.check()["roles"] == ["emg_left", "emg_right"]
     made.station.stop()
 
 

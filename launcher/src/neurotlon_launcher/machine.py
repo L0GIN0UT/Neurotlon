@@ -41,7 +41,6 @@ from .calibration import Reset as ResetCommand
 from .codes import normalize_code
 from .config import DEFAULT_EEG_TASK
 from .disciplines import DEFAULT_DURATION_S, launch_rules, session_duration, signals_for
-from .disciplines import single_sensor as single_sensor_mode
 from .game import (
     Aborted,
     Crashed,
@@ -216,10 +215,6 @@ class SessionSettings:
     rules: Mapping[str, Any] | None
 
 
-class SensorsNotReady(Exception):
-    """Мост нельзя запустить с нужным набором сигналов; сообщение по-русски."""
-
-
 def _error_name(exc: Exception) -> str:
     return exc.code if isinstance(exc, ApiProblem) else type(exc).__name__
 
@@ -245,7 +240,6 @@ class StationMachine:
         bridge_link: BridgeLinkFactory | None = None,
         single_sensor: bool = False,
         eeg_task: str = DEFAULT_EEG_TASK,
-        prepare_signals: Callable[[tuple[str, ...]], str | None] | None = None,
     ) -> None:
         self.discipline = discipline
         self.state: State = Idle()
@@ -257,9 +251,9 @@ class StationMachine:
         self._new_session_id = new_session_id
         self._on_enqueue = on_enqueue
         self._fallback_duration_s = fallback_duration_s or DEFAULT_DURATION_S[discipline]
-        self._single_sensor = single_sensor  # настройка стенда; настройка сервера важнее
+        # режим одного датчика футбола: только настройка стенда
+        self._single_sensor = discipline == "football" and single_sensor
         self.eeg_task = eeg_task
-        self._prepare_signals = prepare_signals  # перезапуск моста под набор сигналов
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="machine-io"
@@ -513,7 +507,7 @@ class StationMachine:
         self.state = Confirm(state.players[-1], state.players[:-1], notice)
 
     def _start_job(self, state: Starting) -> SessionSettings:
-        """Настройки, нужный мост и startSession."""
+        """Настройки и startSession."""
         offline = False
         rules: Mapping[str, Any] = {}
         max_points: int | None = None  # без настроек лимит не передаётся: проверит сервер
@@ -523,12 +517,6 @@ class StationMachine:
         except Offline:
             duration, offline = self._fallback_duration_s, True
             log.warning("no discipline settings (no config cache), using %d s", duration)
-        single = self.discipline == "football" and single_sensor_mode(rules, self._single_sensor)
-        signals = signals_for(self.discipline, single)
-        if self._prepare_signals is not None:
-            problem = self._prepare_signals(signals)
-            if problem:
-                raise SensorsNotReady(problem)
         try:
             self._api.start_session(
                 state.session_id, self.discipline, [p.code for p in state.players]
@@ -539,8 +527,8 @@ class StationMachine:
             session_duration(self.discipline, duration, rules),
             max_points,
             offline,
-            signals,
-            launch_rules(self.discipline, rules, single),
+            signals_for(self.discipline, self._single_sensor),
+            launch_rules(self.discipline, rules, self._single_sensor),
         )
 
     def _start(self, state: Starting) -> None:
@@ -558,9 +546,6 @@ class StationMachine:
             return
         except Unauthorized:
             self._back_to_confirm(state, texts.UNAUTHORIZED)
-            return
-        except SensorsNotReady as exc:
-            self._back_to_confirm(state, str(exc))
             return
         except Exception as exc:
             log.warning("session start failed: %s", exc)

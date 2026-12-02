@@ -32,11 +32,9 @@ from neurotlon_launcher.disciplines import (
     launch_rules,
     session_duration,
     signals_for,
-    single_sensor,
 )
 from neurotlon_launcher.game import (
     GRACE_S,
-    PONG_LIMIT_S,
     Crashed,
     Finished,
     GameEntry,
@@ -48,7 +46,6 @@ from neurotlon_launcher.game import (
 )
 from neurotlon_launcher.machine import (
     Calibrating,
-    Confirm,
     Done,
     Playing,
     StationMachine,
@@ -57,7 +54,7 @@ from neurotlon_launcher.outbox import Outbox
 from neurotlon_launcher.runtime import StationRuntime
 from neurotlon_launcher.schema import launch_validator
 from neurotlon_launcher.sender import Sender
-from neurotlon_launcher.sensors import BridgeStatus, SensorService, StationBridge
+from neurotlon_launcher.sensors import SensorService
 from neurotlon_launcher.signal_stream import SignalCursor, next_frame
 from neurotlon_launcher.snapshot import snapshot
 from neurotlon_launcher.status import StationStatus
@@ -343,11 +340,8 @@ def test_strikes_reach_the_signal_stream_once() -> None:
 # --- настройки, сигналы, правила ---
 
 
-def test_server_single_sensor_wins_and_local_is_the_fallback() -> None:
-    assert not single_sensor({}, False)
-    assert single_sensor({}, True)
-    assert single_sensor({"single_sensor": True}, False)
-    assert single_sensor({"single_sensor": False}, True)  # `false` сервера: «не задано»
+def test_single_sensor_changes_only_football_signals() -> None:
+    assert signals_for("football", True) == ("emg",)
     assert signals_for("darts", True) == ("eeg", "emg")
 
 
@@ -361,10 +355,13 @@ def test_football_duration_covers_both_elements() -> None:
 
 def test_launch_rules_agree_with_signals() -> None:
     assert launch_rules("darts", {}, False) is None
-    assert launch_rules("football", FOOTBALL_RULES, True) == {
-        **FOOTBALL_RULES,
-        "single_sensor": True,
-    }
+    assert launch_rules("football", {}, True) == {"single_sensor": True}
+    for station in (True, False):  # значение сервера ничего не решает
+        server = {**FOOTBALL_RULES, "single_sensor": not station}
+        assert launch_rules("football", server, station) == {
+            **FOOTBALL_RULES,
+            "single_sensor": station,
+        }
 
 
 @pytest.mark.parametrize(
@@ -501,57 +498,33 @@ def test_game_starts_only_after_the_task_and_gets_signals_and_rules() -> None:
     )
 
 
+@pytest.mark.parametrize("server", [False, True])
 @pytest.mark.parametrize(
-    ("server", "local", "signals"),
-    [
-        (False, False, ("emg_left", "emg_right")),
-        (True, False, ("emg",)),
-        (False, True, ("emg",)),
-    ],
+    ("local", "signals"), [(False, ("emg_left", "emg_right")), (True, ("emg",))]
 )
-def test_football_session_signals_follow_the_settings(
+def test_football_session_signals_follow_only_the_station_setting(
     server: bool, local: bool, signals: tuple[str, ...]
 ) -> None:
-    asked: list[tuple[str, ...]] = []
-
-    def prepare(names: tuple[str, ...]) -> str | None:
-        asked.append(names)
-        return None
-
     rules = {**FOOTBALL_RULES, "single_sensor": server, "element_limit_s": 100}
-    rig = Rig(
-        "football",
-        DisciplineConfig("football", "bci", 180, 8, rules),
-        single_sensor=local,
-        prepare_signals=prepare,
-    )
+    rig = Rig("football", DisciplineConfig("football", "bci", 180, 8, rules), single_sensor=local)
     rig.to_calibration()
     state = rig.machine.state
     assert isinstance(state, Calibrating)
-    assert state.signals == signals and asked == [signals]
+    assert state.signals == signals
     assert state.duration == 200
-    assert state.rules == {**rules, "single_sensor": len(signals) == 1}
+    assert state.rules == {**rules, "single_sensor": local}
 
 
-def test_offline_football_without_cache_uses_the_local_mode() -> None:
+def test_offline_football_without_cache_uses_the_station_mode() -> None:
     rig = Rig("football", Offline("down"), single_sensor=True)
     rig.to_calibration()
     state = rig.machine.state
     assert isinstance(state, Calibrating)
-    assert (state.signals, state.rules, state.max_points) == (("emg",), None, None)
-
-
-def test_bridge_that_cannot_switch_returns_to_confirm_with_the_reason() -> None:
-    rig = Rig(
-        "football",
-        DisciplineConfig("football", "bci", 180, 8, {**FOOTBALL_RULES, "single_sensor": True}),
-        prepare_signals=lambda names: texts.sensors_changed("ЭМГ"),
+    assert (state.signals, state.rules, state.max_points) == (
+        ("emg",),
+        {"single_sensor": True},
+        None,
     )
-    rig.to_calibration()
-    state = rig.machine.state
-    assert isinstance(state, Confirm)
-    assert state.notice == texts.sensors_changed("ЭМГ")
-    assert rig.api.started == []
 
 
 # --- результат ---
@@ -723,15 +696,15 @@ def test_receipt_is_read_from_the_server_answer(
 
 
 @pytest.mark.parametrize(
-    ("discipline", "limit", "alive_at", "dead_at"),
+    ("discipline", "endless", "alive_at", "dead_at"),
     [
-        ("pong", PONG_LIMIT_S, 240 + GRACE_S + 60, PONG_LIMIT_S + GRACE_S + 1),
-        ("darts", PONG_LIMIT_S, 240 + GRACE_S - 1, 240 + GRACE_S + 1),
-        ("pong", None, 240 + GRACE_S - 1, 240 + GRACE_S + 1),  # проверка игр: как раньше
+        ("pong", True, 30 * 24 * 3600.0, None),
+        ("darts", True, 240 + GRACE_S - 1, 240 + GRACE_S + 1),
+        ("pong", False, 240 + GRACE_S - 1, 240 + GRACE_S + 1),  # проверка игр: как раньше
     ],
 )
-def test_pong_is_not_killed_by_the_game_time(
-    tmp_path: Path, discipline: str, limit: float | None, alive_at: float, dead_at: float
+def test_pong_has_no_time_limit_on_the_station(
+    tmp_path: Path, discipline: str, endless: bool, alive_at: float, dead_at: float | None
 ) -> None:
     import sys
 
@@ -744,59 +717,21 @@ def test_pong_is_not_killed_by_the_game_time(
         "127.0.0.1",
         8765,
         monotonic=time.monotonic,
-        pong_limit_s=limit,
+        endless_pong=endless,
     )
     codes = ("NT03", "NT14") if discipline == "pong" else ("NT03",)
     runner.start(GameRequest(uuid.uuid4(), discipline, 240, tuple(Player(c) for c in codes)))
     try:
         time.mono = start + alive_at
         assert runner.poll() is None
-        time.mono = start + dead_at
-        assert isinstance(runner.poll(), Crashed)
+        if dead_at is not None:
+            time.mono = start + dead_at
+            assert isinstance(runner.poll(), Crashed)
     finally:
-        runner.stop()
+        runner.stop()  # отмена волонтёром (`back`) завершает и бесконечный понг
 
 
 # --- мост станции ---
-
-
-class FakeProcess:
-    def __init__(self, signals: tuple[str, ...], log: list[str]) -> None:
-        self.name, self.log = ",".join(signals), log
-
-    def start(self) -> None:
-        self.log.append(f"start {self.name}")
-
-    def stop(self) -> None:
-        self.log.append(f"stop {self.name}")
-
-    def status(self) -> BridgeStatus:
-        return BridgeStatus("hardware", True, self.name)
-
-
-def test_station_bridge_restarts_only_when_signals_change() -> None:
-    log: list[str] = []
-    refuse = {"value": ""}
-    bridge = StationBridge(
-        lambda names: FakeProcess(names, log),  # type: ignore[arg-type, return-value]
-        ("emg_left", "emg_right"),
-        lambda names: refuse["value"] or None,
-    )
-    bridge.start()
-    assert bridge.use(("emg_left", "emg_right")) is None
-    refuse["value"] = "назначьте"
-    assert bridge.use(("emg",)) == "назначьте"
-    refuse["value"] = ""
-    assert bridge.use(("emg",)) is None
-    assert bridge.status().error == "emg"
-    bridge.stop()
-    assert bridge.use(("emg_left", "emg_right")) is None  # после остановки не оживает
-    assert log == [
-        "start emg_left,emg_right",
-        "stop emg_left,emg_right",
-        "start emg",
-        "stop emg",
-    ]
 
 
 def football_config(tmp_path: Path, mode: str, single: bool = False) -> LauncherConfig:
@@ -832,6 +767,7 @@ def test_football_with_old_sensor_roles_asks_to_assign_new_ones(tmp_path: Path) 
         {"eeg": DeviceRef(serial="BB-1"), "emg": DeviceRef(serial="C-1")}
     )
     with pytest.raises(ConfigError, match=r"датчик 1 \(влево\), датчик 2 \(вправо\)"):
-        StationRuntime._station_bridge(config, "football", ("emg_left", "emg_right"), "b.exe")
+        StationRuntime._station_bridge(config, "football", "b.exe")
     # запасной режим: прежняя роль `emg` годится
-    assert StationRuntime._station_bridge(config, "football", ("emg",), "b.exe") is not None
+    single = football_config(tmp_path, "hardware", True)
+    assert StationRuntime._station_bridge(single, "football", "b.exe") is not None

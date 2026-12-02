@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import socket
 import time
 import uuid
@@ -23,8 +24,6 @@ log = logging.getLogger(__name__)
 
 PROTOCOL = 1
 GRACE_S = 420.0  # на обучение и отсчёт перед игрой (калибровку до запуска игры проводит лаунчер)
-# Понг не ограничен по времени (матч идёт по сетам): это лишь аварийный предел зависшей игры.
-PONG_LIMIT_S = 7200.0
 # начала сообщений `Crashed`: по ним `neurotlon-game-check` отличает причины
 DETAIL_START_FAILED = "не удалось запустить игру"
 DETAIL_TIMEOUT = "игра не завершилась вовремя"
@@ -239,7 +238,7 @@ class SubprocessGameRunner:
         monotonic: Callable[[], float] = time.monotonic,
         bridge_ready: Callable[[], bool] | None = None,
         bridge_wait_s: float = BRIDGE_WAIT_S,
-        pong_limit_s: float | None = None,
+        endless_pong: bool = False,
     ) -> None:
         self._command = command
         self._workdir = workdir
@@ -247,7 +246,9 @@ class SubprocessGameRunner:
         self._bridge = (bridge_host, bridge_port)
         self._fullscreen = fullscreen
         self._grace_s = grace_s
-        self._pong_limit_s = pong_limit_s  # None: понг ограничен как все (проверка игр)
+        # на стенде у понга нет предела по времени: матч идёт по сетам, зависшую игру прерывает
+        # волонтёр. Без флага (проверка игр) понг ограничен, как остальные.
+        self._endless_pong = endless_pong
         self._monotonic = monotonic
         self._request: GameRequest | None = None
         self._proc: ManagedProcess | None = None
@@ -301,10 +302,9 @@ class SubprocessGameRunner:
             self._close_log()
             self._early = Crashed(f"{DETAIL_START_FAILED}: {exc}")
             return
-        limit = float(request.duration_s)
-        if request.discipline == "pong" and self._pong_limit_s is not None:
-            limit = max(limit, self._pong_limit_s)
-        self._deadline = self._monotonic() + limit + self._grace_s
+        endless = self._endless_pong and request.discipline == "pong"
+        limit = math.inf if endless else request.duration_s + self._grace_s
+        self._deadline = self._monotonic() + limit
         log.info("game started: %s, session %s", self._command, request.session_id)
 
     def poll(self) -> GameOutcome | None:

@@ -35,7 +35,6 @@ from .config import (
     ConfigError,
     load_config,
 )
-from .disciplines import single_sensor
 from .sensors import SensorService, duplicate_devices, missing_roles
 
 TOKEN_FILE = "station.token"
@@ -100,7 +99,7 @@ class SetupForm:
         DEFAULT_EEG_METHOD  # метод ЭЭГ: alpha | emotions (bridge-protocol.schema.json)
     )
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача фазы `focus`, count | gaze
-    single_sensor: bool = False  # футбол: один датчик (запасная настройка стенда)
+    single_sensor: bool = False  # футбол: запасной режим с одним датчиком
 
 
 @dataclass(frozen=True)
@@ -108,7 +107,6 @@ class CheckResult:
     discipline: str | None
     error: str | None
     game: str = ""  # файл игры, который будет запускаться
-    server_single: bool = False  # режим одного датчика включён в админке
 
     @property
     def ok(self) -> bool:
@@ -283,8 +281,7 @@ class SetupService:
             return CheckResult(None, f"Сервер ответил ошибкой: {exc}")
         finally:
             client.close()
-        server = single_sensor(config.rules, False)
-        return CheckResult(config.discipline, None, server_single=server)
+        return CheckResult(config.discipline, None)
 
     def check(self, form: SetupForm) -> CheckResult:
         url, token, ca_file, error = self._validate(form)
@@ -294,15 +291,12 @@ class SetupService:
         if found.discipline is None:
             return found
         discipline = found.discipline
-        server = found.server_single
         game = self.resolve_game(form.game_path, discipline)
         if not game:
-            return CheckResult(discipline, GAME_NOT_BUNDLED, server_single=server)
-        single = server or form.single_sensor
-        problem = self._sensor_problem(form, discipline, single)
-        return CheckResult(discipline, problem, game, server)
+            return CheckResult(discipline, GAME_NOT_BUNDLED)
+        return CheckResult(discipline, self._sensor_problem(form, discipline), game)
 
-    def _sensor_problem(self, form: SetupForm, discipline: str, single: bool) -> str | None:
+    def _sensor_problem(self, form: SetupForm, discipline: str) -> str | None:
         if form.sensors not in ("", "hardware", "emulate"):
             return SENSORS_MODE
         if form.sensors and not self.sensors.available:
@@ -316,10 +310,10 @@ class SetupService:
         if form.eeg_task not in EEG_TASKS:
             return EEG_TASK_BAD
         if form.sensors == "hardware":
-            missing = missing_roles(discipline, form.devices, single)
+            missing = missing_roles(discipline, form.devices, form.single_sensor)
             if missing:
                 return texts.sensors_unassigned(role_titles(discipline, missing))
-            if duplicate_devices(discipline, form.devices, single):
+            if duplicate_devices(discipline, form.devices, form.single_sensor):
                 return SENSORS_DUPLICATE
         return None
 

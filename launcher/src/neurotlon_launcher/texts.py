@@ -72,13 +72,6 @@ def sensors_unassigned(roles: str) -> str:
     return f"Назначьте датчики: {roles}"
 
 
-def sensors_changed(roles: str) -> str:
-    return (
-        "Настройка «Один датчик» в админке изменилась: откройте настройку стенда "
-        f"(Ctrl+Alt+S) и назначьте датчики: {roles}"
-    )
-
-
 def sensors_discovery_failed(reason: str) -> str:
     return f"Не удалось запустить поиск датчиков: {reason}"
 
