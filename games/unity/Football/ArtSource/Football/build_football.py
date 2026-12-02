@@ -1,9 +1,9 @@
-# Футбольная полоса: мяч, конус, мини-ворота, мишень; экспорт FBX под Unity и предпросмотр сцены в трёх вариантах.
+# Футбольная полоса: мяч, конус, мини-ворота; экспорт FBX под Unity и предпросмотр сцены в трёх вариантах.
 # Запуск:
 #   NT_OUT=<папка> NT_TEX=<папка с make_textures.py> NT_PH=<папка с файлами Poly Haven> blender -b --python build_football.py
-# Размеры настоящие (метры): мяч ⌀ 0,22, конус 0,30, ворота 2,4 × 1,4 × 1,0 (рама с сеткой и отдельный чехол), круглая мишень ⌀ 1,6.
+# Размеры настоящие (метры): мяч ⌀ 0,22, конус 0,30, ворота 2,4 × 1,4 × 1,0 (рама и сетка). Манекен-вратарь собирается в Unity (FootballKeeper).
 # Трава — Poly Haven leafy_grass (CC0), небо и деревья — Poly Haven HDRI suburban_football_field и orlando_stadium (CC0).
-# Остальное моделируется здесь; текстуры конуса, сетки и печати мишени — make_textures.py.
+# Остальное моделируется здесь; текстуры конуса, мяча и сетки — make_textures.py.
 import bpy, bmesh, math, os, mathutils, random
 
 OUT = os.environ["NT_OUT"]
@@ -214,7 +214,7 @@ def build_cone():
 
 # ---------------- сетка по четырём углам ----------------
 def net_panel(name, c00, c10, c11, c01, nx, ny, sag, net_m, cell=0.32):
-    """сетка по четырём углам с провисанием (sag вдоль нормали); UV в метрах (ячейка плитки cell, по умолчанию 0,32 м)"""
+    """сетка по четырём углам с провисанием (sag вдоль нормали); UV в метрах (ячейка плитки cell, 0,32 м)"""
     c00, c10, c11, c01 = (mathutils.Vector(c) for c in (c00, c10, c11, c01))
     bm = bmesh.new()
     uvl = (bm.loops.layers.uv.get("UVMap") or bm.loops.layers.uv.new("UVMap"))
@@ -239,8 +239,7 @@ def net_panel(name, c00, c10, c11, c01, nx, ny, sag, net_m, cell=0.32):
     return make_obj(name, bm, [net_m])
 
 
-# ---------------- ворота 2,4 × 1,4 м с сеткой и чехлом ----------------
-# Чехол (goal_tarp.png) закрывает проём; в нём четыре отверстия — цели передач (положения те же, что в FootballTuning).
+# ---------------- ворота 2,4 × 1,4 м с сеткой ----------------
 def build_goal():
     W, H, DB, DT = 2.4, 1.4, 1.0, 0.55                                              # ширина, высота, глубина внизу и вверху
     r = 0.038
@@ -268,89 +267,12 @@ def build_goal():
     nets.append(net_panel("net_back", pts["ul"], pts["ur"], pts["br"], pts["bl"], 44, 24, -0.05, net_m))
     nets.append(net_panel("net_left", pts["fl"], pts["bl"], pts["ul"], pts["tl"], 18, 24, 0.04, net_m))
     nets.append(net_panel("net_right", pts["fr"], pts["br"], pts["ur"], pts["tr"], 18, 24, -0.04, net_m))
-    # чехол — отдельная подробная сетка (48 × 28), чтобы игра могла прогибать её при ударе мяча; лежит чуть впереди рамы, лицом к игроку (−Y)
-    tarp_m = pbr("FB_GoalTarp", diff=os.path.join(TEX, "goal_tarp.png"), rough=0.7, alpha=True)
-    bm = bmesh.new()
-    uvl = (bm.loops.layers.uv.get("UVMap") or bm.loops.layers.uv.new("UVMap"))
-    tw, th = W - 0.05, H - 0.05
-    gx, gz = 48, 28
-    grid = [[bm.verts.new((-tw / 2 + tw * i / gx, -0.014, H / 2 - th / 2 + th * j / gz)) for i in range(gx + 1)] for j in range(gz + 1)]
-    for j in range(gz):
-        for i in range(gx):
-            quad = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
-            f = bm.faces.new([grid[b_][a_] for (a_, b_) in quad])
-            for l, (a_, b_) in zip(f.loops, quad):
-                l[uvl].uv = (a_ / gx, b_ / gz)
-    tarp_o = make_obj("tarp", bm, [tarp_m])
     o = frame                                                                              # рама отдельно: сетка прогибается в игре, рама нет
     o.name = "Goal"
     smooth(o, 50)
     net_o = join(nets, "GoalNet")
     smooth(net_o, 50)
-    return o, tarp_o, net_o
-
-
-# ---------------- ловящая сетка за зоной остановки: низкий оранжевый барьер 4,2 × 1,4 м на двух мачтах ----------------
-# Не похожа на ворота (нет рамы и перекладины): две невысокие мачты с оттяжками и сетка с грузом по нижнему краю, как ограждающий барьер.
-# Нижний край сетки свободный (в игре не пристёгнут), поэтому мяч у земли заметно прогибает полотно.
-def build_stop_net():
-    W, H = 4.2, 1.4
-    hw = W / 2
-    pole_m = pbr("FB_StopPole", color=(0.10, 0.11, 0.12), rough=0.5, metal=0.7)
-    rubber = bpy.data.materials.get("FB_Rubber") or pbr("FB_Rubber", color=(0.03, 0.03, 0.03), rough=0.8)
-    net_m = pbr("FB_StopNet", color=(0.95, 0.50, 0.08), rough=0.8, diff=os.path.join(TEX, "stop_net.png"), alpha=True)    # сигнальный оранжевый
-    parts = []
-    for x in (-hw, hw):
-        parts.append(tube((x, 0, 0), (x, 0, H + 0.12), 0.035, pole_m))                     # мачта
-        parts.append(ball_joint((x, 0, H + 0.12), 0.05, pole_m))
-        parts.append(tube((x, 0, H), (x * 1.12, 1.3, 0.02), 0.01, pole_m))                 # оттяжка к земле назад и наружу
-        parts.append(box("anchor", (0.16, 0.16, 0.04), (x * 1.12, 1.3, 0.02), rubber, bevel=0.01))
-        parts.append(box("foot", (0.3, 0.3, 0.03), (x, 0.0, 0.015), rubber, bevel=0.01))
-    parts.append(tube((-hw, 0, H), (hw, 0, H), 0.012, pole_m))                             # верхний тросик
-    frame = join(parts, "StopNetFrame")
-    # полотно провисает назад (−sag: в сторону +Y, от игрока); плитка 0,15 м с канатом (stop_net.png), у земли
-    cloth = net_panel("cloth", (-hw, 0, 0.03), (hw, 0, 0.03), (hw, 0, H), (-hw, 0, H), 70, 24, -0.12, net_m, cell=0.15)
-    o = join([frame, cloth], "StopNet")
-    smooth(o, 50)
-    return o
-
-
-# ---------------- круглая мишень ⌀ 1,6 м на стойках ----------------
-def build_target():
-    D = 1.6
-    zc = 1.25
-    metal = pbr("FB_TargetMetal", color=(0.16, 0.17, 0.19), rough=0.5, metal=0.7)
-    board_m = pbr("FB_TargetBoard", color=(0.08, 0.08, 0.09), rough=0.8)
-    face_m = pbr("FB_TargetFace", diff=os.path.join(TEX, "target_rings.png"), rough=0.5, alpha=True)
-    rubber = pbr("FB_Rubber2", color=(0.03, 0.03, 0.03), rough=0.8)
-    parts = []
-    bpy.ops.mesh.primitive_cylinder_add(vertices=72, radius=D / 2 + 0.02, depth=0.04, location=(0, 0.02, zc), rotation=(math.pi / 2, 0, 0))
-    back = bpy.context.active_object
-    bpy.ops.object.transform_apply(rotation=True)
-    back.data.materials.append(board_m)
-    parts.append(back)
-    bm = bmesh.new()
-    uvl = (bm.loops.layers.uv.get("UVMap") or bm.loops.layers.uv.new("UVMap"))
-    vs = [bm.verts.new((x, -0.0015, zc + z)) for (x, z) in ((-D / 2, -D / 2), (D / 2, -D / 2), (D / 2, D / 2), (-D / 2, D / 2))]
-    f = bm.faces.new(vs)
-    for l, uv in zip(f.loops, [(0, 0), (1, 0), (1, 1), (0, 1)]):
-        l[uvl].uv = uv
-    face = make_obj("face", bm, [face_m])
-    for fc in face.data.polygons:
-        if fc.normal.y > 0:                                                              # лицом к игроку (−Y)
-            fc.flip()
-    parts.append(face)
-    top, bot = zc + D / 2, zc - D / 2
-    for x in (-D * 0.30, D * 0.30):                                                      # опоры
-        parts.append(tube((x, 0.07, 0.03), (x, 0.07, top - 0.15), 0.028, metal))
-        parts.append(tube((x, 0.07, 0.03), (x, 0.60, 0.03), 0.024, metal))
-        parts.append(tube((x, 0.07, 0.03), (x, -0.42, 0.03), 0.024, metal))
-        parts.append(box("pad", (0.10, 0.10, 0.014), (x, 0.60, 0.007), rubber, bevel=0.004))
-        parts.append(box("pad", (0.10, 0.10, 0.014), (x, -0.42, 0.007), rubber, bevel=0.004))
-    parts.append(tube((-D * 0.30, 0.07, bot + 0.2), (D * 0.30, 0.07, bot + 0.2), 0.02, metal))
-    o = join(parts, "Target")
-    smooth(o, 35)
-    return o
+    return o, net_o
 
 
 # ---------------- экспорт ----------------
@@ -366,28 +288,20 @@ def export(obj, fname):
 
 ball = build_ball()
 cone = build_cone()
-goal, goal_tarp, goal_net = build_goal()
-stop_net = build_stop_net()
-target = build_target()
-print("TRIS", {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in (ball, cone, goal, goal_tarp, goal_net, stop_net, target)})
+goal, goal_net = build_goal()
+print("TRIS", {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in (ball, cone, goal, goal_net)})
 export(ball, "FootBall.fbx")
 export(cone, "TrainingCone.fbx")
 export(goal, "MiniGoal.fbx")
-export(goal_tarp, "GoalTarp.fbx")
 export(goal_net, "GoalNet.fbx")
-export(stop_net, "StopNet.fbx")
-export(target, "TargetPanel.fbx")
 
 
 # ---------------- предпросмотр: футбольное поле ----------------
-# Поле 48 × 30 м. Станции расставлены по полю: змейка из конусов перед мячом, мини-ворота справа, зона остановки слева,
-# мишень в дальнем конце. Камера стоит сзади мяча. Небо, деревья и свет — HDRI Poly Haven (CC0).
+# Поле 48 × 30 м. Станции расставлены по полю: змейка из конусов перед мячом и мини-ворота справа. Камера стоит сзади мяча. Небо, деревья и свет — HDRI Poly Haven (CC0).
 FIELD_W, FIELD_H = 48.0, 30.0
 BALL_START = (0.0, -10.0)
 CONES = [(-1.3, -6.6), (1.3, -4.4), (-1.3, -2.2), (1.3, 0.0), (-1.3, 2.2)]
 GOAL_POS, GOAL_ROT = (9.5, 2.0), -90.0                 # справа, проём смотрит в центр поля
-ZONE_POS, ZONE_SIZE = (-8.0, 4.5), 2.6                 # зона остановки слева
-TARGET_POS = (0.0, 12.5)                               # мишень в дальнем конце
 
 scene.render.engine = "BLENDER_EEVEE"
 scene.render.resolution_x = 1600
@@ -434,14 +348,6 @@ def line(name, x0, y0, x1, y1, width, material):
     length = math.hypot(x1 - x0, y1 - y0)
     ang = math.atan2(y1 - y0, x1 - x0)
     return plane(name, length, width, (cx, cy, 0.004), (0, 0, ang), material)
-
-
-def ring_line(name, cx, cy, r, width, material, steps=72):
-    out = []
-    for i in range(steps):
-        a0, a1 = 2 * math.pi * i / steps, 2 * math.pi * (i + 1) / steps
-        out.append(line(name, cx + r * math.cos(a0), cy + r * math.sin(a0), cx + r * math.cos(a1), cy + r * math.sin(a1), width, material))
-    return out
 
 
 def corner_flag(x, y):
@@ -502,12 +408,6 @@ def build_field():
     hw, hh = FIELD_W / 2 - 1.5, FIELD_H / 2 - 1.5
     for (x0, y0, x1, y1) in ((-hw, -hh, hw, -hh), (hw, -hh, hw, hh), (hw, hh, -hw, hh), (-hw, hh, -hw, -hh)):
         objs.append(line("ln", x0, y0, x1, y1, 0.14, white))
-    yellow = pbr("LineY", color=(1.0, 0.78, 0.08), rough=0.9)
-    zx, zy = ZONE_POS
-    z = ZONE_SIZE / 2
-    for (x0, y0, x1, y1) in ((zx - z, zy - z, zx + z, zy - z), (zx + z, zy - z, zx + z, zy + z), (zx + z, zy + z, zx - z, zy + z), (zx - z, zy + z, zx - z, zy - z)):
-        objs.append(line("zone", x0, y0, x1, y1, 0.14, yellow))
-    objs += ring_line("zonec", zx, zy, 0.35, 0.1, yellow, 24)
     mark = pbr("Mark", color=(0.93, 0.93, 0.92), rough=0.9)                       # метка старта мяча
     bx, by = BALL_START
     objs.append(line("st1", bx - 0.3, by - 0.3, bx + 0.3, by + 0.3, 0.07, mark))
@@ -527,9 +427,8 @@ def layout():
         c.location = (x, y, 0)
     goal.location = (GOAL_POS[0], GOAL_POS[1], 0)
     goal.rotation_euler = (0, 0, math.radians(GOAL_ROT))
-    goal_tarp.location = goal.location
-    goal_tarp.rotation_euler = goal.rotation_euler
-    target.location = (TARGET_POS[0], TARGET_POS[1], 0)
+    goal_net.location = goal.location
+    goal_net.rotation_euler = goal.rotation_euler
 
 
 def add_sun(strength, loc, target_pt):
@@ -569,8 +468,7 @@ for tag, rot, strength in (("park", 200, 1.0), ("stadium", 120, 1.0)):
 
 # план поля сверху с подписями станций
 labels = []
-for text, (x, y) in (("1  ЗМЕЙКА", (-4.2, -2.2)), ("2  ВОРОТА", (GOAL_POS[0], GOAL_POS[1] - 3.2)), ("3  ЗОНА ОСТАНОВКИ", (ZONE_POS[0], ZONE_POS[1] - 3.0)),
-                     ("4  МИШЕНЬ", (TARGET_POS[0], TARGET_POS[1] - 3.2)), ("СТАРТ", (BALL_START[0], BALL_START[1] - 1.6))):
+for text, (x, y) in (("1  ЗМЕЙКА", (-4.2, -2.2)), ("2  ВОРОТА", (GOAL_POS[0], GOAL_POS[1] - 3.2)), ("СТАРТ", (BALL_START[0], BALL_START[1] - 1.6))):
     cv = bpy.data.curves.new("lab", "FONT")
     cv.body = text
     cv.font = bpy.data.fonts.load(os.environ.get("NT_FONT", "C:/Program Files/Blender Foundation/Blender 5.2/5.2/datafiles/fonts/Inter.woff2"))

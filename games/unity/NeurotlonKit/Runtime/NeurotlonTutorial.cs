@@ -2,15 +2,16 @@ using System;
 
 namespace Neurotlon
 {
-    // Ход обучения без Unity: тестируется отдельно. Игрок пробует механики по одной. Сначала ReadSeconds подсказка
-    // показана крупно, чтобы её прочитать (механика в это время не считается), потом идёт попытка. Шаг засчитан, когда механика
+    // Ход обучения без Unity: тестируется отдельно. Игрок пробует механики по одной. Сначала подсказка показана крупной
+    // карточкой и ждёт Enter, чтобы её успели прочитать (механика в это время не считается), потом идёт попытка. Шаг засчитан, когда механика
     // сработала (игра сообщает об этом в Update); не сработала за StepSeconds, шаг начинается заново (песочница
     // сбрасывается); после HelpAfterTimeouts неудач просят волонтёра. Волонтёр может пропустить шаг (Skip, клавиша Enter).
     // Последний шаг заканчивает обучение (State == Finished).
     public sealed class NeurotlonTutorial
     {
         public const float StepSeconds = 20f;           // на одну попытку шага
-        public const float ReadSeconds = 3f;            // сколько новая подсказка показывается крупно перед попыткой
+        public const float EnterGuardSeconds = 0.5f;    // столько Enter не действует после появления карточки и начала попытки
+        public const string ReadSecondsArg = "--tutorial-read-seconds";     // показ и проверка без человека: карточка закрывается сама
         public const float DoneShowSeconds = 1.5f;      // сколько показывается «Готово»
         public const int HelpAfterTimeouts = 2;         // после стольких неудач на шаге: «Позовите волонтёра»
 
@@ -21,7 +22,10 @@ namespace Neurotlon
         readonly Func<int, float> timeout;               // сколько секунд на одну попытку шага
         float doneLeft;
         float tried;                                    // сколько секунд идёт текущая попытка шага
-        float readLeft;
+        float shown;                                    // сколько секунд назад появилась карточка или началась попытка
+
+        // Больше нуля: карточка сама закрывается через столько секунд (параметр ReadSecondsArg). Иначе ждёт Enter.
+        public float AutoReadSeconds { get; set; }
 
         // Не засчитывать шаг раньше стольких секунд после начала попытки (для показа: успеть прочитать подсказку). По умолчанию 0.
         public float MinTrySeconds { get; set; }
@@ -60,20 +64,24 @@ namespace Neurotlon
             if (State == Phase.Reading) StartStep(true);
         }
 
+        // Enter волонтёра: на карточке начинает попытку (и у шага-проверки), во время попытки пропускает шаг. Сразу после
+        // появления карточки и начала попытки не действует: двойное нажатие не проскочит шаг. true: что-то произошло.
+        public bool PressEnter()
+        {
+            if (State == Phase.Finished || shown < EnterGuardSeconds) return false;
+            if (State != Phase.Reading) return Skip();
+            StartTry();
+            return true;
+        }
+
         // dt: секунды; mechanicWorked: игра подтвердила, что механика этого шага сработала.
         public void Update(float dt, bool mechanicWorked)
         {
+            shown += dt;
             switch (State)
             {
                 case Phase.Reading:
-                    readLeft -= dt;
-                    if (readLeft <= 0f)
-                    {
-                        State = Phase.Trying;
-                        TimeLeft = timeout(Index);
-                        tried = 0f;
-                        RaiseTryStarted();
-                    }
+                    if (AutoReadSeconds > 0f && shown >= AutoReadSeconds) StartTry();
                     break;
                 case Phase.Trying:
                     tried += dt;
@@ -95,6 +103,15 @@ namespace Neurotlon
                     if (doneLeft <= 0f) Next();
                     break;
             }
+        }
+
+        // Игра сделала часть шага (например, одну из двух сторон): неудачи забываются, а время попытки идёт заново, чтобы
+        // игрока не прерывали и не звали волонтёра, пока у него получается.
+        public void NoteProgress()
+        {
+            if (State != Phase.Trying) return;
+            Timeouts = 0;
+            TimeLeft = timeout(Index);
         }
 
         // Волонтёр пропускает шаг: сразу к следующему. Шаги-проверки (skippable == false) пропустить нельзя; вернёт false.
@@ -120,12 +137,22 @@ namespace Neurotlon
         void StartStep(bool withReading)
         {
             State = withReading ? Phase.Reading : Phase.Trying;
-            readLeft = ReadSeconds;
+            shown = 0f;
             TimeLeft = timeout(Index);
             tried = 0f;
             var handler = StepStarted;
             if (handler != null) handler(Index);
             if (!withReading) RaiseTryStarted();
+        }
+
+        // Карточку прочитали: попытка с полным временем.
+        void StartTry()
+        {
+            State = Phase.Trying;
+            shown = 0f;
+            TimeLeft = timeout(Index);
+            tried = 0f;
+            RaiseTryStarted();
         }
 
         void RaiseTryStarted()

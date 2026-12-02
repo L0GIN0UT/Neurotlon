@@ -10,7 +10,7 @@ namespace Neurotlon.Games.Darts
     // взвешенное среднее четырёх опорных, поэтому из круга не выходит, а скорость и ускорение непрерывны (нет рывков).
     public sealed class DartsAimCircle
     {
-        const double HistorySeconds = 1.0;              // насколько в прошлое можно спросить положение точки
+        const double HistorySeconds = 2.0;              // насколько в прошлое можно спросить точку: дольше ожидания силы рывка
 
         struct Sample
         {

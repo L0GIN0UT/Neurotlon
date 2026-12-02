@@ -4,10 +4,14 @@ from pathlib import Path
 
 import pytest
 
+from neurotlon_bridge.protocol import Burst, Strike
 from neurotlon_bridge.source import Reading
+from neurotlon_contracts.contract import schema_problem, shared_dir
 from neurotlon_games.sdk import (
+    Components,
     LaunchError,
     LaunchInfo,
+    LaunchRules,
     ResultError,
     ResultWriter,
     Timer,
@@ -295,6 +299,119 @@ def test_launch_reads_max_points() -> None:
     assert LaunchInfo.from_dict(launch_dict()).max_points is None
 
 
+# --- launch.signals и launch.rules ---
+
+
+@pytest.mark.parametrize(
+    ("signals", "expected"),
+    [
+        (["emg_right", "emg_left"], ("emg_left", "emg_right")),
+        (["emg"], ("emg",)),
+        (["emg", "eeg"], ("eeg", "emg")),
+    ],
+)
+def test_launch_reads_signals(signals: list[str], expected: tuple[str, ...]) -> None:
+    info = LaunchInfo.from_dict(launch_dict("football", signals=signals))
+    assert info.signals == expected
+    game_signals, bridge = make_signals(info)
+    assert game_signals.names == expected
+    assert bridge.names == expected
+
+
+def test_launch_without_signals_uses_the_discipline_set() -> None:
+    info = LaunchInfo.from_dict(launch_dict("football"))
+    assert info.declared_signals is None
+    assert info.signals == ("eeg", "emg")
+
+
+def test_launch_rejects_forbidden_signals() -> None:
+    with pytest.raises(LaunchError):
+        LaunchInfo.from_dict(launch_dict("darts", signals=["emg"]))
+
+
+@pytest.mark.parametrize(
+    ("discipline", "schema_name"),
+    [("pong", "PongRules"), ("darts", "DartsRules"), ("football", "FootballRules")],
+)
+def test_rule_defaults_match_schema(discipline: str, schema_name: str) -> None:
+    schema = json.loads((shared_dir() / "game-launch.schema.json").read_text(encoding="utf-8"))
+    rules = LaunchInfo.from_dict(launch_dict(discipline)).rules
+    for name, spec in schema["$defs"][schema_name]["properties"].items():
+        assert getattr(rules, name) == spec["default"], name
+
+
+def test_launch_reads_rules_of_its_discipline_only() -> None:
+    info = LaunchInfo.from_dict(launch_dict("darts", rules={"throws": 5.0, "sets": "?", "x": 1}))
+    assert info.rules == LaunchRules(throws=5)
+    assert isinstance(info.rules.throws, int)
+    football = LaunchInfo.from_dict(
+        launch_dict("football", rules={"goal_balls": 7, "single_sensor": True})
+    )
+    assert football.rules == LaunchRules(goal_balls=7, single_sensor=True)
+
+
+def test_launch_rejects_bad_rules() -> None:
+    with pytest.raises(LaunchError):
+        LaunchInfo.from_dict(launch_dict("pong", rules={"sets": 2}))
+
+
+# --- подробности результата и strike ---
+
+
+def test_writer_writes_football_components(tmp_path: Path) -> None:
+    launch = make_launch("football", tmp_path / "result.json")
+    ResultWriter(launch).write_finished([completed("NT07", 6, components=Components(4, 2))])
+    entry = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["entries"][0]
+    assert entry["components"] == {"snake": 4, "goal": 2}
+
+
+def test_writer_writes_pong_sets(tmp_path: Path) -> None:
+    launch = make_launch("pong", tmp_path / "result.json")
+    ResultWriter(launch).write_finished(
+        [
+            completed("NT03", 8, wins=1, sets=[(5, 3), (3, 1)]),
+            completed("NT14", 4, wins=0, sets=[(3, 5), (1, 3)]),
+        ]
+    )
+    entries = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["entries"]
+    assert entries[0]["sets"] == [[5, 3], [3, 1]]
+
+
+@pytest.mark.parametrize(
+    ("discipline", "entries"),
+    [
+        ("football", [completed("NT07", 6, components=Components(4, 1))]),  # сумма не та
+        ("darts", [completed("NT07", 6, components=Components(4, 2))]),  # не футбол
+        (
+            "pong",
+            [
+                completed("NT03", 5, wins=1, sets=[(5, 3)]),
+                completed("NT14", 3, wins=0, sets=[(3, 4)]),  # не зеркально
+            ],
+        ),
+    ],
+)
+def test_writer_refuses_bad_details(
+    tmp_path: Path,
+    discipline: str,
+    entries: list,  # type: ignore[type-arg]
+) -> None:
+    launch = make_launch(discipline, tmp_path / "result.json")
+    with pytest.raises(ResultError):
+        ResultWriter(launch).write_finished(entries)
+    assert not (tmp_path / "result.json").exists()
+
+
+def test_signals_pass_bursts_and_strikes_once() -> None:
+    signals, bridge = make_signals(make_launch("darts"), features=("burst", "strike"))
+    bridge.pending_bursts = [Burst("emg", 10, 1)]
+    bridge.pending_strikes = [Strike("emg", 310, 1, 0.6)]
+    assert signals.supports("strike")
+    assert [b.seq for b in signals.bursts()] == [1]
+    assert [s.force for s in signals.strikes()] == [0.6]
+    assert signals.bursts() == [] and signals.strikes() == []
+
+
 def test_launch_rejects_bad_max_points() -> None:
     for bad in (0, 1001):
         with pytest.raises(LaunchError):
@@ -323,3 +440,23 @@ def test_completed_requires_whole_points(tmp_path: Path) -> None:
             completed("NT07", bad)  # type: ignore[arg-type]
     assert completed("NT07", 7.0).points == 7  # type: ignore[arg-type]
     assert isinstance(completed("NT07", 7.0).points, int)  # type: ignore[arg-type]
+
+
+def test_writer_refuses_more_goals_than_balls(tmp_path: Path) -> None:
+    launch = make_launch("football", tmp_path / "result.json")
+    writer = ResultWriter(launch)
+    with pytest.raises(ResultError, match="goal_balls"):
+        writer.write_finished([completed("NT07", 4, components=Components(0, 4))])
+    writer.write_finished([completed("NT07", 3, components=Components(0, 3))])
+
+
+@pytest.mark.parametrize("sets", [[(2, 1)], [(0, 2)], [(5, 3), (1, 2)]])
+def test_writer_accepts_a_technical_win(tmp_path: Path, sets: list[tuple[int, int]]) -> None:
+    launch = make_launch("pong", tmp_path / "result.json")
+    first, second = (p.code for p in launch.participants)
+    own = sum(mine for mine, _ in sets)
+    entries = [completed(first, own, 1, sets=sets), not_completed(second, "health")]
+    ResultWriter(launch).write_finished(entries)
+    data = json.loads(launch.result_path.read_text(encoding="utf-8"))
+    assert [e["outcome"] for e in data["entries"]] == ["completed", "not_completed"]
+    assert schema_problem("Result", data) is None

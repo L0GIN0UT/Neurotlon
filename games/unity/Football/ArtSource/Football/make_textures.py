@@ -1,10 +1,10 @@
-"""Процедурные текстуры футбольной полосы: конус, сетка ворот, чехол ворот, круглая мишень.
+"""Процедурные текстуры футбольной полосы: конус, мяч, сетка ворот и газон.
 
 Запуск: uv run --with pillow --with numpy --with scipy python -I make_textures.py <папка вывода> [<папка Poly Haven>]
-Файлы: cone_albedo.png, cone_normal.png, net.png (RGBA, бесшовная), target_rings.png, goal_tarp.png и, если даны два последних
+Файлы: cone_albedo.png, cone_normal.png, net.png (RGBA, бесшовная) и, если даны два последних
 аргумента, grass_albedo.png, grass_normal.png и stripes.png (газон).
 Всегда: ball_albedo.png и ball_normal.png (мяч, рисуется математически).
-Шрифт цифр — встроенный шрифт Pillow (Aileron, общественное достояние); чужих изображений нет.
+Чужих изображений нет.
 """
 import math
 import sys
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import os
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
 RNG = np.random.RandomState(21)
 
@@ -93,133 +93,6 @@ def net(out: Path, size=576):
     rgb = np.stack([twist * 0.93, twist * 0.93, twist * 0.94], axis=-1)
     rgba = np.concatenate([rgb, np.clip(alpha, 0, 1)[..., None]], axis=-1)
     Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA").save(out / "net.png")
-
-
-# ---------------- ограждающая сетка за зоной остановки: толстое канатное плетение ----------------
-# Плитка 0,3 × 0,3 м (UV в build_football.py: cell=0,3): канат ≈ 2,5 см (8 % плитки) виден и с 12 м. Бесшовная.
-def stop_net(out: Path, size=256):
-    ss = 4
-    n = size * ss
-    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    rope = int(n * 0.08)
-    for k in (0, n):                                                         # линии на границах плитки рисуем с двух сторон — бесшовно
-        d.rectangle((k - rope // 2, 0, k + rope // 2, n), fill=(255, 255, 255, 255))
-        d.rectangle((0, k - rope // 2, n, k + rope // 2), fill=(255, 255, 255, 255))
-    for k in (n // 2,):
-        d.rectangle((k - rope // 2, 0, k + rope // 2, n), fill=(255, 255, 255, 255))
-        d.rectangle((0, k - rope // 2, n, k + rope // 2), fill=(255, 255, 255, 255))
-    # складка каната: тёмная полоска вдоль середины
-    for k in (0, n // 2, n):
-        d.rectangle((k - 1, 0, k + 1, n), fill=(190, 190, 190, 255))
-        d.rectangle((0, k - 1, n, k + 1), fill=(190, 190, 190, 255))
-    im.resize((size, size), Image.LANCZOS).save(out / "stop_net.png")
-
-
-# ---------------- круглая мишень: кольца на прозрачном фоне ----------------
-# Радиусы колец в долях радиуса мишени совпадают с FootballTuning: жёлтое и красное (до 0,38) дают 2 очка, остальные 1.
-def target(out: Path, size=2048):
-    rng = np.random.RandomState(9)
-    ss = 2                                                                   # рисуем вдвое крупнее и уменьшаем: гладкие края
-    n = size * ss
-    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = n / 2
-    rings = [(1.00, (244, 244, 238)), (0.78, (24, 24, 28)), (0.58, (28, 92, 205)), (0.38, (214, 40, 36)), (0.19, (255, 204, 24))]
-    for r, col in rings:
-        rr = r * c * 0.985
-        d.ellipse((c - rr, c - rr, c + rr, c + rr), fill=col)
-        d.ellipse((c - rr, c - rr, c + rr, c + rr), outline=(12, 12, 16), width=int(n * 0.0035))
-    font = ImageFont.load_default(size=int(n * 0.11))
-    d.text((c, c), "2", font=font, fill=(24, 24, 28), anchor="mm", stroke_width=int(n * 0.002), stroke_fill=(24, 24, 28))
-    small = ImageFont.load_default(size=int(n * 0.05))
-    d.text((c, c - 0.89 * c * 0.985), "1", font=small, fill=(24, 24, 28), anchor="mm")
-    d.text((c, c + 0.89 * c * 0.985), "1", font=small, fill=(24, 24, 28), anchor="mm")
-    im = im.resize((size, size), Image.LANCZOS)
-    arr = np.asarray(im, dtype=np.float32) / 255.0
-    # печать на виниле: низкая частота света, мелкая зернистость, лёгкие потёртости
-    arr[..., :3] *= (0.94 + 0.10 * smooth_noise(size, size, 5, rng))[..., None]
-    arr[..., :3] *= (0.97 + 0.05 * smooth_noise(size, size, 400, rng))[..., None]
-    out_im = Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8), "RGBA")
-    dd = ImageDraw.Draw(out_im, "RGBA")
-    for _ in range(300):
-        x, y = rng.randint(0, size), rng.randint(0, size)
-        ln = rng.randint(20, 160)
-        a = rng.uniform(0, math.pi)
-        dd.line((x, y, x + math.cos(a) * ln, y + math.sin(a) * ln * 0.2), fill=(255, 255, 255, int(rng.randint(8, 34))), width=1)
-    r, g, b, alpha = out_im.split()
-    out_im = Image.merge("RGBA", (r, g, b, im.split()[3]))                   # царапины не выходят за круг
-    out_im.save(out / "target_rings.png")
-
-
-# ---------------- чехол на ворота: полотно с тремя отверстиями по диагонали ----------------
-# Размер полотна 2,35 × 1,35 м, отверстия ⌀ 0,52 м в точках FootballTuning.TarpHoleX/Z (±0,80; ±0,33): верх-лево, центр, низ-право.
-# Цифры — порядок попыток (1 — верх-лево, 2 — низ-право, 3 — центр). В свободных углах — эмблемы.
-def tarp(out: Path, width=1600, height=920):
-    rng = np.random.RandomState(5)
-    ss = 2
-    w, h = width * ss, height * ss
-    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
-    top, bottom = np.array([9, 22, 60], np.float32), np.array([26, 66, 156], np.float32)
-    base = top[None, None, :] * (1 - yy[..., None]) + bottom[None, None, :] * yy[..., None]
-    base = np.repeat(base, w, axis=1)
-    xx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
-    for k in range(6):                                                       # косые световые полосы
-        centre = 0.12 + k * 0.19
-        band = np.clip(1.0 - np.abs((xx + yy * 0.35) - centre) / 0.035, 0.0, 1.0)
-        base += band[..., None] * 16.0
-    rgb = np.clip(base, 0, 255).astype(np.uint8)
-    im = Image.fromarray(rgb, "RGB").convert("RGBA")
-    d = ImageDraw.Draw(im, "RGBA")
-    step = int(h * 0.045)                                                    # мелкий ромбовидный рисунок, как у спортивной ткани
-    for i in range(-h, w + h, step):
-        d.line((i, 0, i + h, h), fill=(255, 255, 255, 12), width=2)
-        d.line((i, h, i + h, 0), fill=(255, 255, 255, 12), width=2)
-    pad = int(h * 0.025)
-    d.rectangle((0, 0, w - 1, h - 1), outline=(246, 246, 240, 255), width=pad)
-    d.rectangle((pad, pad, w - 1 - pad, h - 1 - pad), outline=(255, 204, 24, 255), width=int(pad * 0.3))
-    sx, sy = w / 2.35, h / 1.35                                              # пикселей на метр
-    cx, cy = w / 2, h / 2
-    # (x, z, номер попытки, куда сдвинуть значок от центра отверстия)
-    holes = [(-0.80, 0.33, "1", (1.0, 0.0)), (0.80, -0.33, "2", (-1.0, 0.0)), (0.0, 0.0, "3", (0.75, 0.66))]
-    r_hole = 0.26 * sx
-    for hx, hz, label, _ in holes:
-        x, y = cx + hx * sx, cy - hz * sy
-        for r, col in ((r_hole + 0.048 * sx, (246, 246, 240, 255)), (r_hole + 0.034 * sx, (214, 40, 36, 255)), (r_hole + 0.014 * sx, (246, 246, 240, 255))):
-            d.ellipse((x - r, y - r, x + r, y + r), fill=col)
-
-    def medallion(mx, mz, text, size):
-        x, y = cx + mx * sx, cy - mz * sy
-        for r, col in ((0.27, (246, 246, 240, 255)), (0.247, (10, 24, 62, 255)), (0.23, (60, 216, 255, 255)), (0.208, (10, 24, 62, 255))):
-            rr = r * sy
-            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=col)
-        f = ImageFont.load_default(size=int(size * sy))
-        d.text((x, y), text, font=f, fill=(246, 246, 240, 255), anchor="mm", stroke_width=2, stroke_fill=(246, 246, 240, 255))
-
-    medallion(0.80, 0.33, "BCI", 0.21)                                       # верх-право
-    medallion(-0.80, -0.33, "2027", 0.15)                                    # низ-лево
-    # номера попыток
-    for hx, hz, label, (ux, uz) in holes:
-        x, y = cx + hx * sx, cy - hz * sy
-        ln = (ux * ux + uz * uz) ** 0.5
-        dist = r_hole + 0.075 * sx
-        bx, by = x + ux / ln * dist, y - uz / ln * dist
-        rb = 0.088 * sy
-        d.ellipse((bx - rb, by - rb, bx + rb, by + rb), fill=(255, 204, 24, 255), outline=(10, 24, 62, 255), width=int(0.012 * sy))
-        f = ImageFont.load_default(size=int(0.115 * sy))
-        d.text((bx, by), label, font=f, fill=(10, 24, 62, 255), anchor="mm", stroke_width=2, stroke_fill=(10, 24, 62, 255))
-    # отверстия: прозрачные пиксели
-    for hx, hz, label, _ in holes:
-        x, y = cx + hx * sx, cy - hz * sy
-        mask = Image.new("L", (w, h), 255)
-        ImageDraw.Draw(mask).ellipse((x - r_hole, y - r_hole, x + r_hole, y + r_hole), fill=0)
-        a = np.minimum(np.asarray(im.split()[3]), np.asarray(mask))
-        im.putalpha(Image.fromarray(a))
-    im = im.resize((width, height), Image.LANCZOS)
-    arr = np.asarray(im, dtype=np.float32) / 255.0
-    arr[..., :3] *= (0.95 + 0.08 * smooth_noise(height, width, 6, rng))[..., None]
-    arr[..., :3] *= (0.97 + 0.05 * smooth_noise(height, width, 300, rng))[..., None]
-    Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8), "RGBA").save(out / "goal_tarp.png")
 
 
 # ---------------- газон: фото-текстура Poly Haven, перекрашенная в свежую траву, рельеф и полосы покоса ----------------
@@ -342,9 +215,6 @@ if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
     cone(out)
     net(out)
-    target(out)
-    tarp(out)
-    stop_net(out)
     ball(out)
     if len(sys.argv) >= 3:
         grass(out, Path(sys.argv[2]))

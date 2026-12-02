@@ -373,6 +373,9 @@ def run_game(
     parser = argparse.ArgumentParser(description="Игра Нейротлона")
     parser.add_argument("--launch", required=True, help="путь к launch.json")
     parser.add_argument("--windowed", action="store_true", help="в окне (разработка)")
+    # `neurotlon-game-check --trial-seconds` дописывает его к любой игре
+    parser.add_argument("--trial-seconds", type=float, help="параметр Unity-игр, не используется")
+    parser.add_argument("--tutorial-read-seconds", type=float, help="то же: здесь нет обучения")
     args = parser.parse_args(argv)
     try:
         launch = LaunchInfo.from_file(Path(args.launch))

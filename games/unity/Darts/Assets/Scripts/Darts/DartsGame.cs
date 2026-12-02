@@ -12,7 +12,7 @@ namespace Neurotlon.Games.Darts
     public sealed class DartsGame : NeurotlonGame
     {
         static readonly Vector3 HandOffset = new Vector3(0.21f, -0.10f, 0.55f);   // дротик в руке относительно камеры
-        const float EndDelaySeconds = 1.8f;
+        const int DotsPerRow = 5;                                                   // квадратиков бросков в ряду плашки
         const float ArcHeight = 0.22f;                                              // дуга полёта: дротик чуть провисает
         const float EmbedDepth = 0.012f;                                            // на сколько острие входит в мишень
         const float PopupSeconds = 1.1f;
@@ -22,12 +22,9 @@ namespace Neurotlon.Games.Darts
 
         // Окружность прицела: вокруг центра светлый круг с обводкой, снаружи мишень затемнена. Чем выше сосредоточение,
         // тем меньше круг. Точка прицела гуляет внутри него.
-        // Зоны очков (2 и 1) — отдельные кольца с небольшой обводкой по настоящим проволокам мишени (радиусы из
-        // DartsTuning совпадают с кольцами: зелёное кольцо вокруг центра и внешний край трибла).
-        // Прицел — голубое кольцо с точкой: голубого на мишени нет, поэтому не теряется.
-        const float ZoneLineWidth = 0.0070f;
-        const float ZoneOutline = 0.0090f;           // обводка шире линии с каждой стороны: кольца видно на любой секции
-        const float EdgeRadius = 0.272f;             // внешний проволочный край мишени (R_DOUBLE_OUT в build_darts.py): дальше 0
+        // Зоны очков нарисованы на самой мишени (ArtSource/Darts/make_face.py, радиусы из DartsTuning).
+        // Окружность прицела и точка белые в тёмной обводке: читаются и на зелёном, и на оранжевом, и на красном.
+        const float CircleOutline = 0.0090f;         // обводка шире линии: окружность видно на любой зоне
         const float DimRadius = 0.40f;              // затемнение доходит до пробкового кольца вокруг мишени
         const float SpotlightSoft = 0.03f;
         const float CircleWidth = 0.0055f;
@@ -52,9 +49,10 @@ namespace Neurotlon.Games.Darts
         static readonly Color PlaqueFill = new Color(0.09f, 0.055f, 0.035f, 0.90f);
         static readonly Color Cyan = new Color(0.3f, 0.9f, 1f, 1f);
         const string PracticeLabel = "Тренировка";
-        static readonly Color ReticleColor = new Color(0.25f, 0.92f, 1f, 1f);
+        static readonly Color ReticleColor = Color.white;
+        // цвета очков; на лице мишени (make_face.py) те же тона, чуть темнее
         static readonly Color ZoneTwo = new Color(0.15f, 1f, 0.40f, 1f);
-        static readonly Color ZoneOne = new Color(1f, 0.56f, 0.04f, 1f);        // оранжевый: не сливается с кремовыми секторами
+        static readonly Color ZoneOne = new Color(1f, 0.56f, 0.04f, 1f);
         static readonly Color ZoneZero = new Color(0.95f, 0.35f, 0.35f, 1f);       // «мимо»: тот же красный, что у квадратика броска
 
         readonly DartsTuning tuning = new DartsTuning();
@@ -66,11 +64,12 @@ namespace Neurotlon.Games.Darts
         Vector3 hitPoint;
         IStrikeSource strikes;
         LineRenderer circleRing, circleBack;
-        LineRenderer reticleRing, reticleBack, twoRing, twoBack, oneRing, oneBack, zeroRing, zeroBack;
+        LineRenderer reticleRing, reticleBack;
         Transform dot, dotBack, dim;
         Material spotlight;
         float lastEmg;
-        float endTimer;
+        int finalPoints;                                           // что записано в результат: доигрывание их не меняет
+        bool outro, lateDart;                                      // доигрывание; время вышло, пока дротик летел
         float popupTimer;
         int popupPoints;
         bool popupShort;
@@ -82,14 +81,8 @@ namespace Neurotlon.Games.Darts
         {
             debugScores = NeurotlonHud.ParseValues(DartsArgs.TextValue(System.Environment.GetCommandLineArgs(), DartsArgs.DebugScore));
             dim = SpotlightQuad();
-            circleBack = Ring("КругПрицелаОбводка", CircleWidth + ZoneOutline, Ink, 1);
+            circleBack = Ring("КругПрицелаОбводка", CircleWidth + CircleOutline, Ink, 1);
             circleRing = Ring("КругПрицела", CircleWidth, ReticleColor, 2);
-            zeroBack = Ring("ЗонаНольОбводка", ZoneLineWidth + ZoneOutline, Ink, 1);
-            zeroRing = Ring("ЗонаНоль", ZoneLineWidth, new Color(ZoneZero.r, ZoneZero.g, ZoneZero.b, 0.98f), 2);
-            oneBack = Ring("ЗонаОдинОбводка", ZoneLineWidth + ZoneOutline, Ink, 1);
-            twoBack = Ring("ЗонаДваОбводка", ZoneLineWidth + ZoneOutline, Ink, 1);
-            oneRing = Ring("ЗонаОдин", ZoneLineWidth, new Color(ZoneOne.r, ZoneOne.g, ZoneOne.b, 0.98f), 2);
-            twoRing = Ring("ЗонаДва", ZoneLineWidth, new Color(ZoneTwo.r, ZoneTwo.g, ZoneTwo.b, 0.98f), 2);
             reticleBack = Ring("ПрицелОбводка", ReticleWidth + OutlineExtra, Ink, 3);
             reticleRing = Ring("Прицел", ReticleWidth, ReticleColor, 4);
             Texture2D round = DiscTexture();
@@ -100,6 +93,11 @@ namespace Neurotlon.Games.Darts
         }
 
         // --- что реализует игра ---
+
+        protected override void OnLaunchLoaded()
+        {
+            tuning.Throws = Launch.DartsThrows;
+        }
 
         protected override void OnGameStart()
         {
@@ -184,6 +182,7 @@ namespace Neurotlon.Games.Darts
         }
 
         protected override float TrialBannerHeight { get { return TrialBannerAt; } }
+        protected override bool ShowsPracticeLabel { get { return true; } }
 
         // Новые правила и источник рывков: тренировочные для обучения и пробы, зачётные для игры.
         void StartRules(bool practice)
@@ -191,9 +190,11 @@ namespace Neurotlon.Games.Darts
             ClearBoard();
             rules = new DartsRules(tuning, () => (float)random.NextDouble(), practice);
             rules.Raised += OnRulesEvent;
-            strikes = new NeurotlonPeakStrikeSource(Bridge, tuning.StrikeOnLevel, tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg);
+            strikes = new NeurotlonBridgeStrikeSource(Bridge, tuning.StrikeOnLevel, tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg)
+            {
+                StrikeTimeoutSeconds = tuning.StrikeTimeoutSeconds,
+            };
             strikes.Poll(0f, false);            // рывки, сделанные до начала, не считаются
-            endTimer = 0f;
             UpdateVisuals();                    // кольца и прицел сразу на местах
         }
 
@@ -214,7 +215,7 @@ namespace Neurotlon.Games.Darts
             if (emg.HasValue) lastEmg = emg.Value;
             rules.Step(dt, Bridge.Value(NeurotlonProtocol.SignalEeg));
             float? force = strikes.Poll(dt, throwsAllowed && rules.ReadyToThrow);
-            if (force.HasValue) rules.Throw(force.Value);
+            if (force.HasValue) rules.Throw(force.Value, strikes.LagSeconds);
             UpdateVisuals();
         }
 
@@ -260,18 +261,33 @@ namespace Neurotlon.Games.Darts
         protected override void OnGameUpdate(float dt)
         {
             Play(dt, true);
-            if (rules.Phase == DartsPhase.Over)
+            // последний дротик в мишени: результат пишется сразу, картинка доигрывается
+            if (rules.ThrowsMade >= tuning.Throws && rules.Phase != DartsPhase.Flying) FinishGame();
+        }
+
+        protected override float OutroSeconds { get { return tuning.OutroSeconds; } }
+
+        // Дротик долетает (если время вышло в полёте, очки за него уже не идут), прицел и рука убраны.
+        protected override void OnFinishedUpdate(float dt)
+        {
+            if (rules == null) return;
+            if (!outro)
             {
-                endTimer += dt;
-                if (endTimer >= EndDelaySeconds) FinishGame();
+                outro = true;
+                lateDart = rules.Phase == DartsPhase.Flying;
             }
+            if (rules.Phase == DartsPhase.Flying || rules.Phase == DartsPhase.Showing) rules.Step(dt, null);   // долёт, звук конца
+            UpdateVisuals();
+            SetReticleVisible(false);
+            if (heldDart != null) heldDart.gameObject.SetActive(false);
+            if (popupTimer > 0f) popupTimer = lateDart ? 0f : PopupSeconds;            // очки последнего броска видны до итога
         }
 
         protected override IList<ResultEntryData> BuildResult()
         {
             return new List<ResultEntryData>
             {
-                NeurotlonResult.Completed(Launch.Participants[0].code, rules.ResultPoints(Launch.MaxPoints)),
+                NeurotlonResult.Completed(Launch.Participants[0].code, finalPoints = rules.ResultPoints(Launch.MaxPoints)),
             };
         }
 
@@ -279,7 +295,10 @@ namespace Neurotlon.Games.Darts
 
         protected override string FinishedMessage()
         {
-            return rules == null ? base.FinishedMessage() : "Результат: " + rules.ResultPoints(Launch.MaxPoints) + " из " + tuning.Throws * 2;
+            if (rules == null) return base.FinishedMessage();
+            int best = tuning.Throws * 2;
+            if (Launch.MaxPoints > 0) best = Mathf.Min(best, Launch.MaxPoints);
+            return "Результат: " + finalPoints + " из " + best;
         }
 
         // --- экран игрока ---
@@ -301,7 +320,8 @@ namespace Neurotlon.Games.Darts
             // Очки прижаты к правому краю, число растёт влево; таймер сдвигается влево, если очки подходят вплотную.
             NeurotlonHud.SingleLine(scoreStyle);
             scoreStyle.alignment = TextAnchor.MiddleRight;
-            int shownScore = debugScores.Length > 0 ? NeurotlonHud.Cycle(debugScores, Time.unscaledTime, 3f) : (rules != null ? rules.Score : 0);
+            int shownScore = debugScores.Length > 0 ? NeurotlonHud.Cycle(debugScores, Time.unscaledTime, 3f)
+                : outro ? finalPoints : (rules != null ? rules.Score : 0);
             Rect scoreRect = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height,
                 NeurotlonHud.ScoreText(shownScore), scoreStyle.fontSize, plaqueW * 0.2f);
             OutlinedLabel(scoreRect, NeurotlonHud.ScoreText(shownScore), scoreStyle);
@@ -330,9 +350,8 @@ namespace Neurotlon.Games.Darts
             Plaque(bottom, s);
             float pad = 40f * s, barW = (plaqueW - pad * 3f) * 0.5f, barH = 22f * s, y = bottom.y + 72f * s;
             DrawBar(new Rect(bottom.x + pad, y, barW, barH), "СОСРЕДОТОЧЕНИЕ", rules != null ? rules.Concentration : 0f, Cyan, -1f, s);
-            float line = Bridge.BurstSupported ? tuning.MinForce : tuning.StrikeOnLevel;
             DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), "МЫШЦА", lastEmg,
-                lastEmg >= line ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.75f, 0.2f), line, s);
+                lastEmg >= tuning.MinForce ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.75f, 0.2f), tuning.MinForce, s);
         }
 
         void DrawPopup(float s)
@@ -459,12 +478,6 @@ namespace Neurotlon.Games.Darts
             spotlight.SetFloat("_Radius", rules.Radius);          // светлый круг = окружность прицела
             SetCircle(circleBack, zoneCenter + toCamera * 0.1f, r, u, rules.Radius);
             SetCircle(circleRing, zoneCenter + toCamera * 0.3f, r, u, rules.Radius);
-            SetCircle(zeroBack, zoneCenter, r, u, EdgeRadius);
-            SetCircle(zeroRing, zoneCenter + toCamera * 0.2f, r, u, EdgeRadius);
-            SetCircle(oneBack, zoneCenter, r, u, tuning.OnePointRadius);
-            SetCircle(oneRing, zoneCenter + toCamera * 0.2f, r, u, tuning.OnePointRadius);
-            SetCircle(twoBack, zoneCenter, r, u, tuning.TwoPointRadius);
-            SetCircle(twoRing, zoneCenter + toCamera * 0.2f, r, u, tuning.TwoPointRadius);
             SetCircle(reticleBack, p, r, u, ReticleRadius);
             SetCircle(reticleRing, p + toCamera * 0.2f, r, u, ReticleRadius);
             Face(dotBack, p + toCamera * 0.5f, DotRadius + OutlineExtra * 0.6f);
@@ -483,7 +496,6 @@ namespace Neurotlon.Games.Darts
             if (dot == null) return;
             reticleRing.enabled = reticleBack.enabled = visible;
             circleRing.enabled = circleBack.enabled = visible;
-            oneRing.enabled = twoRing.enabled = oneBack.enabled = twoBack.enabled = zeroRing.enabled = zeroBack.enabled = visible;
             dim.gameObject.SetActive(visible);
             dot.gameObject.SetActive(visible);
             dotBack.gameObject.SetActive(visible);
@@ -602,17 +614,21 @@ namespace Neurotlon.Games.Darts
 
         void DrawThrowDots(Rect plaque, float s)
         {
-            float size = 38f * s, gap = 18f * s;
-            float total = tuning.Throws * size + (tuning.Throws - 1) * gap;
-            float x0 = plaque.x + (plaque.width - total) * 0.5f, y0 = plaque.y + (plaque.height - size) * 0.5f;
+            // до пяти бросков в один ряд, больше: два ряда помельче, чтобы не налезать на имя и таймер
+            bool twoRows = tuning.Throws > DotsPerRow;
+            int perRow = twoRows ? DotsPerRow : tuning.Throws, rows = twoRows ? 2 : 1;
+            float size = (twoRows ? 28f : 38f) * s, gap = (twoRows ? 12f : 18f) * s;
+            float total = perRow * size + (perRow - 1) * gap;
+            float x0 = plaque.x + (plaque.width - total) * 0.5f, y0 = plaque.y + (plaque.height - rows * size - (rows - 1) * gap) * 0.5f;
             for (int i = 0; i < tuning.Throws; i++)
             {
+                float x = x0 + i % perRow * (size + gap), y = y0 + i / perRow * (size + gap);
                 int result = rules != null ? rules.ResultOf(i) : -1;
                 Color c = result < 0 ? new Color(0.30f, 0.22f, 0.16f) : (result >= 2 ? ZoneTwo : (result == 1 ? ZoneOne : ZoneZero));
                 GUI.color = Ink;
-                GUI.DrawTexture(new Rect(x0 + i * (size + gap) - 3f, y0 - 3f, size + 6f, size + 6f), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(x - 3f, y - 3f, size + 6f, size + 6f), Texture2D.whiteTexture);
                 GUI.color = c;
-                GUI.DrawTexture(new Rect(x0 + i * (size + gap), y0, size, size), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(x, y, size, size), Texture2D.whiteTexture);
             }
             GUI.color = Color.white;
         }
@@ -624,7 +640,7 @@ namespace Neurotlon.Games.Darts
             GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.DrawTexture(new Rect(area.x, area.y, area.width * Mathf.Clamp01(value), area.height), Texture2D.whiteTexture);
-            if (threshold >= 0f)        // линия порога: рывок слабее неё не долетает или не засчитывается
+            if (threshold >= 0f)        // линия долёта: бросок слабее неё не долетает
             {
                 GUI.color = Color.white;
                 GUI.DrawTexture(new Rect(area.x + area.width * threshold - 3f * s, area.y - 8f * s, 6f * s, area.height + 16f * s), Texture2D.whiteTexture);

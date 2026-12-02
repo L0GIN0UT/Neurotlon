@@ -18,10 +18,12 @@ namespace Neurotlon
         public const string Sensor1Left = "Датчик 1 (влево)";
         public const string Sensor2Right = "Датчик 2 (вправо)";
 
-        // Проба возможностей после обучения.
-        public const string TrialTitle = "ПРОБА: очки не идут";
-        public const string TrialEndHint = "Enter: закончить пробу";
+        // Проба возможностей после обучения; на экране она называется тренировкой.
+        public const string TrialTitle = "ТРЕНИРОВКА: очки не идут";
+        public const string TrialNoScore = "Очки не идут";               // когда «Тренировка» уже стоит на плашке счёта
+        public const string TrialEndHint = "Enter: начать игру";
 
+        public const string TutorialStart = "Нажмите Enter, чтобы начать";   // под крупной карточкой нового шага
         public const string TutorialDone = "Готово";
         public const string TestTitle = "ПРОВЕРКА";
         public const string TutorialRepeat = "Попробуйте ещё раз";
@@ -30,7 +32,14 @@ namespace Neurotlon
         public static string TrialTimeLeft(float seconds)
         {
             int whole = (int)System.Math.Ceiling(System.Math.Max(0f, seconds));
-            return "Осталось " + (whole / 60) + ":" + (whole % 60).ToString("00");
+            return "осталось " + whole + " с";
+        }
+
+        // Строка под заголовком плашки; labelled: «Тренировка» уже на плашке счёта, и плашка состоит из одной этой строки.
+        public static string TrialLine(float seconds, bool labelled)
+        {
+            string line = TrialTimeLeft(seconds) + " · " + TrialEndHint;
+            return labelled ? TrialNoScore + " · " + line : line;
         }
 
         public static string TutorialCounter(int step, int count)

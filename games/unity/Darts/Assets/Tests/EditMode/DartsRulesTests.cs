@@ -91,7 +91,7 @@ namespace Neurotlon.Games.Darts.Tests
             var r = Bullseye();
             bool shortHit = false;
             r.Raised += e => { if (e.Kind == DartsEventKind.Hit) shortHit = e.Short; };
-            Assert.IsTrue(r.Throw(0.2f));
+            Assert.IsTrue(r.Throw(0.4f));
             Assert.IsTrue(r.ShortThrow);
             Assert.Less(r.Reach, 1f);
             RunUntil(r, () => r.ThrowsMade == 1);
@@ -109,8 +109,8 @@ namespace Neurotlon.Games.Darts.Tests
         public void ForceAtTheThresholdReachesTheBoard()
         {
             var r = Bullseye();
-            Assert.AreEqual(0.25f, r.Tuning.MinForce);
-            ThrowOnce(r, 0.25f);
+            Assert.AreEqual(0.45f, r.Tuning.MinForce);
+            ThrowOnce(r, 0.45f);
             Assert.IsFalse(r.ShortThrow);
             Assert.AreEqual(2, r.Score);
         }
@@ -120,7 +120,7 @@ namespace Neurotlon.Games.Darts.Tests
         {
             var slow = NewRules();
             var fast = NewRules();
-            slow.Throw(0.3f);
+            slow.Throw(0.5f);
             fast.Throw(1f);
             Assert.Less(fast.FlightSeconds, slow.FlightSeconds);
             Assert.AreEqual(fast.Tuning.FlightSecondsStrong, fast.FlightSeconds, 1e-5f);
@@ -194,6 +194,18 @@ namespace Neurotlon.Games.Darts.Tests
             ThrowByBridgeBurst(0.15f, true);
         }
 
+        [Test]
+        public void ALateThrowStillAimsWhereTheBurstWas()
+        {
+            var r = NewRules();
+            for (int i = 0; i < 100; i++) r.Step(Dt, 0.5f);
+            float x = r.AimX, z = r.AimZ;
+            for (int i = 0; i < 100; i++) r.Step(Dt, 0.5f);       // сила пришла через секунду
+            Assert.IsTrue(r.Throw(0.8f, 1f));
+            Assert.AreEqual(x, r.HitX, 6e-3f);
+            Assert.AreEqual(z, r.HitZ, 6e-3f);
+        }
+
         // Весь путь: строки моста, источник рывков, правила. Бросок идёт туда, где прицел был в момент burst.
         static void ThrowByBridgeBurst(float level, bool expectShort)
         {
@@ -201,7 +213,7 @@ namespace Neurotlon.Games.Darts.Tests
             var bridge = new NeurotlonBridge("127.0.0.1", 0, () => now);
             bridge.ApplyLine("{\"type\":\"hello\",\"protocol\":1,\"signals\":[],\"features\":[\"burst\"]}");
             var r = NewRules();
-            var source = new NeurotlonPeakStrikeSource(bridge, r.Tuning.StrikeOnLevel, r.Tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg);
+            var source = new NeurotlonBridgeStrikeSource(bridge, r.Tuning.StrikeOnLevel, r.Tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg);
             float aimX = 0f, aimZ = 0f;
             bool thrown = false;
             for (int i = 0; i < 300 && !thrown; i++)
@@ -217,7 +229,7 @@ namespace Neurotlon.Games.Darts.Tests
                     aimZ = r.AimZ;
                 }
                 float? force = source.Poll(Dt, r.ReadyToThrow);
-                if (force.HasValue) thrown = r.Throw(force.Value);
+                if (force.HasValue) thrown = r.Throw(force.Value, source.LagSeconds);
             }
             Assert.IsTrue(thrown);
             Assert.AreEqual(expectShort, r.ShortThrow);

@@ -179,20 +179,10 @@ namespace Neurotlon.Games.Football.Tests
         }
 
         [Test]
-        public void TheModeFollowsTheSignalsOfTheBridge()
+        public void TheModeFollowsTheSignalsOfTheLaunch()
         {
-            Func<string, string> two = name => name.StartsWith("emg_") ? "connected" : null;
-            Func<string, string> one = name => name == "emg" ? "connected" : null;
-            Func<string, string> half = name => name == "emg_left" ? "connected" : null;
-            var none = new string[0];
-            Assert.AreEqual(SensorMode.Two, SensorSetup.Detect(two, none));
-            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(one, none));
-            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(half, none));
-            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(two, new[] { "--sensors", "1" }));
-            Assert.AreEqual(SensorMode.Two, SensorSetup.Detect(one, new[] { "--sensors", "2" }));
-            Assert.AreEqual(SensorMode.One, SensorSetup.Detect(one, new[] { "--sensors", "x" }));
-            CollectionAssert.AreEqual(new[] { "emg_left", "emg_right" }, SensorSetup.Signals(SensorMode.Two));
-            CollectionAssert.AreEqual(new[] { "emg" }, SensorSetup.Signals(SensorMode.One));
+            Assert.AreEqual(SensorMode.Two, SensorSetup.ModeFor(new[] { "emg_left", "emg_right" }));
+            Assert.AreEqual(SensorMode.One, SensorSetup.ModeFor(new[] { "emg" }));
         }
 
         // --- удар ---
@@ -273,7 +263,7 @@ namespace Neurotlon.Games.Football.Tests
             var t = new FootballTuning();
             var shot = Shot.Plan(t, 0.8f, ClockFor(t, 0.8f, 0f));                 // манекен в середине
             Assert.AreEqual(ShotOutcome.Saved, shot.Outcome);
-            Assert.AreEqual(t.KeeperDistance, shot.Distance, 1e-4f);
+            Assert.AreEqual(t.KeeperDistance, shot.Distance, 5e-3f);                 // с точностью до шага проверки
             Assert.Less(shot.Distance, t.ShotDistance);
         }
 
@@ -372,8 +362,58 @@ namespace Neurotlon.Games.Football.Tests
             var entry = rules.ResultFor("NT01");
             Assert.AreEqual(8, entry.points);
             Assert.AreEqual(NeurotlonProtocol.OutcomeCompleted, entry.outcome);
+            Assert.AreEqual(5, entry.components.snake);
+            Assert.AreEqual(3, entry.components.goal);
             rules.MaxPoints = 6;
-            Assert.AreEqual(6, rules.ResultFor("NT01").points);
+            var cut = rules.ResultFor("NT01");
+            Assert.AreEqual(6, cut.points);
+            Assert.AreEqual(5, cut.components.snake, "лимит снимается сначала с ворот");
+            Assert.AreEqual(1, cut.components.goal);
+            rules.MaxPoints = 4;
+            cut = rules.ResultFor("NT01");
+            Assert.AreEqual(4, cut.components.snake);
+            Assert.AreEqual(0, cut.components.goal);
+        }
+
+        [Test]
+        public void TheDefaultsOfTheRulesMatchTheContract()
+        {
+            var t = new FootballTuning();
+            Assert.AreEqual(3, t.Balls);
+            Assert.AreEqual(90f, t.SnakeSeconds);
+            Assert.AreEqual(90f, t.GateSeconds);
+            Assert.AreEqual(0.25f, t.StrikeOnLevel);
+        }
+
+        // Строка result.json футбола из примера контракта. Её же проверяет по схеме games/tests/test_unity_kit.py.
+        const string ExpectedResultJson = "{\"protocol\":1,\"session_id\":\"2c9e4f61-8d0a-4b3c-a1e2-f3d4c5b6a7e8\",\"status\":\"finished\",\"entries\":[{\"participant_code\":\"NT07\",\"outcome\":\"completed\",\"points\":6,\"components\":{\"snake\":4,\"goal\":2}}]}";
+
+        [Test]
+        public void TheResultWithComponentsIsWrittenAsJson()
+        {
+            var t = new FootballTuning { KeeperEnabled = false };
+            var steering = new Placed();
+            var rules = new FootballRules(t, steering);
+            float[] sides = { -0.7f, -0.7f, 0.7f, -0.7f, 0.7f };          // второй конус обойдён не с той стороны
+            while (rules.Current is SnakeElement)
+            {
+                var snake = (SnakeElement)rules.Current;
+                int cone = 0;
+                while (cone < t.ConeY.Length - 1 && snake.Y > t.ConeY[cone] + 0.8f) cone++;
+                steering.Next = sides[cone];
+                rules.Step(Dt, default(Muscles), null);
+            }
+            float[] forces = { 0.9f, 0.1f, 0.9f };
+            int ball = 0;
+            for (int i = 0; i < 2000 && !rules.Over; i++)
+                rules.Step(Dt, default(Muscles), rules.Current.ReadyForStrike ? forces[ball++] : (float?)null);
+            string path = System.IO.Path.Combine(UnityEngine.Application.temporaryCachePath, "football-result.json");
+            var launch = NeurotlonLaunch.Parse("{\"protocol\":1,\"session_id\":\"2c9e4f61-8d0a-4b3c-a1e2-f3d4c5b6a7e8\",\"discipline\":\"football\","
+                + "\"duration_s\":180,\"participants\":[{\"code\":\"NT07\",\"display_name\":null}],\"bridge\":{\"host\":\"127.0.0.1\",\"port\":8765},"
+                + "\"result_path\":\"" + path.Replace('\\', '/') + "\"}");
+            NeurotlonResult.WriteFinished(launch, new[] { rules.ResultFor("NT07") });
+            Assert.AreEqual(ExpectedResultJson, System.IO.File.ReadAllText(path));
+            System.IO.File.Delete(path);
         }
 
         [Test]

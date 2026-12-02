@@ -8,28 +8,10 @@ namespace Neurotlon.Games.Football
 
     public static class SensorSetup
     {
-        public const string SensorsArg = "--sensors";           // служебный параметр проверки: 1 или 2
-
-        // state: состояние датчика у моста по имени сигнала (null: такого сигнала нет в hello).
-        public static SensorMode Detect(Func<string, string> state, string[] args)
+        // signals: NeurotlonLaunch.Signals футбола, то есть emg_left и emg_right (в этом порядке) или один emg.
+        public static SensorMode ModeFor(string[] signals)
         {
-            for (int i = 0; i < args.Length - 1; i++)
-            {
-                if (args[i] != SensorsArg) continue;
-                if (args[i + 1] == "1") return SensorMode.One;
-                if (args[i + 1] == "2") return SensorMode.Two;
-            }
-            // Сюда добавить признак режима из launch.json, когда он появится в контракте.
-            bool both = state(NeurotlonProtocol.SignalEmgLeft) != null && state(NeurotlonProtocol.SignalEmgRight) != null;
-            return both ? SensorMode.Two : SensorMode.One;
-        }
-
-        // Сигналы мышц по режиму: в Two первый ведёт влево, второй вправо.
-        public static string[] Signals(SensorMode mode)
-        {
-            return mode == SensorMode.Two
-                ? new[] { NeurotlonProtocol.SignalEmgLeft, NeurotlonProtocol.SignalEmgRight }
-                : new[] { NeurotlonProtocol.SignalEmg };
+            return signals.Length == 2 ? SensorMode.Two : SensorMode.One;
         }
     }
 

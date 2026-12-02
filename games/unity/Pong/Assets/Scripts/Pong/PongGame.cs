@@ -63,7 +63,6 @@ namespace Neurotlon.Games.Pong
         void Awake()
         {
             ballY = tableTop + BallRadius() + BallArcHeight;
-            PongMatchArgs.Apply(Environment.GetCommandLineArgs(), tuning);
             hasDebugScore = PongScoreLayout.TryParseDebugScore(Environment.GetCommandLineArgs(), out debugScoreLeft, out debugScoreRight);
             PlaceObjects();
         }
@@ -76,6 +75,11 @@ namespace Neurotlon.Games.Pong
         }
 
         // --- что реализует игра ---
+
+        protected override void OnLaunchLoaded()
+        {
+            PongMatchArgs.Apply(Launch, Environment.GetCommandLineArgs(), tuning);
+        }
 
         protected override void OnGameStart()
         {
@@ -154,6 +158,8 @@ namespace Neurotlon.Games.Pong
         {
             Advance(Bridge.Value(signalLeft), Bridge.Value(signalRight), dt);
         }
+
+        protected override bool ShowsPracticeLabel { get { return true; } }
 
         protected override void DrawTrial()
         {
@@ -339,8 +345,6 @@ namespace Neurotlon.Games.Pong
         }
 
         // Верх экрана игроков: разделитель половин, цветные метки, имена и счёт. Общий для матча и обучения.
-        const float PracticeFontSize = 44f;
-
         void DrawScoreHeader()
         {
             bool practice = CurrentStage == Stage.Tutorial || CurrentStage == Stage.Trial;     // очки не считаются: вместо счёта подпись
@@ -365,15 +369,16 @@ namespace Neurotlon.Games.Pong
             hudScore.normal.textColor = Color.white;
             // счёт по ширине текста строго по центру; имена отодвинуты на половину его ширины и запас
             string score = practice ? PongTexts.Practice : PongScoreLayout.Text(ShownScoreLeft, ShownScoreRight);
-            float scoreWidth = practice ? NeurotlonHud.TextWidth(score, PracticeFontSize) : PongScoreLayout.Width(score);
-            float offset = PongScoreLayout.NameOffset(score);
-            float nameWidth = Mathf.Min(Mathf.Max(160f, area.width * 0.2f), area.width * 0.5f - offset - 8f);
+            float fontSize = practice ? PongScoreLayout.PracticeFontSize : PongScoreLayout.FontSize;
+            float scoreWidth = NeurotlonHud.TextWidth(score, fontSize);
+            float offset = PongScoreLayout.NameOffset(score, fontSize);
+            float nameWidth = PongScoreLayout.NameWidth(area.width, offset);
             hudName.alignment = TextAnchor.UpperRight;
             GUI.Label(new Rect(cx - offset - nameWidth, area.y + 26f, nameWidth, 44f), NameOf(Side.Left), hudName);
             hudName.alignment = TextAnchor.UpperLeft;
             GUI.Label(new Rect(cx + offset, area.y + 26f, nameWidth, 44f), NameOf(Side.Right), hudName);
             int scoreFont = hudScore.fontSize;
-            if (practice) hudScore.fontSize = Mathf.RoundToInt(PracticeFontSize);
+            if (practice) hudScore.fontSize = Mathf.RoundToInt(fontSize);
             GUI.Label(new Rect(cx - scoreWidth * 0.5f, area.y + (practice ? 36f : 10f), scoreWidth, 110f), score, hudScore);
             hudScore.fontSize = scoreFont;
         }
@@ -384,8 +389,8 @@ namespace Neurotlon.Games.Pong
         {
             if (displays != null && !displays.ShowsPlayers) return;
             Rect area = PlayerArea();
-            const float barH = 30f, margin = 24f, nameTop = 26f, nameHeight = 44f;           // по высоте строки имён (DrawScoreHeader)
-            float barW = Mathf.Clamp(area.width * 0.18f, 160f, 420f);
+            const float barH = 30f, margin = PongScoreLayout.BarMargin, nameTop = 26f, nameHeight = 44f;           // по высоте строки имён (DrawScoreHeader)
+            float barW = PongScoreLayout.TensionBarWidth(area.width);
             float top = area.y + nameTop + (nameHeight - barH) * 0.5f;
             DrawTensionBar(new Rect(area.x + margin, top, barW, barH), targetLeft, new Color(0.85f, 0.10f, 0.10f), false);
             DrawTensionBar(new Rect(area.xMax - margin - barW, top, barW, barH), targetRight, new Color(0.12f, 0.38f, 0.90f), true);

@@ -17,6 +17,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .sdk.launch import RULE_FIELDS, LaunchRules, default_section_limit
+
 PROTOCOL = 1
 
 
@@ -30,7 +32,11 @@ def build_result(launch: dict[str, Any], rng: random.Random, abort: bool) -> dic
             "entries": [],
             "reason": "stub: aborted",
         }
-    top = 100 if launch["discipline"] == "pong" else launch.get("max_points", 10)
+    discipline = launch["discipline"]
+    rules = LaunchRules(
+        **{k: v for k, v in launch.get("rules", {}).items() if k in RULE_FIELDS[discipline]}
+    )
+    top = launch.get("max_points") or default_section_limit(discipline, rules) or 100  # понг: 100
     entries: list[dict[str, Any]] = [
         {"participant_code": p["code"], "outcome": "completed", "points": rng.randint(0, top)}
         for p in launch["participants"]
@@ -60,7 +66,11 @@ def spawn_child(pid_file: Path) -> None:
 
 
 def connect_bridge(
-    host: str, port: int, wait_s: float = 5.0, discipline: str | None = None
+    host: str,
+    port: int,
+    wait_s: float = 5.0,
+    discipline: str | None = None,
+    signals: Sequence[str] | None = None,
 ) -> bool:
     """Подключиться к мосту, дождаться связи и отключиться.
 
@@ -69,7 +79,7 @@ def connect_bridge(
     from neurotlon_bridge.client import BridgeClient
     from neurotlon_bridge.source import PROFILES
 
-    names = PROFILES.get(discipline or "", ())
+    names = tuple(signals or PROFILES.get(discipline or "", ()))
     client = BridgeClient(host, port)
     try:
         deadline = time.monotonic() + wait_s
@@ -102,6 +112,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="подключиться к мосту из launch.json (для проверки neurotlon-game-check)",
     )
+    parser.add_argument("--trial-seconds", type=float, help="параметр Unity-игр, здесь не нужен")
+    parser.add_argument("--tutorial-read-seconds", type=float, help="то же")
     args = parser.parse_args(argv)
 
     launch = json.loads(args.launch.read_text(encoding="utf-8"))
@@ -109,7 +121,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         spawn_child(Path(launch["result_path"]).parent / "child.pid")
     if args.connect:
         not_ready = connect_bridge(
-            launch["bridge"]["host"], launch["bridge"]["port"], discipline=launch["discipline"]
+            launch["bridge"]["host"],
+            launch["bridge"]["port"],
+            discipline=launch["discipline"],
+            signals=launch.get("signals"),
         )
         if not_ready:  # те же правила, что у игр: без калибровки играть нельзя
             write_atomic(

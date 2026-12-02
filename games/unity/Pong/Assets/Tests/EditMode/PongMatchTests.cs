@@ -19,10 +19,21 @@ namespace Neurotlon.Games.Pong.Tests
             for (int i = 0; i < count; i++) Point(r, winner);
         }
 
+        // Строка result.json матча из примера контракта. Её же проверяет по схеме games/tests/test_unity_kit.py.
+        const string ExpectedResultJson = "{\"protocol\":1,\"session_id\":\"7b1d3e00-5a4f-4c2b-8e7a-91c0d2f3a4b5\",\"status\":\"finished\",\"entries\":[{\"participant_code\":\"NT03\",\"outcome\":\"completed\",\"points\":13,\"wins\":1,\"sets\":[[5,3],[3,5],[5,2]]},{\"participant_code\":\"NT14\",\"outcome\":\"completed\",\"points\":10,\"wins\":0,\"sets\":[[3,5],[5,3],[2,5]]}]}";
+
+        static NeurotlonLaunch Launch(string extra = "", string resultPath = "result.json")
+        {
+            return NeurotlonLaunch.Parse("{\"protocol\":1,\"session_id\":\"7b1d3e00-5a4f-4c2b-8e7a-91c0d2f3a4b5\",\"discipline\":\"pong\","
+                + "\"duration_s\":60,\"participants\":[{\"code\":\"NT03\",\"display_name\":null,\"side\":\"left\"},"
+                + "{\"code\":\"NT14\",\"display_name\":null,\"side\":\"right\"}],\"bridge\":{\"host\":\"127.0.0.1\",\"port\":8765},"
+                + "\"result_path\":\"" + resultPath.Replace('\\', '/') + "\"" + extra + "}");
+        }
+
         static PongTuning Parsed(params string[] args)
         {
             var tuning = new PongTuning();
-            PongMatchArgs.Apply(args, tuning);
+            PongMatchArgs.Apply(Launch(), args, tuning);
             return tuning;
         }
 
@@ -43,8 +54,24 @@ namespace Neurotlon.Games.Pong.Tests
             PongTuning tuning = Parsed("Pong.exe", "--launch", "x.json");
             Assert.AreEqual(5, tuning.SetPoints);
             Assert.AreEqual(1, tuning.Sets);
-            PongMatchArgs.Apply(null, tuning);
+            PongMatchArgs.Apply(Launch(), null, tuning);
             Assert.AreEqual(5, tuning.SetPoints);
+        }
+
+        [Test]
+        public void LaunchRulesWinOverTheArguments()
+        {
+            var tuning = new PongTuning();
+            string[] args = { "--set-points", "11", "--sets", "5" };
+            PongMatchArgs.Apply(Launch(",\"rules\":{\"points_to_win\":7,\"sets\":3}"), args, tuning);
+            Assert.AreEqual(7, tuning.SetPoints);
+            Assert.AreEqual(3, tuning.Sets);
+            PongMatchArgs.Apply(Launch(",\"rules\":{\"points_to_win\":9}"), args, tuning);
+            Assert.AreEqual(9, tuning.SetPoints);
+            Assert.AreEqual(1, tuning.Sets, "при переданных rules служебные параметры не действуют");
+            PongMatchArgs.Apply(Launch(",\"rules\":{\"points_to_win\":8,\"sets\":4}"), args, tuning);
+            Assert.AreEqual(5, tuning.SetPoints);
+            Assert.AreEqual(1, tuning.Sets);
         }
 
         [TestCase("6")]
@@ -67,20 +94,19 @@ namespace Neurotlon.Games.Pong.Tests
         }
 
         [Test]
-        public void ResultGivesTheWinAndAllMatchPoints()
+        public void TheResultHasMirroredSetsAndIsWrittenAsJson()
         {
             var r = new PongRules(new PongTuning { Sets = 3 }, () => 0.5f);
+            Points(r, Side.Right, 3);
             Points(r, Side.Left, 5);
+            Points(r, Side.Left, 3);
             Points(r, Side.Right, 5);
             Points(r, Side.Right, 2);
             Points(r, Side.Left, 5);
-            var entries = PongMatchResult.Entries(r, "L", "R");
-            Assert.AreEqual("L", entries[0].participant_code);
-            Assert.AreEqual(1, entries[0].wins);
-            Assert.AreEqual(10, entries[0].points);
-            Assert.AreEqual("R", entries[1].participant_code);
-            Assert.AreEqual(0, entries[1].wins);
-            Assert.AreEqual(7, entries[1].points);
+            string path = System.IO.Path.Combine(UnityEngine.Application.temporaryCachePath, "pong-result.json");
+            NeurotlonResult.WriteFinished(Launch("", path), PongMatchResult.Entries(r, "NT03", "NT14"));
+            Assert.AreEqual(ExpectedResultJson, System.IO.File.ReadAllText(path));
+            System.IO.File.Delete(path);
         }
 
         [Test]
@@ -106,6 +132,8 @@ namespace Neurotlon.Games.Pong.Tests
             var entries = PongMatchResult.Entries(match, "L", "R");
             Assert.AreEqual(5, entries[0].points);
             Assert.AreEqual(0, entries[1].points);
+            Assert.AreEqual(1, entries[0].wins);
+            CollectionAssert.AreEqual(new[] { 0, 5 }, entries[1].sets[0]);
         }
 
         [TestCase(5, 1, "1 сет до 5 очков")]

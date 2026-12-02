@@ -1,173 +1,64 @@
-# Мишень и дротик для дартса: Blender, экспорт FBX под Unity, текстуры и предпросмотр.
-# Запуск: NT_OUT=<папка> blender -b --python build_darts.py
-# Размеры по стандарту (PDC/WDF): диаметр мишени 451 мм, кольца дабл 162–170 мм, трибл 99–107 мм;
-# итоговые модели увеличены в S раз для читаемости на экране. Булл (центр) крупнее стандартного:
-# границы очков игры совпадают с кольцами на мишени. Цифр на мишени нет (решение владельца).
+# Мишень и дротик для дартса: Blender, экспорт FBX под Unity и предпросмотр.
+# Запуск: NT_OUT=<папка> [NT_FACE=<face.png из make_face.py>] blender -b --python build_darts.py
+# Мишень: плоский диск с лицом по зонам очков (текстура make_face.py, без секторов, проволоки и номеров), корпус и
+# толстое тёмное кольцо по краю. Размеры увеличены в S раз для читаемости на экране.
 import bpy, bmesh, math, os, mathutils
-import numpy as np
 
 OUT = os.environ["NT_OUT"]
-FONT = os.environ.get("NT_FONT", "C:/Program Files/Blender Foundation/Blender 5.2/5.2/datafiles/fonts/Inter.woff2")
+FACE = os.environ.get("NT_FACE")
 os.makedirs(OUT, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 
 S = 1.6
-R_BULL_IN = 0.025 * S         # красный центр
-R_BULL_OUT = 0.050 * S        # зелёное кольцо вокруг центра: граница 2 очков
-R_TREBLE_IN = 0.099 * S
-R_TREBLE_OUT = 0.107 * S      # граница 1 очка
-R_DOUBLE_IN = 0.162 * S
-R_DOUBLE_OUT = 0.170 * S
-R_BOARD = 0.2255 * S
+R_BOARD = 0.2255 * S          # DartsTuning.BoardRadius
 DEPTH = 0.040 * S
-NUMBERS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5]
 
 
-# ---------------- текстура сизаля и карта нормалей ----------------
-def value_noise(n, cells, rng):
-    g = rng.rand(cells, cells).astype(np.float32)
-    xs = np.linspace(0, cells - 1e-3, n)
-    i = xs.astype(int)
-    f = xs - i
-    f = f * f * (3 - 2 * f)
-    i1 = (i + 1) % cells
-    a = g[i][:, i] * (1 - f)[None, :] + g[i][:, i1] * f[None, :]
-    b = g[i1][:, i] * (1 - f)[None, :] + g[i1][:, i1] * f[None, :]
-    return a * (1 - f)[:, None] + b * f[:, None]
-
-
-def make_sisal(n=1024):
-    rng = np.random.RandomState(4)
-    h = np.zeros((n, n), dtype=np.float32)
-    for cells, w in ((16, 0.20), (64, 0.30), (256, 0.30)):
-        h += w * value_noise(n, cells, rng)
-    for _ in range(9000):                       # волокна: короткие штрихи в случайных направлениях
-        cx, cy = rng.randint(0, n), rng.randint(0, n)
-        ang = rng.uniform(0, math.pi)
-        ln = rng.randint(6, 22)
-        sign = 1 if rng.rand() < 0.5 else -1
-        for t in range(ln):
-            h[int(cy + math.sin(ang) * t) % n, int(cx + math.cos(ang) * t) % n] += sign * 0.16
-    h = (h - h.min()) / (h.max() - h.min())
-    grey = 0.62 + 0.38 * h                      # светлая: цвет сектора задаётся оттенком материала
-    gx = np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)
-    gy = np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)
-    nx, ny, nz = -gx * 6.0, -gy * 6.0, np.ones_like(h)
-    ln = np.sqrt(nx * nx + ny * ny + nz * nz)
-    normal = np.stack([nx / ln * 0.5 + 0.5, ny / ln * 0.5 + 0.5, nz / ln * 0.5 + 0.5, np.ones_like(h)], axis=2)
-    rgba = np.stack([grey, grey, grey, np.ones_like(h)], axis=2)
-    return rgba, normal
-
-
-def save_image(name, rgba, srgb=True):
-    n = rgba.shape[0]
-    im = bpy.data.images.new(name, n, n, alpha=False)
-    im.pixels = np.ascontiguousarray(rgba[::-1]).ravel().tolist()
-    im.filepath_raw = os.path.join(OUT, name)
-    im.file_format = "PNG"
-    im.save()
-    if not srgb:
-        im.colorspace_settings.name = "Non-Color"
-    return im
-
-
-sisal_rgba, sisal_normal = make_sisal()
-IMG_SISAL = save_image("sisal.png", sisal_rgba)
-IMG_SISAL_N = save_image("sisal_normal.png", sisal_normal, srgb=False)
-
-
-def mat(name, color, rough=0.6, metal=0.0, textured=False):
+def mat(name, color, rough=0.6, metal=0.0, image=None):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
     b = nt.nodes["Principled BSDF"]
     b.inputs["Roughness"].default_value = rough
     b.inputs["Metallic"].default_value = metal
-    if textured:
+    b.inputs["Base Color"].default_value = (*color, 1)
+    if image:
         tex = nt.nodes.new("ShaderNodeTexImage")
-        tex.image = IMG_SISAL
-        mix = nt.nodes.new("ShaderNodeMix")
-        mix.data_type = "RGBA"
-        mix.blend_type = "MULTIPLY"
-        mix.inputs[0].default_value = 1.0
-        mix.inputs[7].default_value = (*color, 1)
-        nt.links.new(tex.outputs["Color"], mix.inputs[6])
-        nt.links.new(mix.outputs[2], b.inputs["Base Color"])
-        nrm = nt.nodes.new("ShaderNodeTexImage")
-        nrm.image = IMG_SISAL_N
-        nmap = nt.nodes.new("ShaderNodeNormalMap")
-        nt.links.new(nrm.outputs["Color"], nmap.inputs["Color"])
-        nt.links.new(nmap.outputs["Normal"], b.inputs["Normal"])
-    else:
-        b.inputs["Base Color"].default_value = (*color, 1)
+        tex.image = bpy.data.images.load(image)
+        nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
     m.diffuse_color = (*color, 1)
     return m
 
 
-M_BLACK = mat("DB_Black", (0.025, 0.025, 0.028), 0.9, textured=True)
-M_CREAM = mat("DB_Cream", (0.86, 0.78, 0.58), 0.9, textured=True)
-M_RED = mat("DB_Red", (0.70, 0.04, 0.05), 0.85, textured=True)
-M_GREEN = mat("DB_Green", (0.03, 0.40, 0.15), 0.85, textured=True)
-M_WIRE = mat("DB_Wire", (0.72, 0.73, 0.76), 0.28, 0.95)
-M_SURROUND = mat("DB_Surround", (0.02, 0.02, 0.022), 0.85, textured=True)
+M_FACE = mat("DB_Face", (0.8, 0.8, 0.8), 0.9, image=FACE)
 M_BODY = mat("DB_Body", (0.16, 0.10, 0.05), 0.8)
-M_NUMBER = mat("DB_Number", (0.92, 0.92, 0.9), 0.55)
 M_RING = mat("DB_CatchRing", (0.035, 0.035, 0.04), 0.7)
 M_TUNGSTEN = mat("DT_Tungsten", (0.42, 0.43, 0.47), 0.22, 0.95)
 M_BRASS = mat("DT_Brass", (0.80, 0.56, 0.16), 0.3, 0.95)
 M_STEEL = mat("DT_Steel", (0.78, 0.79, 0.83), 0.2, 0.95)
 M_SHAFT = mat("DT_Shaft", (0.05, 0.05, 0.06), 0.45)
-M_FLIGHT_RED = mat("DT_FlightRed", (0.78, 0.04, 0.05), 0.55)
+M_FLIGHT_BLUE = mat("DT_FlightBlue", (0.05, 0.22, 0.80), 0.55)      # синий ракетки понга
 M_FLIGHT_WHITE = mat("DT_FlightWhite", (0.93, 0.93, 0.95), 0.55)
 M_FLIGHT_DARK = mat("DT_FlightDark", (0.05, 0.05, 0.07), 0.55)
 
-SLOTS = [M_BLACK, M_CREAM, M_RED, M_GREEN, M_WIRE, M_SURROUND, M_BODY, M_NUMBER, M_RING]
-IDX = {m.name: i for i, m in enumerate(SLOTS)}
-
-
-def polar(r, theta):
-    return (r * math.sin(theta), 0.0, r * math.cos(theta))     # лицо мишени в плоскости XZ, верх = +Z
-
-
-def add_cell(bm, r0, r1, t0, t1, slot, steps=6):
-    def v(r, t):
-        x, _, z = polar(r, t)
-        return bm.verts.new((x, 0.0, z))
-    ring0 = [v(r0, t0 + (t1 - t0) * i / steps) for i in range(steps + 1)]
-    ring1 = [v(r1, t0 + (t1 - t0) * i / steps) for i in range(steps + 1)]
-    for i in range(steps):
-        f = bm.faces.new((ring0[i], ring0[i + 1], ring1[i + 1], ring1[i]))
-        f.material_index = slot
-
-
 def build_board():
+    """лицо мишени: диск в плоскости XZ (верх = +Z) с плоской развёрткой под квадратную текстуру"""
     me = bpy.data.meshes.new("Board")
     bm = bmesh.new()
-    seg = math.pi * 2 / 20
-    for i in range(20):
-        t0, t1 = (i - 0.5) * seg, (i + 0.5) * seg
-        dark = i % 2 == 0
-        base = IDX["DB_Black"] if dark else IDX["DB_Cream"]
-        ring = IDX["DB_Red"] if dark else IDX["DB_Green"]
-        add_cell(bm, R_BULL_OUT, R_TREBLE_IN, t0, t1, base)
-        add_cell(bm, R_TREBLE_IN, R_TREBLE_OUT, t0, t1, ring)
-        add_cell(bm, R_TREBLE_OUT, R_DOUBLE_IN, t0, t1, base)
-        add_cell(bm, R_DOUBLE_IN, R_DOUBLE_OUT, t0, t1, ring)
-        add_cell(bm, R_DOUBLE_OUT, R_BOARD, t0, t1, IDX["DB_Surround"], steps=4)
-        add_cell(bm, R_BULL_IN, R_BULL_OUT, t0, t1, IDX["DB_Green"], steps=4)
-        add_cell(bm, 0.0001, R_BULL_IN, t0, t1, IDX["DB_Red"], steps=4)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    n = 128
+    centre = bm.verts.new((0.0, 0.0, 0.0))
+    rim = [bm.verts.new((R_BOARD * math.sin(2 * math.pi * k / n), 0.0, R_BOARD * math.cos(2 * math.pi * k / n))) for k in range(n)]
+    for k in range(n):
+        bm.faces.new((centre, rim[k], rim[(k + 1) % n]))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    uv = bm.loops.layers.uv.verify()            # плоская развёртка (x, z) под текстуру сизаля
-    size = 2 * R_BOARD * 0.55
+    uv = bm.loops.layers.uv.verify()
     for f in bm.faces:
         for l in f.loops:
-            l[uv].uv = (l.vert.co.x / size + 0.5, l.vert.co.z / size + 0.5)
+            l[uv].uv = (l.vert.co.x / (2 * R_BOARD) + 0.5, l.vert.co.z / (2 * R_BOARD) + 0.5)
     bm.to_mesh(me)
     bm.free()
-    for m in SLOTS:
-        me.materials.append(m)
+    me.materials.append(M_FACE)
     o = bpy.data.objects.new("Board", me)
     bpy.context.collection.objects.link(o)
     for p in me.polygons:                       # нормали лицом к зрителю (-Y)
@@ -198,23 +89,6 @@ def join(objs, name):
     return r
 
 
-def wires():
-    parts = []
-    w = 0.0013 * S
-    for i in range(20):                         # радиальные проволоки
-        t = (i - 0.5) * math.pi * 2 / 20
-        r0, r1 = R_BULL_OUT, R_DOUBLE_OUT
-        x, _, z = polar((r0 + r1) / 2, t)
-        parts.append(box("wr", (w, w * 1.8, r1 - r0), (x, -w * 0.9, z), M_WIRE, rot=(0, t, 0)))
-    for r in (R_BULL_IN, R_BULL_OUT, R_TREBLE_IN, R_TREBLE_OUT, R_DOUBLE_IN, R_DOUBLE_OUT):
-        n = 96
-        for k in range(n):
-            t = (k + 0.5) * math.pi * 2 / n
-            x, _, z = polar(r, t)
-            parts.append(box("wc", (w, w * 1.8, 2 * math.pi * r / n * 1.04), (x, -w * 0.9, z), M_WIRE, rot=(0, t + math.pi / 2, 0)))
-    return parts
-
-
 def body():
     bpy.ops.mesh.primitive_cylinder_add(vertices=96, radius=R_BOARD, depth=DEPTH, location=(0, DEPTH / 2 + 0.002, 0), rotation=(math.pi / 2, 0, 0))
     o = bpy.context.active_object
@@ -233,43 +107,8 @@ def catch_ring():
     return o
 
 
-font = bpy.data.fonts.load(FONT)
-
-
-def numeral(n, theta):
-    cu = bpy.data.curves.new("n", "FONT")
-    cu.body = str(n)
-    cu.font = font
-    cu.align_x = "CENTER"
-    cu.align_y = "CENTER"
-    cu.extrude = 0.0004
-    cu.offset = 0.004
-    cu.resolution_u = 5
-    o = bpy.data.objects.new("n", cu)
-    bpy.context.collection.objects.link(o)
-    bpy.context.view_layer.objects.active = o
-    bpy.ops.object.select_all(action="DESELECT")
-    o.select_set(True)
-    bpy.ops.object.convert(target="MESH")
-    o = bpy.context.active_object
-    k = (0.024 * S) / max(o.dimensions.y, 1e-6)
-    o.scale = (k, k, k)
-    bpy.ops.object.transform_apply(scale=True)
-    o.rotation_euler = (math.pi / 2, 0, 0)               # лицом к -Y, верх цифры = +Z
-    bpy.ops.object.transform_apply(rotation=True)
-    o.rotation_euler = (0, theta, 0)                      # верх цифры смотрит от центра
-    bpy.ops.object.transform_apply(rotation=True)
-    x, _, z = polar((R_DOUBLE_OUT + R_BOARD) / 2 + 0.002 * S, theta)
-    o.location = (x, -0.0015 * S, z)
-    bpy.ops.object.transform_apply(location=True)
-    o.data.materials.append(M_NUMBER)
-    return o
-
-
 board = build_board()
-parts = [board, body(), catch_ring()] + wires()
-# цифры вокруг мишени не рисуем: решение владельца (NUMBERS и numeral() оставлены на случай возврата)
-board_obj = join(parts, "Board")
+board_obj = join([board, body(), catch_ring()], "Board")
 try:
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(35))
 except Exception:
@@ -304,10 +143,10 @@ def flight_width(t):
 
 
 def flight(index, y, length, mats):
-    """оперение «стандарт»: плавный контур и три продольные полосы (красная, белая, красная)"""
+    """оперение «стандарт»: плавный контур, продольные полосы синяя, белая, синяя и тонкая белая кромка"""
     n = 28
     r_max = 0.0175 * S
-    bands = [(0.0, 0.34, 0), (0.34, 0.62, 1), (0.62, 1.0, 0)]
+    bands = [(0.0, 0.34, 0), (0.34, 0.56, 1), (0.56, 0.90, 0), (0.90, 1.0, 1)]
     bm = bmesh.new()
     for (lo, hi, slot) in bands:
         for i in range(n):
@@ -360,7 +199,7 @@ sprof += [(ys - shaft_len + 0.006 * S, r_sh), (ys - shaft_len + 0.0035 * S, r_sh
 dart_parts.append(lathe("shaft", sprof, M_SHAFT, 32))
 fy = ys - shaft_len + 0.004 * S
 for k in range(4):
-    dart_parts.append(flight(k, fy, 0.034 * S, (M_FLIGHT_RED, M_FLIGHT_WHITE)))
+    dart_parts.append(flight(k, fy, 0.034 * S, (M_FLIGHT_BLUE, M_FLIGHT_WHITE)))
 dart_obj = join(dart_parts, "Dart")
 bpy.ops.object.select_all(action="DESELECT")
 dart_obj.select_set(True)

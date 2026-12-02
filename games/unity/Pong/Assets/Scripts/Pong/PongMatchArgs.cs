@@ -3,18 +3,24 @@ using System.Globalization;
 
 namespace Neurotlon.Games.Pong
 {
-    // Формат матча из параметров запуска: --set-points N (очков в сете) и --sets M (сетов). Единственное место, где
-    // он читается: когда формат придёт из настроек запуска по контракту, меняется только оно. Без Unity: тестируется отдельно.
+    // Формат матча: из launch.rules (points_to_win, sets); служебные --set-points N и --sets M действуют только при
+    // запуске без этих настроек. Единственное место, где формат читается. Без Unity: тестируется отдельно.
     public static class PongMatchArgs
     {
         public const string SetPointsArg = "--set-points";
         public const string SetsArg = "--sets";
-        public const int MaxSetPoints = 99;      // вместе с MaxSets очки матча укладываются в лимит результата (1000)
-        public const int MaxSets = 9;
+        public const int MaxSetPoints = NeurotlonProtocol.SetScoreMax;      // счёт сета должен помещаться в result.sets
+        public const int MaxSets = NeurotlonProtocol.SetsMax;
 
-        // Чётное, неположительное, слишком большое или не число: остаётся значение по умолчанию из настроек.
-        public static void Apply(string[] args, PongTuning tuning)
+        public static void Apply(NeurotlonLaunch launch, string[] args, PongTuning tuning)
         {
+            if (launch.HasPongRules)
+            {
+                tuning.SetPoints = launch.PongPointsToWin;
+                tuning.Sets = launch.PongSets;
+                return;
+            }
+            // чётное, неположительное, слишком большое или не число: остаётся значение по умолчанию из настроек
             tuning.SetPoints = ReadOdd(args, SetPointsArg, MaxSetPoints, tuning.SetPoints);
             tuning.Sets = ReadOdd(args, SetsArg, MaxSets, tuning.Sets);
         }

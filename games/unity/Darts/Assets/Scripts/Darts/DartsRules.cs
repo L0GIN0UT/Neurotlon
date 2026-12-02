@@ -22,12 +22,12 @@ namespace Neurotlon.Games.Darts
     }
 
     // Настройки дартса в одном месте. Единицы: метры на плоскости мишени (мишень увеличена в 1,6 раза,
-    // см. ArtSource/Darts/build_darts.py), секунды, сила и уровни сигналов 0..1.
+    // см. ArtSource/Darts; те же радиусы в make_face.py), секунды, сила и уровни сигналов 0..1.
     public sealed class DartsTuning
     {
-        public int Throws = 3;
-        public float TwoPointRadius = 0.080f;       // зелёное кольцо вокруг центра: граница 2 очков
-        public float OnePointRadius = 0.1712f;      // внешний край трибла: граница 1 очка
+        public int Throws = NeurotlonProtocol.DartsThrowsDefault;     // launch.rules.throws
+        public float TwoPointRadius = 0.080f;       // зелёный центр: граница 2 очков
+        public float OnePointRadius = 0.1712f;      // оранжевое кольцо: граница 1 очка
         public float BoardRadius = 0.3608f;         // вся мишень
 
         public float CircleMaxFactor = 1.10f;       // окружность прицела без сосредоточения: во столько раз больше мишени
@@ -36,16 +36,18 @@ namespace Neurotlon.Games.Darts
         public float AimControlInner = 0.6f;        // 0..1: чем больше, тем дальше от центра окружности гуляет точка
         public float EegSmoothSeconds = 0.6f;       // сглаживание сигнала ЭЭГ
 
-        public float MinForce = NeurotlonStrike.DefaultMinForce;    // слабее дротик не долетает
-        public float StrikeOnLevel = 0.6f;          // мост без burst: рывок это подъём уровня мышцы до этого порога
-        public float StrikeOffLevel = 0.35f;        // после опускания до этого
-        public float AimLagSeconds = NeurotlonPeakStrikeSource.WindowSeconds;   // сила известна позже рывка на столько
+        public float MinForce = NeurotlonStrike.ReachForce;    // слабее дротик не долетает
+        public float StrikeOnLevel = NeurotlonStrike.DefaultOnLevel;    // мост без burst: рывок это подъём уровня мышцы до этого
+        public float StrikeOffLevel = NeurotlonStrike.DefaultOffLevel;  // после опускания до этого
+        public float StrikeTimeoutSeconds = NeurotlonBridgeStrikeSource.DefaultStrikeTimeoutSeconds;   // сколько ждать strike
+        public float AimLagSeconds = NeurotlonBridgeStrikeSource.EstimateWindowSeconds;   // обычная задержка силы после рывка
 
         public float FlightSecondsWeak = 0.65f;     // полёт при силе на пороге
         public float FlightSecondsStrong = 0.30f;   // и при максимальной
         public float DropSeconds = 0.75f;           // падение недолетевшего дротика
         public float ShortReachMin = 0.35f;         // доля пути до мишени у самого слабого броска
         public float ShortReachMax = 0.80f;         // и у почти достаточного
+        public float OutroSeconds = 2.5f;           // после последнего броска: дротик в мишени и очки, потом итог
         public float ShowSeconds = 1.1f;            // сколько показывается результат броска
 
         public float CircleMaxRadius { get { return BoardRadius * CircleMaxFactor; } }
@@ -136,11 +138,12 @@ namespace Neurotlon.Games.Darts
         }
 
         // Рывок силой force 0..1. true, если бросок сделан; вне готовности (полёт, показ, конец) игнорируется.
-        public bool Throw(float force)
+        // lagSeconds: сколько назад был рывок (IStrikeSource.LagSeconds); без него обычная задержка из настроек.
+        public bool Throw(float force, float? lagSeconds = null)
         {
             if (!ReadyToThrow) return false;
             float x, z;
-            aim.PointAgo(t.AimLagSeconds, out x, out z);
+            aim.PointAgo(lagSeconds ?? t.AimLagSeconds, out x, out z);
             HitX = x;
             HitZ = z;
             ShortThrow = !NeurotlonStrike.Reaches(force, t.MinForce);

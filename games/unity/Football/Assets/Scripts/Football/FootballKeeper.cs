@@ -2,94 +2,56 @@ using UnityEngine;
 
 namespace Neurotlon.Games.Football
 {
-    // Материалы манекена. Сборщик сцены даёт ассеты; в сцене без манекена они копируются с материала ворот.
+    // Материалы манекена: ассеты FB_Keeper*, их создаёт сборщик сцены.
     public struct KeeperMaterials
     {
-        public Material Shirt, Shorts, Shield, Skin, Rail;
-
-        public static readonly Color ShirtColor = new Color(1f, 0.82f, 0.06f);
-        public static readonly Color ShortsColor = new Color(0.07f, 0.22f, 0.66f);
-        public static readonly Color ShieldColor = new Color(0.95f, 0.95f, 0.96f);
-        public static readonly Color SkinColor = new Color(0.87f, 0.64f, 0.49f);
-        public static readonly Color RailColor = new Color(0.14f, 0.15f, 0.17f);
-
-        public static KeeperMaterials CopiesOf(Material template)
-        {
-            return new KeeperMaterials
-            {
-                Shirt = Copy(template, ShirtColor),
-                Shorts = Copy(template, ShortsColor),
-                Shield = Copy(template, ShieldColor),
-                Skin = Copy(template, SkinColor),
-                Rail = Copy(template, RailColor),
-            };
-        }
-
-        static Material Copy(Material template, Color color)
-        {
-            var m = new Material(template);
-            m.SetColor("_BaseColor", color);
-            m.SetTexture("_BaseMap", null);
-            m.SetTexture("_BumpMap", null);
-            m.DisableKeyword("_NORMALMAP");
-            m.SetFloat("_Smoothness", 0.35f);
-            m.SetFloat("_Metallic", 0f);
-            return m;
-        }
+        public Material Print;          // картинка футболиста с прозрачным фоном (make_keeper.py)
+        public Material Rail;
     }
 
-    // Манекен-вратарь: плоский щит-фигура человека с поднятыми руками на низкой штанге перед воротами. Только вид:
-    // отбит ли мяч, решают правила (Shot.Plan). Локальные оси: X вправо с места игрока, Y вверх, Z от игрока.
+    // Манекен-вратарь: плоский щит с нарисованным футболистом на полозке в траве перед воротами. Здесь только вид: обо что
+    // бьётся мяч, задаёт силуэт KeeperShape, по нему же вырезана картинка. Локальные оси: X вправо с места игрока,
+    // Y вверх, Z от игрока.
     public sealed class FootballKeeper : MonoBehaviour
     {
-        const float DesignWidth = 0.72f;           // размеры, в которых нарисована фигура; под настройки она растягивается
-        const float DesignHeight = 1.15f;
-        const float RailY = 0.07f;
-        const float BackThickness = 0.02f;
-        const float FaceThickness = 0.012f;
-        const float FaceZ = -0.017f;               // цветные части перед белым щитом
+        const float RailHeight = 0.012f;            // полозок лежит в траве: мяч катится поверх
 
         [SerializeField] Transform figure;
 
         public Transform Figure { get { return figure; } }
 
-        public static FootballKeeper Build(FootballTuning t, KeeperMaterials m)
+        public static FootballKeeper Build(FootballTuning t, KeeperMaterials m, Mesh board = null)
         {
             var root = new GameObject("Keeper");
             root.transform.SetPositionAndRotation(
                 new Vector3(FootballLayout.GoalMouth.x - t.KeeperAhead, 0f, FootballLayout.GoalMouth.z), Quaternion.Euler(0f, 90f, 0f));
             var keeper = root.AddComponent<FootballKeeper>();
-            Part(root.transform, PrimitiveType.Cylinder, "Штанга", new Vector3(0f, RailY, 0f),
-                new Vector3(0.045f, t.GoalHalfWidth, 0.045f), Quaternion.Euler(0f, 0f, 90f), m.Rail);
-            foreach (float side in new[] { -1f, 1f })
-                Box(root.transform, "Опора", side * t.GoalHalfWidth, 0.05f, 0f, 0.07f, 0.07f, 0.18f, m.Rail);
+            Rail(root.transform, new Vector3(0f, FootballLayout.GrassSurface, 0f), new Vector3(t.GoalHalfWidth * 2f, RailHeight, 0.07f), m.Rail);
 
             var body = new GameObject("Фигура").transform;
             body.SetParent(root.transform, false);
-            body.localScale = new Vector3(t.EffectiveKeeperWidth / DesignWidth, t.KeeperHeight / DesignHeight, 1f);
+            body.localScale = new Vector3(t.EffectiveKeeperWidth / KeeperShape.DesignWidth, t.KeeperHeight / KeeperShape.DesignHeight, 1f);
             keeper.figure = body;
 
-            Box(body, "Каретка", 0f, 0.09f, 0f, 0.24f, 0.07f, 0.09f, m.Rail);
-            Box(body, "ЩитНиз", 0f, 0.28f, 0f, DesignWidth, 0.32f, BackThickness, m.Shield);
-            Box(body, "ЩитКорпус", 0f, 0.63f, 0f, 0.44f, 0.46f, BackThickness, m.Shield);
-            foreach (float side in new[] { -1f, 1f })
-            {
-                Box(body, "Нога", side * 0.09f, 0.25f, FaceZ, 0.10f, 0.24f, FaceThickness, m.Skin);
-                var shoulder = new Vector2(side * 0.15f, 0.78f);
-                var hand = new Vector2(side * (DesignWidth * 0.5f - 0.065f), 1.085f);
-                var elbow = Vector2.Lerp(shoulder, hand, 0.55f);
-                Limb(body, "ЩитРука", shoulder, hand, 0.13f, 0f, BackThickness, m.Shield);
-                Limb(body, "Рукав", shoulder, elbow, 0.095f, FaceZ, FaceThickness, m.Shirt);
-                Limb(body, "Рука", elbow, hand, 0.07f, FaceZ, FaceThickness, m.Skin);
-                Disc(body, "ЩитКисть", hand, 0.13f, 0f, BackThickness, m.Shield);
-                Disc(body, "Кисть", hand, 0.09f, FaceZ - 0.001f, FaceThickness, m.Skin);
-            }
-            Box(body, "Шорты", 0f, 0.44f, FaceZ - 0.001f, 0.34f, 0.18f, FaceThickness, m.Shorts);
-            Box(body, "Футболка", 0f, 0.68f, FaceZ, 0.34f, 0.31f, FaceThickness, m.Shirt);
-            Box(body, "Шея", 0f, 0.86f, FaceZ, 0.08f, 0.07f, FaceThickness, m.Skin);
-            Disc(body, "ЩитГолова", new Vector2(0f, 0.97f), 0.24f, 0f, BackThickness, m.Shield);
-            Disc(body, "Голова", new Vector2(0f, 0.97f), 0.19f, FaceZ - 0.002f, FaceThickness, m.Skin);
+            var shield = new GameObject("Щит");
+            shield.transform.SetParent(body, false);
+            shield.AddComponent<MeshFilter>().sharedMesh = board != null ? board : BoardMesh();
+            shield.AddComponent<MeshRenderer>().sharedMaterial = m.Print;
             return keeper;
+        }
+
+        // Прямоугольник по размерам силуэта, лицом к игроку; форму щита вырезает прозрачность картинки.
+        public static Mesh BoardMesh()
+        {
+            float w = KeeperShape.DesignWidth * 0.5f, h = KeeperShape.DesignHeight;
+            var mesh = new Mesh { name = "KeeperBoard" };
+            mesh.vertices = new[] { new Vector3(-w, 0f, 0f), new Vector3(-w, h, 0f), new Vector3(w, h, 0f), new Vector3(w, 0f, 0f) };
+            mesh.uv = new[] { new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0f) };
+            mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            mesh.RecalculateBounds();
+            mesh.RecalculateTangents();
+            return mesh;
         }
 
         // Отклонение от середины ворот, м (вправо с места игрока).
@@ -98,38 +60,55 @@ namespace Neurotlon.Games.Football
             if (figure != null) figure.localPosition = new Vector3(offset, 0f, 0f);
         }
 
-        static void Box(Transform parent, string name, float x, float y, float z, float width, float height, float depth, Material m)
+        static void Rail(Transform parent, Vector3 position, Vector3 scale, Material m)
         {
-            Part(parent, PrimitiveType.Cube, name, new Vector3(x, y, z), new Vector3(width, height, depth), Quaternion.identity, m);
-        }
-
-        static void Limb(Transform parent, string name, Vector2 from, Vector2 to, float width, float z, float depth, Material m)
-        {
-            Vector2 along = to - from;
-            Vector2 middle = (from + to) * 0.5f;
-            float angle = Mathf.Atan2(-along.x, along.y) * Mathf.Rad2Deg;
-            Part(parent, PrimitiveType.Cube, name, new Vector3(middle.x, middle.y, z), new Vector3(width, along.magnitude, depth),
-                Quaternion.Euler(0f, 0f, angle), m);
-        }
-
-        static void Disc(Transform parent, string name, Vector2 at, float diameter, float z, float depth, Material m)
-        {
-            Part(parent, PrimitiveType.Cylinder, name, new Vector3(at.x, at.y, z), new Vector3(diameter, depth * 0.5f, diameter),
-                Quaternion.Euler(90f, 0f, 0f), m);
-        }
-
-        static void Part(Transform parent, PrimitiveType type, string name, Vector3 position, Vector3 scale, Quaternion rotation, Material m)
-        {
-            var go = GameObject.CreatePrimitive(type);
-            go.name = name;
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = "Полозок";
             go.transform.SetParent(parent, false);
             go.transform.localPosition = position;
-            go.transform.localRotation = rotation;
             go.transform.localScale = scale;
             var collider = go.GetComponent<Collider>();
             if (Application.isPlaying) Destroy(collider);
             else DestroyImmediate(collider);
             go.GetComponent<MeshRenderer>().sharedMaterial = m;
+        }
+    }
+
+    // Щит твёрдый для любого мяча в мире: летящего от удара, лежащего и выкатывающегося из ворот. Мяч двигает код (без
+    // Rigidbody), поэтому касание считается по тому же силуэту KeeperShape, с учётом хода самого манекена.
+    public static class KeeperCollision
+    {
+        // Нормаль касания в мире: вдоль полёта это +X, вправо с места игрока это −Z.
+        public static Vector3 Normal(KeeperContact c)
+        {
+            return new Vector3(c.D, c.Y, -c.X);
+        }
+
+        // Отскок от идущего щита. offsetVelocity: скорость манекена вправо с места игрока, м/с. into: скорость сближения
+        // до удара (0 и меньше: мяч уже уходит, скорость не меняется).
+        public static Vector3 Bounce(Vector3 velocity, Vector3 normal, float offsetVelocity, float restitution, out float into)
+        {
+            var wall = new Vector3(0f, 0f, -offsetVelocity);
+            Vector3 relative = velocity - wall;
+            into = -Vector3.Dot(relative, normal);
+            if (into > 0f) relative += normal * ((1f + restitution) * into);
+            return relative + wall;
+        }
+
+        // Вытолкнуть мяч из щита и отразить скорость. false: мяч щита не касается.
+        public static bool Resolve(FootballTuning t, float offset, float offsetVelocity, float restitution, ref Vector3 position,
+            ref Vector3 velocity, out float into)
+        {
+            into = 0f;
+            float plane = FootballLayout.GateBall.x + t.KeeperPlaneDistance;
+            float x = -(position.z - FootballLayout.GoalMouth.z) - offset;
+            KeeperContact contact;
+            if (!KeeperShape.Touches(t, x, position.y, position.x - plane, out contact)) return false;
+            Vector3 normal = Normal(contact);
+            position += normal * contact.Depth;
+            position.y = Mathf.Max(position.y, t.BallRadius);
+            velocity = Bounce(velocity, normal, offsetVelocity, restitution, out into);
+            return true;
         }
     }
 }

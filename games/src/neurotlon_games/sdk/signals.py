@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from neurotlon_bridge.client import BridgeClient
+from neurotlon_bridge.protocol import Burst, Strike
 from neurotlon_bridge.source import Feature, Reading, SensorState
 
 from .launch import LaunchInfo
@@ -29,6 +30,10 @@ class Bridge(Protocol):
     def features(self) -> tuple[Feature, ...]: ...
 
     def calibrated(self, signal: str) -> bool: ...
+
+    def bursts(self) -> list[Burst]: ...
+
+    def strikes(self) -> list[Strike]: ...
 
     def close(self) -> None: ...
 
@@ -74,6 +79,18 @@ class Signals:
         Эмулируемый сигнал здесь не числится: его состояние датчика `emulated`.
         """
         return self._bridge.calibrated(signal)
+
+    def bursts(self) -> list[Burst]:
+        """Резкие сокращения с прошлого вызова (мост с функцией `burst`)."""
+        return self._bridge.bursts()
+
+    def strikes(self) -> list[Strike]:
+        """Силы сокращений с прошлого вызова (функция `strike`).
+
+        `strike` относится к `burst` с теми же `signal` и `seq`, приходит позже него примерно на
+        0,3 с и может не прийти: игра не ждёт его бесконечно.
+        """
+        return self._bridge.strikes()
 
     def uncalibrated(self) -> list[str]:
         """Сигналы игры без калибровки; пусто, если калибровка не требуется.

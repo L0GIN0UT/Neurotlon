@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Globalization;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace Neurotlon.Games.Football
 {
@@ -27,7 +26,7 @@ namespace Neurotlon.Games.Football
         [SerializeField] AudioClip miss;
         [SerializeField] AudioClip tick;
         [SerializeField] AudioClip end;
-        [SerializeField, FormerlySerializedAs("tarp")] AudioClip keeper;      // глухой удар о щит; в старой сцене поле называется tarp
+        [SerializeField] AudioClip keeper;      // глухой удар о щит манекена (tarp.wav)
         [SerializeField] AudioClip net;
         [SerializeField] AudioClip ground;
 

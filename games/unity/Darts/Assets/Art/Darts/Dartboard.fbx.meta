@@ -7,11 +7,6 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: DB_Black
-    second: {fileID: 2100000, guid: d831a82d350dba94a8fa947e346615db, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
       name: DB_Body
     second: {fileID: 2100000, guid: 40126a273162cd34cb8739972ac630a2, type: 2}
   - first:
@@ -22,33 +17,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: DB_Cream
-    second: {fileID: 2100000, guid: 5f3efb8b318019e42853700f1799504e, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: DB_Green
-    second: {fileID: 2100000, guid: 6fbece793d65c54459a7ae563168e994, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: DB_Number
-    second: {fileID: 2100000, guid: 11ce86ea0bc537142aeaf145c3d8ea76, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: DB_Red
-    second: {fileID: 2100000, guid: 25458cebb9fe7484bbe0b2031eaf2615, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: DB_Surround
-    second: {fileID: 2100000, guid: 6c5c732b5225c7a469c6f4f45a4008b3, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
-      name: DB_Wire
-    second: {fileID: 2100000, guid: e6cdf3552a452984d93779b6187da48e, type: 2}
+      name: DB_Face
+    second: {fileID: 2100000, guid: 825d3480c009aaf448d51f5e33eeb67d, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0

@@ -7,11 +7,6 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: FB_GoalTarp
-    second: {fileID: 2100000, guid: 0dc4736cb63b4404caca46b69c314751, type: 2}
-  - first:
-      type: UnityEngine:Material
-      assembly: UnityEngine.CoreModule
       name: FB_GoalTube
     second: {fileID: 2100000, guid: 41b2f84071943974db18511e8da66857, type: 2}
   - first:

@@ -25,8 +25,13 @@ $ErrorActionPreference = 'Stop'
 # параметра оказался пустым (замечено при кириллице в пути к проекту).
 if (-not $OutRoot) { $OutRoot = Join-Path $PSScriptRoot 'builds' }
 if (-not (Test-Path $UnityExe)) { throw "Unity не найден: $UnityExe (параметр -UnityExe или -UnityVersion)" }
-if (Get-Process -Name Unity -ErrorAction SilentlyContinue) {
-    throw 'Запущен редактор Unity: закройте его, пакетная сборка не стартует на открытом проекте.'
+# Мешает только редактор на тех же проектах (редакторы на других копиях репозитория пусть работают).
+$editors = @(Get-CimInstance Win32_Process -Filter "Name='Unity.exe'" | ForEach-Object { "$($_.CommandLine)".Replace('/', '\') })
+foreach ($game in $Games) {
+    $pattern = '-projectpath"?\s+"?' + [regex]::Escape((Join-Path $PSScriptRoot "unity\$game")) + '\\?("|\s|$)'
+    if ($editors -match $pattern) {
+        throw "${game}: проект открыт в редакторе Unity, закройте его: пакетная сборка на открытом проекте не стартует."
+    }
 }
 
 $logs = Join-Path $OutRoot '_logs'

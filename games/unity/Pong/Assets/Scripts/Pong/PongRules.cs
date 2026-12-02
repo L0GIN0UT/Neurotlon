@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Neurotlon;
 
 namespace Neurotlon.Games.Pong
 {
@@ -47,9 +49,9 @@ namespace Neurotlon.Games.Pong
         public float ServeDelay = 0.75f;
         public float PointPause = 1.3f;
         public float SetPause = 3f;               // объявление выигранного сета
-        public int SetPoints = 5;                 // сет до стольких очков (нечётное); параметр запуска: PongMatchArgs
-        public int Sets = 1;                      // сетов в матче (нечётное), матч идёт до большинства
-        public int ServesPerTurn = 2;             // подача меняется через каждые 2 очка
+        public int SetPoints = NeurotlonProtocol.PongPointsToWinDefault;   // сет до стольких очков (нечётное), см. PongMatchArgs
+        public int Sets = NeurotlonProtocol.PongSetsDefault;               // сетов в матче (нечётное), матч идёт до большинства
+        public int ServesPerTurn = 2;             // внутри сета подача меняется через каждые 2 очка
         public const int PracticeSetPoints = 9999; // в обучении и пробе сет не заканчивается
 
         public int SetsToWin { get { return Sets / 2 + 1; } }
@@ -78,7 +80,7 @@ namespace Neurotlon.Games.Pong
         float rallySeconds;
         float extraSpeed;            // прибавка сверх обычной скорости в затянувшемся розыгрыше
         int hits;
-        int pointsPlayed;            // за весь матч: по нему меняется подача
+        readonly List<int[]> setScores = new List<int[]>();     // сыгранные сеты: {левый, правый}
 
         public event Action<PongEvent> Raised;
 
@@ -90,6 +92,13 @@ namespace Neurotlon.Games.Pong
         public int TotalRight { get; private set; }
         public int SetNumber { get; private set; }          // с 1; во время SetPause это только что сыгранный сет
         public Side? LastSetWinner { get; private set; }
+        public int SetsPlayed { get { return setScores.Count; } }
+
+        // Счёт сыгранного сета (index с 0) глазами стороны: {свои очки, очки соперника}.
+        public int[] SetScore(int index, Side side)
+        {
+            return new[] { setScores[index][(int)side], setScores[index][(int)Other(side)] };
+        }
         public float BallX { get; private set; }
         public float BallZ { get; private set; }
         public float VelX { get; private set; }
@@ -236,7 +245,6 @@ namespace Neurotlon.Games.Pong
         {
             if (scorer == Side.Left) { ScoreLeft++; TotalLeft++; }
             else { ScoreRight++; TotalRight++; }
-            pointsPlayed++;
             Raise(PongEventKind.Point, scorer);
             if (ScoreOf(scorer) >= t.SetPoints)
             {
@@ -250,6 +258,7 @@ namespace Neurotlon.Games.Pong
         void WinSet(Side winner)
         {
             if (winner == Side.Left) SetsLeft++; else SetsRight++;
+            setScores.Add(new[] { ScoreLeft, ScoreRight });
             LastSetWinner = winner;
             if (SetsOf(winner) >= t.SetsToWin)
             {
@@ -285,8 +294,10 @@ namespace Neurotlon.Games.Pong
             extraSpeed = 0f;
             VelX = 0f;
             VelZ = 0f;
-            int turn = (pointsPlayed / t.ServesPerTurn) % 2;
-            Server = turn == 0 ? firstServer : Other(firstServer);
+            // каждый следующий сет начинает другой игрок
+            Side opener = SetNumber % 2 == 1 ? firstServer : Other(firstServer);
+            int turn = ((ScoreLeft + ScoreRight) / t.ServesPerTurn) % 2;
+            Server = turn == 0 ? opener : Other(opener);
             BallX = (Server == Side.Left ? -1f : 1f) * (t.PaddleX - t.PaddleFaceInset - 0.02f);
             Raise(PongEventKind.Serve, Server);
             if (DecidingBall) Raise(PongEventKind.DecidingBall, Server);

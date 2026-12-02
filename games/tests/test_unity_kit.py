@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from neurotlon_bridge import client as bridge_client
+from neurotlon_contracts.contract import result_problem
 from neurotlon_games.sdk import app
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -334,8 +335,150 @@ def test_unity_result_validates_the_details(check: str) -> None:
     assert check in source("NeurotlonResult.cs")
 
 
+@pytest.mark.parametrize(
+    ("prefix", "rules", "field"),
+    [
+        ("PongPointsToWin", "PongRules", "points_to_win"),
+        ("PongSets", "PongRules", "sets"),
+        ("DartsThrows", "DartsRules", "throws"),
+        ("FootballGoalBalls", "FootballRules", "goal_balls"),
+        ("FootballElementLimit", "FootballRules", "element_limit_s"),
+    ],
+)
+def test_rule_limits_match_schema(prefix: str, rules: str, field: str) -> None:
+    ints = consts(source("NeurotlonProtocol.cs"), "int")
+    schema = LD[rules]["properties"][field]
+    unit = "Seconds" if field.endswith("_s") else ""
+    for bound, key in (("Min", "minimum"), ("Max", "maximum"), ("Default", "default")):
+        assert int(ints[f"{prefix}{bound}{unit}"]) == schema[key]
+        assert f"NeurotlonProtocol.{prefix}{bound}{unit}" in source("NeurotlonLaunch.cs")
+
+
+def test_unity_bridge_exposes_strike_api() -> None:
+    text = source("NeurotlonBridge.cs")
+    for member in (
+        "bool StrikeSupported",
+        "bool TryTakeBurst(string signal, out int seq)",
+        "float? StrikeForce(string signal, int seq)",
+        "NeurotlonProtocol.MessageStrike",
+    ):
+        assert member in text
+
+
+@pytest.mark.parametrize(
+    ("game", "test_file", "discipline", "codes"),
+    [
+        ("Football", "FootballRulesTests.cs", "football", ["NT07"]),
+        ("Pong", "PongMatchTests.cs", "pong", ["NT03", "NT14"]),
+    ],
+)
+def test_result_json_written_by_unity_passes_the_contract(
+    game: str, test_file: str, discipline: str, codes: list[str]
+) -> None:
+    """EditMode-тест игры сверяет записанный result.json с этой строкой, здесь проверка схемой."""
+    path = ROOT / "games" / "unity" / game / "Assets" / "Tests" / "EditMode" / test_file
+    literal = re.search(
+        r'const string ExpectedResultJson = ("(?:[^"\\]|\\.)*");', path.read_text("utf-8")
+    )
+    assert literal is not None
+    data = json.loads(json.loads(literal.group(1)))
+    assert any("components" in e or "sets" in e for e in data["entries"])
+    assert (
+        result_problem(data, session_id=data["session_id"], discipline=discipline, codes=codes)
+        is None
+    )
+
+
 def test_unity_result_does_not_truncate_set_rows() -> None:
     text = source("NeurotlonResult.cs")
     writer = text[text.index("static void AppendSets") : text.index("public static string Quote")]
     assert "sets[i][0]" not in writer
     assert "sets[i].Length" in writer
+
+
+def test_reach_force_matches_the_web_calibration_screen() -> None:
+    """Экран калибровки говорит «долетит» с той же силы, что и игры."""
+    web = ROOT / "web" / "src" / "station" / "calibration.ts"
+    found = re.search(r"export const STRIKE_REACH = ([0-9.]+)", web.read_text(encoding="utf-8"))
+    if found is None:
+        pytest.skip("в web/src/station/calibration.ts этого дерева ещё нет STRIKE_REACH")
+    strike = consts(source("NeurotlonStrike.cs"), "float")
+    assert number(strike, "ReachForce") == float(found.group(1))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Darts/Assets/Scripts/Darts/DartsRules.cs",
+        "Football/Assets/Scripts/Football/FootballTuning.cs",
+    ],
+)
+def test_games_take_the_reach_force_from_the_kit(path: str) -> None:
+    text = (ROOT / "games" / "unity" / path).read_text(encoding="utf-8")
+    assert "float MinForce = NeurotlonStrike.ReachForce;" in text
+    strike = consts(source("NeurotlonStrike.cs"), "float")
+    assert number(strike, "ReachForce") == 0.45
+    assert number(strike, "DefaultOnLevel") == 0.25
+
+
+def test_pong_has_no_time_limit() -> None:
+    pong = ROOT / "games" / "unity" / "Pong" / "Assets" / "Scripts" / "Pong" / "PongGame.cs"
+    assert "bool HasTimeLimit { get { return false; } }" in pong.read_text(encoding="utf-8")
+    assert "if (!hasTimeLimit) return Fuse.None;" in source("NeurotlonGame.cs")
+
+
+def test_football_has_no_argument_that_picks_the_sensors() -> None:
+    """Режим одного датчика приходит только в `launch.json`; у сборки есть лишь служебные ключи."""
+    scripts = ROOT / "games" / "unity" / "Football" / "Assets" / "Scripts"
+    text = "".join(p.read_text(encoding="utf-8") for p in sorted(scripts.rglob("*.cs")))
+    found = set(re.findall(r'"(--[a-z-]+)"', text))
+    assert found == {
+        "--debug-score",
+        "--element",
+        "--fps",
+        "--record",
+        "--record-all",
+        "--record-seconds",
+    }
+
+
+def test_keeper_picture_is_cut_by_the_collision_outline() -> None:
+    """Щит на картинке и то, обо что бьётся мяч, — одни и те же многоугольники `KeeperShape`."""
+    import pygame
+
+    football = ROOT / "games" / "unity" / "Football" / "Assets"
+    code = (football / "Scripts" / "Football" / "FootballKeeperShape.cs").read_text("utf-8")
+    block = code[code.index("// outline-begin") : code.index("// outline-end")]
+    polygons = []
+    for body in re.findall(r"new\[\] \{([^}]*)\}", block):
+        numbers = [float(v.strip().rstrip("f")) for v in body.split(",") if v.strip()]
+        polygons.append(list(zip(numbers[::2], numbers[1::2], strict=True)))
+    picture = pygame.image.load(football / "Art" / "Football" / "keeper.png")
+    width, height = picture.get_size()
+    assert (width, height) == (720, 1150)  # 1000 пикселей на метр силуэта
+
+    def inside(x: float, y: float) -> bool:
+        found = False
+        for polygon in polygons:
+            odd = False
+            for (ax, ay), (bx, by) in zip(polygon, polygon[1:] + polygon[:1], strict=True):
+                if (ay > y) != (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay):
+                    odd = not odd
+            found = found or odd
+        return found
+
+    wrong, total = 0, 0
+    for row in range(5, height, 11):
+        for column in range(5, width, 11):
+            x, y = (column + 0.5) / 1000 - 0.36, 1.15 - (row + 0.5) / 1000
+            total += 1
+            wrong += (picture.get_at((column, row)).a > 127) != inside(x, y)
+    assert wrong <= total * 0.005, f"{wrong} из {total} точек картинки расходятся с силуэтом"
+
+
+def test_the_check_passes_the_tutorial_card_argument_of_the_kit() -> None:
+    from neurotlon_games.check.checks import TUTORIAL_ARG
+
+    strings = consts(source("NeurotlonTutorial.cs"), "string")
+    assert unquote(strings["ReadSecondsArg"]) == TUTORIAL_ARG
+    assert "tutorial.PressEnter()" in source("NeurotlonGame.cs")

@@ -19,6 +19,18 @@ namespace Neurotlon.Games.Pong.Tests
             Assert.GreaterOrEqual(width, text.Length * PongScoreLayout.FontSize * 0.5f, "поле не уже самого текста");
         }
 
+        // 1280: окно проверки; в тренировке имя раньше уезжало под шкалу напряжения.
+        [TestCase(1280f)]
+        [TestCase(1920f)]
+        public void TrainingNamesFitBetweenTheLabelAndTheBars(float width)
+        {
+            float offset = PongScoreLayout.NameOffset(PongTexts.Practice, PongScoreLayout.PracticeFontSize);
+            float nameWidth = PongScoreLayout.NameWidth(width, offset);
+            Assert.GreaterOrEqual(nameWidth, 150f, "имя помещается");
+            float barEnd = PongScoreLayout.BarMargin + PongScoreLayout.TensionBarWidth(width);
+            Assert.GreaterOrEqual(width * 0.5f - offset - nameWidth, barEnd, "имя не под шкалой");
+        }
+
         [Test]
         public void WiderScoreMovesNamesFurther()
         {

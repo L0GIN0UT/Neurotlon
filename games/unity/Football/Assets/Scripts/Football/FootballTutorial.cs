@@ -4,16 +4,24 @@ namespace Neurotlon.Games.Football
     public enum TutorialStep { Steer, Cone, Strike, Goal }
 
     // Условия «шаг обучения засчитан»: чистый класс без Unity. Игра подаёт положение мяча и события правил.
-    // Одна механика на шаг; Begin начинает попытку шага с чистого листа. Все шаги волонтёр может пропустить (Enter).
+    // Одна механика на шаг. Begin начинает попытку; сделанная часть шага (сторона на рулении, отбитые мячи у ворот) при
+    // повторе того же шага не пропадает. Все шаги волонтёр может пропустить (Enter).
     public sealed class FootballTutorial
     {
-        public const float SteerGoal = 0.7f;            // насколько увести мяч от середины в каждую сторону
+        public const float SteerGoal = 0.5f;            // насколько увести мяч в сторону от самого дальнего положения в другой
+        public const int SavedBallsEnough = 3;          // столько долетевших и отбитых ударов засчитывают шаг «гол»: не везение
+        public const int GoalStepBalls = 10;            // мячей в песочнице шага «гол»: манекен ходит без перескоков в середину
 
-        bool wentLeft, wentRight;
+        float leftmost, rightmost;                      // крайние положения мяча в этой попытке (старт в середине)
+        bool begun;
 
         public TutorialStep Step { get; private set; }
         public bool Done { get; private set; }          // механика сработала (остаётся true до следующего Begin)
         public bool Retry { get; private set; }         // попытка провалена: песочницу надо завести заново
+        public bool WentLeft { get; private set; }
+        public bool WentRight { get; private set; }
+        public int SavedBalls { get; private set; }
+        public int Progress { get { return (WentLeft ? 1 : 0) + (WentRight ? 1 : 0) + SavedBalls; } }
 
         public static TutorialStep[] Steps
         {
@@ -23,7 +31,8 @@ namespace Neurotlon.Games.Football
         // Настройки песочницы шага.
         public static FootballTuning Sandbox(FootballTuning tuning, TutorialStep step)
         {
-            return tuning.CopyForTutorial(step == TutorialStep.Cone ? 1 : 0, 1, step == TutorialStep.Goal);
+            int balls = step == TutorialStep.Goal ? GoalStepBalls : 1;
+            return tuning.CopyForTutorial(step == TutorialStep.Cone ? 1 : 0, balls, step == TutorialStep.Goal);
         }
 
         public static FootballElement ElementOf(TutorialStep step)
@@ -42,16 +51,22 @@ namespace Neurotlon.Games.Football
                         : NeurotlonTexts.Tense + ": мяч идёт вправо, расслабьте: влево.\nУведите мяч в обе стороны";
                 case TutorialStep.Cone: return "Обведите конус, не задев его";
                 case TutorialStep.Strike: return NeurotlonTexts.TenseSharply + ": удар по воротам.\nЧем сильнее, тем быстрее мяч";
-                default: return "Забейте гол мимо манекена:\nударьте, когда он уходит от середины";
+                default: return "Забейте гол мимо манекена:\nударьте, когда он у стойки";
             }
         }
 
         public void Begin(TutorialStep next)
         {
+            if (!begun || next != Step || Done)
+            {
+                WentLeft = WentRight = false;
+                SavedBalls = 0;
+            }
+            begun = true;
             Step = next;
             Done = false;
             Retry = false;
-            wentLeft = wentRight = false;
+            leftmost = rightmost = 0f;
         }
 
         // Попытка кончилась, а механика не сработала.
@@ -60,13 +75,16 @@ namespace Neurotlon.Games.Football
             if (!Done) Retry = true;
         }
 
-        // Положение мяча поперёк полосы на шаге руления.
+        // Положение мяча поперёк полосы на шаге руления. Считается само движение: на двух датчиках, уведя мяч влево,
+        // игрок ведёт его вправо и не обязан уйти так же далеко за середину.
         public void ObserveBall(float x)
         {
             if (Done || Retry || Step != TutorialStep.Steer) return;
-            if (x <= -SteerGoal) wentLeft = true;
-            if (x >= SteerGoal) wentRight = true;
-            if (wentLeft && wentRight) Done = true;
+            leftmost = System.Math.Min(leftmost, x);
+            rightmost = System.Math.Max(rightmost, x);
+            if (rightmost - x >= SteerGoal) WentLeft = true;
+            if (x - leftmost >= SteerGoal) WentRight = true;
+            if (WentLeft && WentRight) Done = true;
         }
 
         public void ObserveEvent(FootballEvent e)
@@ -85,10 +103,15 @@ namespace Neurotlon.Games.Football
                         else Retry = true;
                     }
                     break;
-                default:
+                case TutorialStep.Strike:
                     if (e.Kind == FootballEventKind.Goal) Done = true;
-                    else if (e.Kind == FootballEventKind.Saved || e.Kind == FootballEventKind.Short
-                        || e.Kind == FootballEventKind.ElementFinished) Retry = true;
+                    else if (e.Kind == FootballEventKind.Short || e.Kind == FootballEventKind.ElementFinished) Retry = true;
+                    break;
+                default:
+                    // слабый удар не засчитывается, но песочница не заводится заново: следующий мяч, манекен ходит дальше
+                    if (e.Kind == FootballEventKind.Goal) Done = true;
+                    else if (e.Kind == FootballEventKind.Saved) Done = ++SavedBalls >= SavedBallsEnough;
+                    else if (e.Kind == FootballEventKind.ElementFinished) Retry = true;
                     break;
             }
         }

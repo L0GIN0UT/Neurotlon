@@ -47,20 +47,44 @@ namespace Neurotlon.Games.Football.Tests
         {
             var tutorial = At(TutorialStep.Steer);
             tutorial.ObserveBall(-FootballTutorial.SteerGoal);
-            tutorial.ObserveBall(0f);
+            tutorial.ObserveBall(-FootballTutorial.SteerGoal - 0.2f);
+            Assert.IsTrue(tutorial.WentLeft);
             Assert.IsFalse(tutorial.Done);
             tutorial.ObserveBall(FootballTutorial.SteerGoal);
             Assert.IsTrue(tutorial.Done);
         }
 
+        // Два датчика поровну: мяч уходит влево и возвращается только к середине (так было с эмулятором и «Позовите
+        // волонтёра»). Это тоже движение в обе стороны.
         [Test]
-        public void BeginForgetsThePreviousTry()
+        public void ComingBackFromTheLeftCountsAsSteeringRight()
+        {
+            var tutorial = At(TutorialStep.Steer);
+            foreach (float x in new[] { -0.3f, -0.8f, -0.5f }) tutorial.ObserveBall(x);
+            Assert.IsFalse(tutorial.Done);
+            tutorial.ObserveBall(-0.05f);
+            Assert.IsTrue(tutorial.Done);
+        }
+
+        [Test]
+        public void SmallWobblesAreNotSteering()
+        {
+            var tutorial = At(TutorialStep.Steer);
+            foreach (float x in new[] { 0.2f, -0.2f, 0.25f, -0.2f, 0.2f }) tutorial.ObserveBall(x);
+            Assert.AreEqual(0, tutorial.Progress);
+        }
+
+        [Test]
+        public void ARetryKeepsTheDoneSideAndANewStepForgetsIt()
         {
             var tutorial = At(TutorialStep.Steer);
             tutorial.ObserveBall(-1f);
             tutorial.Begin(TutorialStep.Steer);
+            Assert.IsTrue(tutorial.WentLeft);
             tutorial.ObserveBall(1f);
-            Assert.IsFalse(tutorial.Done);
+            Assert.IsTrue(tutorial.Done);
+            tutorial.Begin(TutorialStep.Cone);
+            Assert.AreEqual(0, tutorial.Progress);
         }
 
         [Test]
@@ -79,14 +103,33 @@ namespace Neurotlon.Games.Football.Tests
         }
 
         [Test]
-        public void TheGoalStepIsNotPassedByASavedBall()
+        public void TheGoalStepDoesNotDependOnLuck()
         {
-            var tutorial = Play(TutorialStep.Goal, 0f, 0.8f);                    // манекен стоит в середине
-            Assert.IsFalse(tutorial.Done);
-            Assert.IsTrue(tutorial.Retry);
+            var saved = Play(TutorialStep.Goal, 0f, 0.8f);                    // манекен стоит в середине: гола не будет
+            Assert.IsTrue(saved.Done);
+            Assert.AreEqual(FootballTutorial.SavedBallsEnough, saved.SavedBalls);
             var scored = At(TutorialStep.Goal);
             scored.ObserveEvent(Event(FootballEventKind.Goal, 1));
             Assert.IsTrue(scored.Done);
+        }
+
+        [Test]
+        public void OneSavedBallIsNotEnoughAndSurvivesARetry()
+        {
+            var tutorial = At(TutorialStep.Goal);
+            tutorial.ObserveEvent(Event(FootballEventKind.Saved));
+            Assert.IsFalse(tutorial.Done);
+            Assert.IsFalse(tutorial.Retry, "следующий мяч, без перезапуска песочницы");
+            tutorial.Begin(TutorialStep.Goal);
+            Assert.AreEqual(1, tutorial.SavedBalls);
+        }
+
+        [Test]
+        public void WeakBallsDoNotPassTheGoalStep()
+        {
+            var weak = Play(TutorialStep.Goal, 0f, 0.1f);
+            Assert.IsFalse(weak.Done);
+            Assert.IsTrue(weak.Retry, "мячи песочницы кончились");
         }
 
         [Test]
@@ -109,7 +152,8 @@ namespace Neurotlon.Games.Football.Tests
             Assert.AreEqual(1, FootballTutorial.Sandbox(t, TutorialStep.Cone).ConeY.Length);
             Assert.IsFalse(FootballTutorial.Sandbox(t, TutorialStep.Strike).KeeperEnabled);
             Assert.IsTrue(FootballTutorial.Sandbox(t, TutorialStep.Goal).KeeperEnabled);
-            Assert.AreEqual(1, FootballTutorial.Sandbox(t, TutorialStep.Goal).Balls);
+            Assert.AreEqual(1, FootballTutorial.Sandbox(t, TutorialStep.Strike).Balls);
+            Assert.AreEqual(FootballTutorial.GoalStepBalls, FootballTutorial.Sandbox(t, TutorialStep.Goal).Balls);
             Assert.AreEqual(5, t.ConeY.Length);
             Assert.AreEqual(3, t.Balls);
             Assert.IsTrue(t.KeeperEnabled);

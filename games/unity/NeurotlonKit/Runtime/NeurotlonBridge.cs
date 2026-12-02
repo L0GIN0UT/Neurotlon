@@ -102,8 +102,15 @@ namespace Neurotlon
     // Событие резкого сокращения в очереди игры.
     struct QueuedBurst
     {
-        public long TimeMs;
+        public int Seq;
         public double ReceivedAt;
+    }
+
+    // Сила сокращения из сообщения strike; seq тот же, что у его burst.
+    struct StoredStrike
+    {
+        public int Seq;
+        public float Force;
     }
 
     // Клиент BCI-моста: TCP + NDJSON в фоновом потоке, разбор — в главном (Pump).
@@ -130,6 +137,9 @@ namespace Neurotlon
         readonly Dictionary<string, Queue<QueuedBurst>> bursts = new Dictionary<string, Queue<QueuedBurst>>();
         readonly Dictionary<string, int> lastBurstSeq = new Dictionary<string, int>();
         readonly Dictionary<string, long> lastBurstTime = new Dictionary<string, long>();
+        readonly Dictionary<string, Queue<StoredStrike>> strikes = new Dictionary<string, Queue<StoredStrike>>();
+        readonly Dictionary<string, int> lastStrikeSeq = new Dictionary<string, int>();
+        int burstGeneration;
         string[] features = new string[0];
         string eegMethod;
         string[] calibrated = new string[0];
@@ -170,6 +180,12 @@ namespace Neurotlon
 
         // Мост присылает событие burst: игра запускает бросок или удар по нему, а не по уровню сигнала.
         public bool BurstSupported { get { return Supports(NeurotlonProtocol.FeatureBurst); } }
+
+        // Мост присылает силу сокращения сообщением strike после burst с тем же seq.
+        public bool StrikeSupported { get { return Supports(NeurotlonProtocol.FeatureStrike); } }
+
+        // Растёт при каждом hello и обрыве связи: seq событий начинается заново, ждать strike прежнего burst незачем.
+        public int BurstGeneration { get { return burstGeneration; } }
 
         // Метод ЭЭГ из hello (emotions / alpha), только для отладки; null, если мост не сообщил.
         public string EegMethod { get { return eegMethod; } }
@@ -250,12 +266,32 @@ namespace Neurotlon
         // получения устарело и выбрасывается.
         public bool TryTakeBurst(string signal)
         {
+            int seq;
+            return TryTakeBurst(signal, out seq);
+        }
+
+        // То же и номер взятого события: по нему StrikeForce отдаёт силу.
+        public bool TryTakeBurst(string signal, out int seq)
+        {
+            seq = 0;
             Queue<QueuedBurst> queue;
             if (!bursts.TryGetValue(signal, out queue)) return false;
             while (queue.Count > 0 && Now - queue.Peek().ReceivedAt > StaleSeconds) queue.Dequeue();
             if (queue.Count == 0) return false;
-            queue.Dequeue();
+            seq = queue.Dequeue().Seq;
             return true;
+        }
+
+        // Сила 0..1 сокращения с номером seq или null, пока strike не пришёл.
+        public float? StrikeForce(string signal, int seq)
+        {
+            Queue<StoredStrike> queue;
+            if (!strikes.TryGetValue(signal, out queue)) return null;
+            foreach (var strike in queue)
+            {
+                if (strike.Seq == seq) return strike.Force;
+            }
+            return null;
         }
 
         // Выбросить накопленные события сигнала: игра зовёт каждый кадр, пока не готова к броску или удару.
@@ -317,6 +353,7 @@ namespace Neurotlon
                     case NeurotlonProtocol.MessageSample: ApplySample(JsonUtility.FromJson<SampleMessage>(line)); break;
                     case NeurotlonProtocol.MessageSensor: ApplySensor(JsonUtility.FromJson<SensorMessage>(line)); break;
                     case NeurotlonProtocol.MessageBurst: ApplyBurst(JsonUtility.FromJson<BurstMessage>(line)); break;
+                    case NeurotlonProtocol.MessageStrike: ApplyStrike(JsonUtility.FromJson<StrikeMessage>(line)); break;
                     // неизвестные сообщения игра игнорирует
                 }
             }
@@ -343,6 +380,9 @@ namespace Neurotlon
             bursts.Clear();
             lastBurstSeq.Clear();
             lastBurstTime.Clear();
+            strikes.Clear();
+            lastStrikeSeq.Clear();
+            burstGeneration++;
         }
 
         // Принимаем только seq больше последнего и t_ms не меньше последнего: дубль и старое событие отбрасываются.
@@ -361,7 +401,24 @@ namespace Neurotlon
                 queue = new Queue<QueuedBurst>();
                 bursts[burst.signal] = queue;
             }
-            queue.Enqueue(new QueuedBurst { TimeMs = burst.t_ms, ReceivedAt = Now });
+            queue.Enqueue(new QueuedBurst { Seq = burst.seq, ReceivedAt = Now });
+            while (queue.Count > MaxBursts) queue.Dequeue();
+        }
+
+        // Дубль и старый seq отбрасываются; хранятся силы последних MaxBursts событий сигнала.
+        void ApplyStrike(StrikeMessage strike)
+        {
+            if (string.IsNullOrEmpty(strike.signal)) return;
+            int seq;
+            if (lastStrikeSeq.TryGetValue(strike.signal, out seq) && strike.seq <= seq) return;
+            lastStrikeSeq[strike.signal] = strike.seq;
+            Queue<StoredStrike> queue;
+            if (!strikes.TryGetValue(strike.signal, out queue))
+            {
+                queue = new Queue<StoredStrike>();
+                strikes[strike.signal] = queue;
+            }
+            queue.Enqueue(new StoredStrike { Seq = strike.seq, Force = Mathf.Clamp01(strike.force) });
             while (queue.Count > MaxBursts) queue.Dequeue();
         }
 

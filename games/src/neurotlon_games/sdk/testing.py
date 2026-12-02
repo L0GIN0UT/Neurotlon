@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from neurotlon_bridge.source import PROFILES, Feature, Reading, SensorState
+from neurotlon_bridge.protocol import Burst, Strike
+from neurotlon_bridge.source import Feature, Reading, SensorState
 
-from .launch import LaunchInfo, Participant
+from .launch import LaunchInfo, LaunchRules, Participant
 from .signals import Signals
 
 SESSION_ID = "7b1d3e00-5a4f-4c2b-8e7a-91c0d2f3a4b5"
@@ -35,6 +36,8 @@ class FakeBridge:
         self.readings: dict[str, Reading | None] = {n: Reading(0.0) for n in names}
         self.states: dict[str, SensorState | None] = {n: "emulated" for n in names}
         self.calibrated_names: set[str] = set()
+        self.pending_bursts: list[Burst] = []
+        self.pending_strikes: list[Strike] = []
         self.closed = False
 
     @property
@@ -53,6 +56,14 @@ class FakeBridge:
 
     def calibrated(self, signal: str) -> bool:
         return "calibration_state" in self.bridge_features and signal in self.calibrated_names
+
+    def bursts(self) -> list[Burst]:
+        out, self.pending_bursts = self.pending_bursts, []
+        return out
+
+    def strikes(self) -> list[Strike]:
+        out, self.pending_strikes = self.pending_strikes, []
+        return out
 
     def close(self) -> None:
         self.closed = True
@@ -77,6 +88,8 @@ def make_launch(
     result_path: Path | None = None,
     duration_s: int = 10,
     max_points: int | None = None,
+    signals: tuple[str, ...] | None = None,
+    rules: LaunchRules | None = None,
 ) -> LaunchInfo:
     people: tuple[Participant, ...]
     if discipline == "pong":
@@ -93,6 +106,8 @@ def make_launch(
         result_path=result_path or Path("result.json"),
         fullscreen=False,
         max_points=max_points,
+        declared_signals=signals,
+        rules=rules or LaunchRules(),
     )
 
 
@@ -100,6 +115,6 @@ def make_signals(
     launch: LaunchInfo, features: tuple[Feature, ...] | None = None
 ) -> tuple[Signals, FakeBridge]:
     """`features=()` — старый мост без `hello.features`; по умолчанию мост современный."""
-    names = PROFILES[launch.discipline]
+    names = launch.signals
     bridge = FakeBridge(names) if features is None else FakeBridge(names, features=features)
     return Signals(bridge, launch.signals), bridge

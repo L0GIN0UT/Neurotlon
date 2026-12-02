@@ -53,9 +53,39 @@ namespace Neurotlon.Games.Darts.Tests
         [Test]
         public void TimeLeftTextRoundsUp()
         {
-            Assert.AreEqual("Осталось 1:00", NeurotlonTexts.TrialTimeLeft(59.2f));
-            Assert.AreEqual("Осталось 0:05", NeurotlonTexts.TrialTimeLeft(4.1f));
-            Assert.AreEqual("Осталось 0:00", NeurotlonTexts.TrialTimeLeft(-1f));
+            Assert.AreEqual("осталось 60 с", NeurotlonTexts.TrialTimeLeft(59.2f));
+            Assert.AreEqual("осталось 5 с", NeurotlonTexts.TrialTimeLeft(4.1f));
+            Assert.AreEqual("осталось 0 с", NeurotlonTexts.TrialTimeLeft(-1f));
+            Assert.AreEqual("осталось 5 с · Enter: начать игру", NeurotlonTexts.TrialLine(5f, false));
+            Assert.AreEqual("Очки не идут · осталось 5 с · Enter: начать игру", NeurotlonTexts.TrialLine(5f, true));
+            StringAssert.StartsWith("ТРЕНИРОВКА", NeurotlonTexts.TrialTitle);
+        }
+
+        [Test]
+        public void AGameWithATimeLimitHasBothFuses()
+        {
+            Assert.AreEqual(NeurotlonGame.Fuse.None, NeurotlonGame.FuseFor(true, true, 359f, 60f));
+            Assert.AreEqual(NeurotlonGame.Fuse.PrepTooLong, NeurotlonGame.FuseFor(true, true, 361f, 60f));
+            Assert.AreEqual(NeurotlonGame.Fuse.None, NeurotlonGame.FuseFor(true, false, 465f, 60f));
+            Assert.AreEqual(NeurotlonGame.Fuse.TimeIsUp, NeurotlonGame.FuseFor(true, false, 466f, 60f));
+        }
+
+        // Понг: ни лимита подготовки, ни предохранителя после duration_s.
+        [Test]
+        public void AGameWithoutATimeLimitIsNeverCutByTime()
+        {
+            foreach (bool preparing in new[] { true, false })
+                Assert.AreEqual(NeurotlonGame.Fuse.None, NeurotlonGame.FuseFor(false, preparing, 100000f, 10f));
+        }
+
+        // Конец игры: сначала доигрывание без надписи, потом надпись, потом выход.
+        [Test]
+        public void TheEndIsPlayedOutBeforeTheMessageAndTheExit()
+        {
+            Assert.AreEqual(NeurotlonGame.EndStage.Outro, NeurotlonGame.EndStageAt(2.7f, 2.8f));
+            Assert.AreEqual(NeurotlonGame.EndStage.Message, NeurotlonGame.EndStageAt(2.9f, 2.8f));
+            Assert.AreEqual(NeurotlonGame.EndStage.Quit, NeurotlonGame.EndStageAt(2.8f + NeurotlonGame.FinishShowSeconds, 2.8f));
+            Assert.AreEqual(NeurotlonGame.EndStage.Message, NeurotlonGame.EndStageAt(0f, 0f), "без доигрывания всё как раньше");
         }
     }
 }

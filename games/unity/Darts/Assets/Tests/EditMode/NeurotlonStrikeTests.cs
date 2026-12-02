@@ -3,7 +3,7 @@ using NUnit.Framework;
 
 namespace Neurotlon.Games.Darts.Tests
 {
-    // Сила рывка: временный источник на строках моста без сокета и чистые помощники.
+    // Сила рывка у моста без strike (оценка по уровню) на строках моста без сокета и чистые помощники.
     public class NeurotlonStrikeTests
     {
         const string Emg = NeurotlonProtocol.SignalEmg;
@@ -16,7 +16,7 @@ namespace Neurotlon.Games.Darts.Tests
         long time;
         int seq;
 
-        NeurotlonPeakStrikeSource NewSource(bool burst, params string[] signals)
+        NeurotlonBridgeStrikeSource NewSource(bool burst, params string[] signals)
         {
             now = 0;
             time = 0;
@@ -24,7 +24,7 @@ namespace Neurotlon.Games.Darts.Tests
             bridge = new NeurotlonBridge("127.0.0.1", 0, () => now);
             string features = burst ? "\"burst\"" : "";
             bridge.ApplyLine("{\"type\":\"hello\",\"protocol\":1,\"signals\":[],\"features\":[" + features + "]}");
-            return new NeurotlonPeakStrikeSource(bridge, 0.5f, 0.3f, signals);
+            return new NeurotlonBridgeStrikeSource(bridge, 0.5f, 0.3f, signals);
         }
 
         void Level(string signal, float value)
@@ -179,12 +179,14 @@ namespace Neurotlon.Games.Darts.Tests
         [Test]
         public void ReachesAndPower()
         {
-            float min = NeurotlonStrike.DefaultMinForce;
-            Assert.AreEqual(0.25f, min);
-            Assert.IsFalse(NeurotlonStrike.Reaches(0.2f, min));
-            Assert.IsTrue(NeurotlonStrike.Reaches(0.25f, min));
+            float min = NeurotlonStrike.ReachForce;
+            Assert.AreEqual(0.45f, min);
+            Assert.IsFalse(NeurotlonStrike.Reaches(0.4f, min));
+            Assert.IsTrue(NeurotlonStrike.Reaches(0.45f, min));
             Assert.AreEqual(0f, NeurotlonStrike.Power01(0.1f, min), 1e-5f);
-            Assert.AreEqual(0.5f, NeurotlonStrike.Power01(0.625f, min), 1e-5f);
+            Assert.AreEqual(0.5f, NeurotlonStrike.Power01(0.725f, min), 1e-5f);
+            Assert.AreEqual(0.25f, NeurotlonStrike.DefaultOnLevel, "рывок без burst срабатывает раньше: бывает и слабый бросок");
+            Assert.AreEqual(0.2f, NeurotlonStrike.DefaultOffLevel);
             Assert.AreEqual(1f, NeurotlonStrike.Power01(1f, min), 1e-5f);
             Assert.AreEqual(1f, NeurotlonStrike.Power01(1f, 1f), 1e-5f);
         }

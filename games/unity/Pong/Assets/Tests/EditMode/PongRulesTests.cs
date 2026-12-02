@@ -201,16 +201,35 @@ namespace Neurotlon.Games.Pong.Tests
             CollectionAssert.AreEqual(new[] { Side.Left, Side.Left, Side.Right, Side.Right, Side.Left }, servers);
         }
 
+        static Side ServerOfNextServe(PongRules r)
+        {
+            RunUntil(r, () => r.Phase == PongPhase.Serving, () => 0f, () => 0f);
+            return r.Server;
+        }
+
         [Test]
-        public void ServeCountContinuesAcrossSets()
+        public void EveryNextSetIsOpenedByTheOtherPlayer()
         {
             var r = NewRules(sets: 3);
             Points(r, Side.Left, 5);
-            RunUntil(r, () => r.Phase == PongPhase.Serving, () => 0f, () => 0f);
-            Assert.AreEqual(Side.Left, r.Server, "после 5 очков матча идёт третья пара подач: левый");
-            Point(r, Side.Left);
-            RunUntil(r, () => r.Phase == PongPhase.Serving, () => 0f, () => 0f);
-            Assert.AreEqual(Side.Right, r.Server);
+            Assert.AreEqual(Side.Right, ServerOfNextServe(r), "второй сет начинает правый");
+            Point(r, Side.Right);
+            Assert.AreEqual(Side.Right, ServerOfNextServe(r), "внутри сета подача меняется через два очка");
+            Point(r, Side.Right);
+            Assert.AreEqual(Side.Left, ServerOfNextServe(r));
+            Points(r, Side.Right, 3);
+            Assert.AreEqual(Side.Left, ServerOfNextServe(r), "третий сет начинает снова левый");
+            Assert.AreEqual(3, r.SetNumber);
+        }
+
+        [Test]
+        public void TheNextSetOpenerDoesNotDependOnThePointsPlayed()
+        {
+            var r = NewRules(firstServer: Side.Right, sets: 3);
+            Points(r, Side.Left, 3);
+            Points(r, Side.Right, 5);
+            Assert.AreEqual(Side.Left, ServerOfNextServe(r));
+            Assert.AreEqual(2, r.SetNumber);
         }
 
         [Test]

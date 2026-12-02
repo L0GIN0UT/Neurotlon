@@ -8,8 +8,8 @@ namespace Neurotlon.Games.Football
     // Длины в метрах мира поля (Y вдоль поля вперёд, X вправо), скорости в м/с, время в секундах.
     public sealed class FootballTuning
     {
-        public float SnakeSeconds = 90f;                   // лимит змейки
-        public float GateSeconds = 90f;                    // лимит ворот
+        public float SnakeSeconds = NeurotlonProtocol.FootballElementLimitDefaultSeconds;   // лимит змейки (launch.rules.element_limit_s)
+        public float GateSeconds = NeurotlonProtocol.FootballElementLimitDefaultSeconds;    // лимит ворот (оттуда же)
 
         // --- змейка ---
         public float[] ConeY = { -6.5f, -4.3f, -2.1f, 0.1f, 2.3f };       // конусы в одну линию по X = 0
@@ -24,17 +24,23 @@ namespace Neurotlon.Games.Football
         public float SteerResponseSeconds = 0.25f;         // один датчик: насколько быстро мяч идёт за уровнем
 
         // --- удар ---
-        public float MinForce = NeurotlonStrike.DefaultMinForce;     // слабее: мяч не докатывается до ворот
-        public float StrikeOnLevel = 0.6f;                 // мост без burst: рывок считается по уровню
-        public float StrikeOffLevel = 0.35f;
+        public float MinForce = NeurotlonStrike.ReachForce;     // слабее: мяч не докатывается до ворот
+        public float StrikeOnLevel = NeurotlonStrike.DefaultOnLevel;     // мост без burst: рывок считается по уровню
+        public float StrikeOffLevel = NeurotlonStrike.DefaultOffLevel;
+        public float StrikeTimeoutSeconds = NeurotlonBridgeStrikeSource.DefaultStrikeTimeoutSeconds;   // сколько ждать strike
         public float MinShotSpeed = 3.5f;                  // скорость мяча на пороге силы
         public float MaxShotSpeed = 9f;                    // и при максимальной силе
         public float WeakRollSeconds = 1.2f;               // сколько катится слабый удар
         public float WeakStopGap = 0.35f;                  // слабый удар встаёт не ближе этого к манекену
         public float ShotDistance = FootballLayout.GoalMouth.x - FootballLayout.GateBall.x - FootballLayout.GoalLineGap;
 
+        // --- завершение ---
+        public float OutroSeconds = 2.8f;                  // после ворот: крупно исход последнего удара, потом итог
+        public float OutroShotSeconds = 1.4f;              // сколько из них стоит исход удара
+        public float CoastDecay = 0.9f;                    // 1/с: как быстро успокаивается мяч после змейки
+
         // --- ворота ---
-        public int Balls = 3;
+        public int Balls = NeurotlonProtocol.FootballGoalBallsDefault;    // launch.rules.goal_balls
         public float AttemptPauseSeconds = 1.6f;           // пауза между ударами: мяч возвращается на отметку
         public float BallRadius = FootballLayout.BallRadius;
         public float GoalHalfWidth = 1.2f;
@@ -47,7 +53,7 @@ namespace Neurotlon.Games.Football
         public float KeeperAhead = 0.4f;                   // на сколько штанга вынесена перед линией ворот
         public float KeeperWidth = 0.72f;                  // не шире MaxKeeperShare ворот
         public float KeeperHeight = 1.15f;
-        public float KeeperSpeed = 0.6f;
+        public float KeeperSpeed = 0.75f;
         public float KeeperAmplitude = 0.84f;              // отклонение от середины ворот в каждую сторону
         public const float MaxKeeperShare = 0.4f;
 
@@ -58,10 +64,16 @@ namespace Neurotlon.Games.Football
         // Манекен не выезжает за стойки.
         public float EffectiveKeeperAmplitude { get { return Math.Max(0f, Math.Min(KeeperAmplitude, GoalHalfWidth - EffectiveKeeperWidth * 0.5f)); } }
 
-        // Путь центра мяча от отметки до касания манекена.
+        // Путь центра мяча от отметки до плоскости щита манекена.
+        public float KeeperPlaneDistance
+        {
+            get { return FootballLayout.GoalMouth.x - KeeperAhead - FootballLayout.GateBall.x; }
+        }
+
+        // Путь центра мяча от отметки до касания щита.
         public float KeeperDistance
         {
-            get { return FootballLayout.GoalMouth.x - KeeperAhead - FootballLayout.GateBall.x - BallRadius; }
+            get { return KeeperPlaneDistance - BallRadius - KeeperShape.Thickness * 0.5f; }
         }
 
         // Копия для песочницы обучения: первые coneCount конусов, balls мячей, с манекеном или без.

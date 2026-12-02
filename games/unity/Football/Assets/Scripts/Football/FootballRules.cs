@@ -13,8 +13,16 @@ namespace Neurotlon.Games.Football
         int index;
         public event Action<FootballEvent> Raised;
 
+        // Порядок элементов: змейка, потом ворота. element == "gates" (служебный параметр показа): сначала ворота.
+        public static FootballElement[] Order(string element)
+        {
+            return element == "gates"
+                ? new[] { FootballElement.Gates, FootballElement.Snake }
+                : new[] { FootballElement.Snake, FootballElement.Gates };
+        }
+
         public FootballRules(FootballTuning tuning, ISteering steering)
-            : this(tuning, steering, new[] { FootballElement.Snake, FootballElement.Gates })
+            : this(tuning, steering, Order(null))
         {
         }
 
@@ -46,10 +54,14 @@ namespace Neurotlon.Games.Football
             }
         }
 
-        // Запись результата. Раздельные S и G добавлять сюда, когда они появятся в контракте.
+        // Запись результата с баллами элементов. Сумма components всегда равна points: если Score срезан лимитом MaxPoints,
+        // лишнее снимается сначала с ворот, потом со змейки.
         public ResultEntryData ResultFor(string participantCode)
         {
-            return NeurotlonResult.Completed(participantCode, Score);
+            var entry = NeurotlonResult.Completed(participantCode, Score);
+            int snake = Math.Min(SnakePoints, entry.points);
+            entry.components = new ResultComponents { snake = snake, goal = entry.points - snake };
+            return entry;
         }
 
         // Сколько осталось элементу с учётом общего остатка времени игры.

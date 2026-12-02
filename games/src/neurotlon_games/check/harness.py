@@ -24,6 +24,8 @@ from neurotlon_bridge.source import (
     SensorState,
 )
 
+from .football_input import FootballPairInput
+
 CalibrationPlan = tuple[tuple[CalibrationStep, tuple[str, ...]], ...]
 CALIBRATION_WAIT_S = 120.0  # на все шаги при скорости моста 1; дольше шаги не идут
 CALIBRATION_POLL_S = 0.02
@@ -131,15 +133,20 @@ class CheckBridge:
     """Мост на свободном порту + сценарий ввода; контекстный менеджер.
 
     `calibrate=True`: перед запуском игры мост калибрует сигналы (как лаунчер), игра видит их
-    готовыми. `calibrate=False`: калибровки нет, как на стенде, где её пропустили."""
+    готовыми. `calibrate=False`: калибровки нет, как на стенде, где её пропустили.
+    `football_pair`: футбол с двумя датчиками, им нужен свой сценарий ввода."""
 
-    def __init__(self, profile: str, speed: float, *, calibrate: bool = True) -> None:
+    def __init__(
+        self, profile: str, speed: float, *, calibrate: bool = True, football_pair: bool = False
+    ) -> None:
         self.source = RecordingSource(profile, speed)
         self._profile = profile
         self._calibrate = calibrate
         self._server = BridgeServer(self.source, port=0)
         self._thread = BridgeThread(self._server)
-        self._input = ScriptedInput(self.source, profile)
+        self._input: ScriptedInput | FootballPairInput = (
+            FootballPairInput(self.source) if football_pair else ScriptedInput(self.source, profile)
+        )
         self._serving = False
         self._port = 0
 

@@ -17,6 +17,7 @@ namespace Neurotlon.Games.Football.Editor
         const float FieldPlaneW = 62f, FieldPlaneD = 42f;       // поле вместе с полями вокруг линий
         const float LineY = 0.052f;                              // линии лежат на уровне кончиков травы
         const int GrassLayers = 20;
+        static readonly Color PrintTint = new Color(0.9f, 0.9f, 0.9f, 1f);
 
         [MenuItem("Neurotlon/Build Football Scene")]
         public static void Build()
@@ -39,14 +40,8 @@ namespace Neurotlon.Games.Football.Editor
             Place("Goal", "MiniGoal.fbx", FootballLayout.GoalMouth, Quaternion.Euler(0f, -90f, 0f));      // проём смотрит в −X
             Transform netTransform = Place("GoalNet", "GoalNet.fbx", FootballLayout.GoalMouth, Quaternion.Euler(0f, -90f, 0f));
             var goalNet = netTransform.gameObject.AddComponent<FootballNet>();
-            var keeper = FootballKeeper.Build(tuning, new KeeperMaterials
-            {
-                Shirt = mats["FB_KeeperShirt"],
-                Shorts = mats["FB_KeeperShorts"],
-                Shield = mats["FB_KeeperShield"],
-                Skin = mats["FB_KeeperSkin"],
-                Rail = mats["FB_KeeperRail"],
-            });
+            var keeper = FootballKeeper.Build(tuning, new KeeperMaterials { Print = mats["FB_KeeperPrint"], Rail = mats["FB_KeeperRail"] },
+                KeeperBoard());
             BuildDecor(mats);
             BuildSky(mats);
             Camera camera = BuildCamera();
@@ -73,6 +68,7 @@ namespace Neurotlon.Games.Football.Editor
             Tex("cone_normal.png", true, TextureWrapMode.Repeat, 8, false);
             Tex("net.png", false, TextureWrapMode.Repeat, 4, true);
             Tex("logo.png", false, TextureWrapMode.Clamp, 8, true);
+            Tex("keeper.png", false, TextureWrapMode.Clamp, 8, true);
             var hdr = AssetImporter.GetAtPath(ArtDir + "orlando_stadium_2k.hdr") as TextureImporter;
             if (hdr != null)
             {
@@ -145,6 +141,25 @@ namespace Neurotlon.Games.Football.Editor
             return m;
         }
 
+        // Печать щита манекена: без освещения (игрок видит теневую сторону, а картинка должна читаться), с вырезом по альфе.
+        static Material Print(string name, Texture2D map)
+        {
+            string path = MatDir + name + ".mat";
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            bool isNew = m == null;
+            if (isNew) m = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            m.shader = Shader.Find("Universal Render Pipeline/Unlit");
+            m.SetTexture("_BaseMap", map);
+            m.SetColor("_BaseColor", PrintTint);
+            m.SetFloat("_AlphaClip", 1f);
+            m.SetFloat("_Cutoff", 0.5f);
+            m.SetFloat("_Cull", 0f);
+            m.EnableKeyword("_ALPHATEST_ON");
+            m.renderQueue = 2450;
+            if (isNew) AssetDatabase.CreateAsset(m, path); else EditorUtility.SetDirty(m);
+            return m;
+        }
+
         static Dictionary<string, Material> BuildMaterials()
         {
             if (!AssetDatabase.IsValidFolder("Assets/Art/Football/Materials")) AssetDatabase.CreateFolder("Assets/Art/Football", "Materials");
@@ -162,11 +177,8 @@ namespace Neurotlon.Games.Football.Editor
             net.renderQueue = 2450;
             EditorUtility.SetDirty(net);
             d["FB_Net"] = net;
-            d["FB_KeeperShirt"] = Lit("FB_KeeperShirt", KeeperMaterials.ShirtColor, 0.35f, 0f);
-            d["FB_KeeperShorts"] = Lit("FB_KeeperShorts", KeeperMaterials.ShortsColor, 0.35f, 0f);
-            d["FB_KeeperShield"] = Lit("FB_KeeperShield", KeeperMaterials.ShieldColor, 0.35f, 0f);
-            d["FB_KeeperSkin"] = Lit("FB_KeeperSkin", KeeperMaterials.SkinColor, 0.3f, 0f);
-            d["FB_KeeperRail"] = Lit("FB_KeeperRail", KeeperMaterials.RailColor, 0.5f, 0.6f);
+            d["FB_KeeperPrint"] = Print("FB_KeeperPrint", T("keeper.png"));
+            d["FB_KeeperRail"] = Lit("FB_KeeperRail", Lin(0.017f, 0.019f, 0.024f), 0.35f, 0.4f);
             d["Line"] = Lit("Line", Lin(0.93f, 0.93f, 0.92f), 0.1f, 0f);
             d["Flag"] = Lit("Flag", Lin(1.0f, 0.78f, 0.05f), 0.2f, 0f);
             d["FB_BoardText"] = Cutout("FB_BoardText", T("logo.png"), 0.1f, true);
@@ -222,6 +234,16 @@ namespace Neurotlon.Games.Football.Editor
                 }
                 importer.SaveAndReimport();
             }
+        }
+
+        // Меш щита манекена как ассет: сцена ссылается на него.
+        static Mesh KeeperBoard()
+        {
+            string path = ArtDir + "KeeperBoard.asset";
+            AssetDatabase.DeleteAsset(path);
+            var mesh = FootballKeeper.BoardMesh();
+            AssetDatabase.CreateAsset(mesh, path);
+            return mesh;
         }
 
         // ---------- физика ----------
