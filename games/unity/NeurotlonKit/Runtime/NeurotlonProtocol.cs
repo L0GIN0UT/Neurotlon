@@ -95,6 +95,24 @@ namespace Neurotlon
         public const int DurationMinSeconds = 10;
         public const int DurationMaxSeconds = 3600;
 
+        // Настройки правил launch.rules: значения по умолчанию и границы (PongRules, DartsRules, FootballRules)
+        public const int PongPointsToWinMin = 3;
+        public const int PongPointsToWinMax = 21;
+        public const int PongPointsToWinDefault = 5;
+        public const int PongSetsMin = 1;
+        public const int PongSetsMax = 9;
+        public const int PongSetsDefault = 1;
+        public const int DartsThrowsMin = 1;
+        public const int DartsThrowsMax = 10;
+        public const int DartsThrowsDefault = 3;
+        public const int FootballGoalBallsMin = 1;
+        public const int FootballGoalBallsMax = 10;
+        public const int FootballGoalBallsDefault = 3;
+        public const int FootballElementLimitMinSeconds = 30;
+        public const int FootballElementLimitMaxSeconds = 300;
+        public const int FootballElementLimitDefaultSeconds = 90;
+
+        // Набор дисциплины по умолчанию (launch.signals не передан). Чем игра пользуется на деле: NeurotlonLaunch.Signals.
         public static string[] SignalsFor(string discipline)
         {
             if (discipline == DisciplinePong)

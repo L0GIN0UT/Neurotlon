@@ -1,12 +1,14 @@
 using System;
+using System.Collections.Generic;
+using Neurotlon;
 
 namespace Neurotlon.Games.Pong
 {
     public enum Side { Left = 0, Right = 1 }
 
-    public enum PongPhase { Serving, Rally, PointPause, Over }
+    public enum PongPhase { Serving, Rally, PointPause, SetPause, Over }
 
-    public enum PongEventKind { Serve, PaddleHit, WallBounce, Point, Overtime, GameOver }
+    public enum PongEventKind { Serve, PaddleHit, WallBounce, Point, DecidingBall, SetWon, GameOver }
 
     public struct PongEvent
     {
@@ -20,8 +22,7 @@ namespace Neurotlon.Games.Pong
         }
     }
 
-    // Настройки по умолчанию: методики подсчёта очков для понга пока нет, поэтому числа здесь,
-    // в одном месте. Единицы: метры и секунды; ось X вдоль стола, Z поперёк.
+    // Настройки по умолчанию, все числа понга в одном месте. Единицы: метры и секунды; ось X вдоль стола, Z поперёк.
     public sealed class PongTuning
     {
         public float HalfLength = 1.37f;          // половина длины стола
@@ -39,24 +40,35 @@ namespace Neurotlon.Games.Pong
         public float PaddleFaceInset = 0.17f;     // +1,5 см запаса на наклон лопасти
         public float StartSpeed = 1.7f;
         public float SpeedStep = 0.12f;           // прибавка скорости за каждое отбитие
-        public float MaxSpeed = 3.4f;
+        public float MaxSpeed = 3.4f;             // предел в обычном розыгрыше
+        // Затянувшийся розыгрыш (много отбитий или долго): скорость медленно растёт выше предела, чтобы он точно закончился.
+        public int LongRallyHits = 20;
+        public float LongRallySeconds = 25f;
+        public float LongRallyAcceleration = 0.15f; // прибавка, м/с за каждую секунду затянувшегося розыгрыша
         public float MaxAngleDegrees = 50f;       // максимальный угол отскока от края ракетки
         public float ServeDelay = 0.75f;
         public float PointPause = 1.3f;
-        public float OvertimeAcceleration = 0.3f; // золотой мяч: скорость растёт, чтобы розыгрыш точно закончился
-        public int TargetScore = 11;
-        public int ServesPerTurn = 2;             // подача меняется через каждые 2 очка
+        public float SetPause = 3f;               // объявление выигранного сета
+        public int SetPoints = NeurotlonProtocol.PongPointsToWinDefault;   // сет до стольких очков (нечётное), см. PongMatchArgs
+        public int Sets = NeurotlonProtocol.PongSetsDefault;               // сетов в матче (нечётное), матч идёт до большинства
+        public int ServesPerTurn = 2;             // внутри сета подача меняется через каждые 2 очка
+        public const int PracticeSetPoints = 9999; // в обучении и пробе сет не заканчивается
 
-        // Копия настроек: песочница обучения меняет свои числа, не трогая настоящие.
-        public PongTuning Clone()
+        public int SetsToWin { get { return Sets / 2 + 1; } }
+
+        // Копия настроек для песочницы обучения и пробы: свои числа, настоящие не меняются.
+        public PongTuning Practice()
         {
-            return (PongTuning)MemberwiseClone();
+            var copy = (PongTuning)MemberwiseClone();
+            copy.SetPoints = PracticeSetPoints;
+            copy.Sets = 1;
+            return copy;
         }
     }
 
     // Правила и физика понга без Unity: тестируется отдельно.
-    // Матч до TargetScore очков. Время вышло при разном счёте: побеждает ведущий. При равном счёте
-    // играется золотой мяч: следующее очко решает матч.
+    // Сет идёт до SetPoints очков: при (N-1):(N-1) следующий розыгрыш решающий. Матч из Sets сетов заканчивается,
+    // как только у участника большинство. Ограничения по времени нет.
     public sealed class PongRules
     {
         const float Deg2Rad = (float)(Math.PI / 180.0);
@@ -65,25 +77,50 @@ namespace Neurotlon.Games.Pong
         readonly Func<float> random01;
         readonly Side firstServer;
         float phaseTimer;
-        float overtimeElapsed;
+        float rallySeconds;
+        float extraSpeed;            // прибавка сверх обычной скорости в затянувшемся розыгрыше
         int hits;
-        int pointsPlayed;
+        readonly List<int[]> setScores = new List<int[]>();     // сыгранные сеты: {левый, правый}
 
         public event Action<PongEvent> Raised;
 
-        public int ScoreLeft { get; private set; }
+        public int ScoreLeft { get; private set; }          // очки текущего (или только что сыгранного) сета
         public int ScoreRight { get; private set; }
+        public int SetsLeft { get; private set; }           // выигранные сеты
+        public int SetsRight { get; private set; }
+        public int TotalLeft { get; private set; }          // очки за весь матч
+        public int TotalRight { get; private set; }
+        public int SetNumber { get; private set; }          // с 1; во время SetPause это только что сыгранный сет
+        public Side? LastSetWinner { get; private set; }
+        public int SetsPlayed { get { return setScores.Count; } }
+
+        // Счёт сыгранного сета (index с 0) глазами стороны: {свои очки, очки соперника}.
+        public int[] SetScore(int index, Side side)
+        {
+            return new[] { setScores[index][(int)side], setScores[index][(int)Other(side)] };
+        }
         public float BallX { get; private set; }
         public float BallZ { get; private set; }
         public float VelX { get; private set; }
         public float VelZ { get; private set; }
         public PongPhase Phase { get; private set; }
         public Side Server { get; private set; }
-        public bool Overtime { get; private set; }
         public Side? Winner { get; private set; }
         public PongTuning Tuning { get { return t; } }
         // Сколько секунд осталось до удара подающего (0 вне подачи): по нему рисуется подброс мяча и замах.
         public float ServeTimeLeft { get { return Phase == PongPhase.Serving ? Math.Max(0f, phaseTimer) : 0f; } }
+
+        // Следующий розыгрыш выигрывает сет у любого из двоих.
+        public bool DecidingBall
+        {
+            get
+            {
+                if (Phase == PongPhase.Over || Phase == PongPhase.SetPause) return false;
+                return ScoreLeft == t.SetPoints - 1 && ScoreRight == t.SetPoints - 1;
+            }
+        }
+
+        public float SetPauseTimeLeft { get { return Phase == PongPhase.SetPause ? Math.Max(0f, phaseTimer) : 0f; } }
 
         // random01: источник случайных чисел [0, 1); в тестах подставляется.
         public PongRules(PongTuning tuning, Func<float> random01, Side firstServer = Side.Left)
@@ -91,12 +128,35 @@ namespace Neurotlon.Games.Pong
             t = tuning;
             this.random01 = random01;
             this.firstServer = firstServer;
+            SetNumber = 1;
             BeginServe();
         }
 
         public int ScoreOf(Side side)
         {
             return side == Side.Left ? ScoreLeft : ScoreRight;
+        }
+
+        public int SetsOf(Side side)
+        {
+            return side == Side.Left ? SetsLeft : SetsRight;
+        }
+
+        public int TotalOf(Side side)
+        {
+            return side == Side.Left ? TotalLeft : TotalRight;
+        }
+
+        // Куда по Z смотрит «вправо» игрока: игрок слева смотрит вдоль +X, вправо у него -Z; у игрока справа наоборот.
+        public static float RightSign(Side side)
+        {
+            return side == Side.Left ? -1f : 1f;
+        }
+
+        // Положение ракетки по сигналу 0…1: расслабление у левого края стола игрока, максимум напряжения у правого.
+        public static float PaddleZ(Side side, float signal, float range)
+        {
+            return (signal - 0.5f) * 2f * range * RightSign(side);
         }
 
         public static Side Other(Side side)
@@ -122,33 +182,25 @@ namespace Neurotlon.Games.Pong
                     phaseTimer -= dt;
                     if (phaseTimer <= 0f) BeginServe();
                     break;
+                case PongPhase.SetPause:
+                    Move(dt);
+                    phaseTimer -= dt;
+                    if (phaseTimer <= 0f) BeginNextSet();
+                    break;
                 case PongPhase.Over:
                     Move(dt);
                     break;
             }
         }
 
-        // Время игры из launch.json вышло.
-        public void TimeExpired()
-        {
-            if (Phase == PongPhase.Over) return;
-            if (ScoreLeft != ScoreRight)
-            {
-                End(ScoreLeft > ScoreRight ? Side.Left : Side.Right);
-                return;
-            }
-            Overtime = true;
-            overtimeElapsed = 0f;
-            Raise(PongEventKind.Overtime, Side.Left);
-        }
-
         // --- внутреннее ---
 
         void StepRally(float dt, float leftZ, float rightZ)
         {
-            if (Overtime)
+            rallySeconds += dt;
+            if (hits >= t.LongRallyHits || rallySeconds >= t.LongRallySeconds)
             {
-                overtimeElapsed += dt;
+                extraSpeed += dt * t.LongRallyAcceleration;
                 Rescale(Speed());
             }
             Move(dt);
@@ -172,8 +224,7 @@ namespace Neurotlon.Games.Pong
 
         void ResolvePaddle(Side side, float paddleZ, float planeX)
         {
-            // «вправо» для игрока слева — это -Z, для игрока справа — +Z
-            float along = (BallZ - paddleZ) * (side == Side.Left ? -1f : 1f);
+            float along = (BallZ - paddleZ) * RightSign(side);
             if (along > t.HitReachRight || along < -t.HitReachLeft)
             {
                 Award(Other(side));
@@ -192,16 +243,39 @@ namespace Neurotlon.Games.Pong
 
         void Award(Side scorer)
         {
-            if (scorer == Side.Left) ScoreLeft++; else ScoreRight++;
-            pointsPlayed++;
+            if (scorer == Side.Left) { ScoreLeft++; TotalLeft++; }
+            else { ScoreRight++; TotalRight++; }
             Raise(PongEventKind.Point, scorer);
-            if (ScoreOf(scorer) >= t.TargetScore || Overtime)
+            if (ScoreOf(scorer) >= t.SetPoints)
             {
-                End(scorer);
+                WinSet(scorer);
                 return;
             }
             Phase = PongPhase.PointPause;
             phaseTimer = t.PointPause;
+        }
+
+        void WinSet(Side winner)
+        {
+            if (winner == Side.Left) SetsLeft++; else SetsRight++;
+            setScores.Add(new[] { ScoreLeft, ScoreRight });
+            LastSetWinner = winner;
+            if (SetsOf(winner) >= t.SetsToWin)
+            {
+                End(winner);
+                return;
+            }
+            Phase = PongPhase.SetPause;
+            phaseTimer = t.SetPause;
+            Raise(PongEventKind.SetWon, winner);
+        }
+
+        void BeginNextSet()
+        {
+            ScoreLeft = 0;
+            ScoreRight = 0;
+            SetNumber++;
+            BeginServe();
         }
 
         void End(Side winner)
@@ -216,12 +290,17 @@ namespace Neurotlon.Games.Pong
             Phase = PongPhase.Serving;
             phaseTimer = t.ServeDelay;
             hits = 0;
+            rallySeconds = 0f;
+            extraSpeed = 0f;
             VelX = 0f;
             VelZ = 0f;
-            int turn = (pointsPlayed / t.ServesPerTurn) % 2;
-            Server = turn == 0 ? firstServer : Other(firstServer);
+            // каждый следующий сет начинает другой игрок
+            Side opener = SetNumber % 2 == 1 ? firstServer : Other(firstServer);
+            int turn = ((ScoreLeft + ScoreRight) / t.ServesPerTurn) % 2;
+            Server = turn == 0 ? opener : Other(opener);
             BallX = (Server == Side.Left ? -1f : 1f) * (t.PaddleX - t.PaddleFaceInset - 0.02f);
             Raise(PongEventKind.Serve, Server);
+            if (DecidingBall) Raise(PongEventKind.DecidingBall, Server);
         }
 
         void Launch()
@@ -237,9 +316,7 @@ namespace Neurotlon.Games.Pong
 
         float Speed()
         {
-            float s = t.StartSpeed + hits * t.SpeedStep;
-            if (Overtime) return s + overtimeElapsed * t.OvertimeAcceleration;
-            return Math.Min(s, t.MaxSpeed);
+            return Math.Min(t.StartSpeed + hits * t.SpeedStep, t.MaxSpeed) + extraSpeed;
         }
 
         void Rescale(float speed)

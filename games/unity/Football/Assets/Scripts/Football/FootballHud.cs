@@ -6,7 +6,7 @@ namespace Neurotlon.Games.Football
     // растущее влево, не наезжает на таймер ни при каком счёте.
     public static class FootballHud
     {
-        // Таймер стоит правее центра, сразу за плитками элементов (они занимают около 100 единиц масштаба от центра).
+        // Таймер стоит правее центра, за плитками элементов.
         public static Rect TimerRect(Rect top, float s)
         {
             return new Rect(top.center.x + 104f * s, top.y, 112f * s, top.height);

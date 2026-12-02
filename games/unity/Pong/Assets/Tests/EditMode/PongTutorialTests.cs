@@ -7,17 +7,18 @@ namespace Neurotlon.Games.Pong.Tests
         [Test]
         public void StepsGoInOrderPaddleHitScore()
         {
-            string[] texts = PongTutorial.Texts(11);
+            string[] texts = PongTutorial.Texts(5, 1);
             Assert.AreEqual(PongTutorial.StepCount, texts.Length);
             StringAssert.Contains("двигает вашу ракетку", texts[PongTutorial.PaddleStep]);
             StringAssert.Contains("Отбейте мяч", texts[PongTutorial.HitStep]);
-            StringAssert.Contains("до 11 очков", texts[PongTutorial.ScoreStep]);
+            StringAssert.Contains("расслабление ведёт влево, напряжение вправо", texts[PongTutorial.PaddleStep]);
+            StringAssert.Contains("1 сет до 5 очков", texts[PongTutorial.ScoreStep]);
         }
 
         [Test]
         public void TextsDoNotMentionHandOrFist()
         {
-            foreach (string text in PongTutorial.Texts(11))
+            foreach (string text in PongTutorial.Texts(7, 3))
             {
                 foreach (string word in new[] { "рук", "кист", "кулак", "сжат", "сжим", "сожм" })
                     StringAssert.DoesNotContain(word, text.ToLowerInvariant());
@@ -116,7 +117,7 @@ namespace Neurotlon.Games.Pong.Tests
         public void TutorialGoesThroughRealRulesSandbox()
         {
             // песочница на настоящих правилах: розыгрыш идёт, ракетки стоят так, что принимающий пропускает мяч, засчитывается очко
-            var tuning = new PongTuning { TargetScore = 99 };
+            var tuning = new PongTuning().Practice();
             var rules = new PongRules(tuning, () => 0.5f, Side.Left);
             var t = new PongTutorial();
             rules.Raised += e => t.OnRulesEvent(e.Kind, e.Side);

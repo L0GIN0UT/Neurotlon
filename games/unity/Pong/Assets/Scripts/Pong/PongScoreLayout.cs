@@ -8,7 +8,10 @@ namespace Neurotlon.Games.Pong
     {
         public const string DebugScoreArg = "--debug-score";
         public const float FontSize = 84f;
+        public const float PracticeFontSize = 44f;  // «Тренировка» вместо счёта
         public const float NameGap = 24f;           // запас между счётом и именем
+        public const float BarMargin = 24f;         // шкалы напряжения: отступ от внешнего края
+        public const float BarClearance = 8f;       // и запас между шкалой и именем
 
         public static string Text(int left, int right)
         {
@@ -24,7 +27,24 @@ namespace Neurotlon.Games.Pong
         // На сколько имена отодвинуты от центра: половина ширины счёта и запас.
         public static float NameOffset(string scoreText)
         {
-            return Width(scoreText) * 0.5f + NameGap;
+            return NameOffset(scoreText, FontSize);
+        }
+
+        public static float NameOffset(string scoreText, float fontSize)
+        {
+            return NeurotlonHud.TextWidth(scoreText, fontSize) * 0.5f + NameGap;
+        }
+
+        public static float TensionBarWidth(float areaWidth)
+        {
+            return Math.Max(160f, Math.Min(420f, areaWidth * 0.18f));
+        }
+
+        // Поле имени: от отступа nameOffset до шкалы напряжения в углу, чтобы шкала не закрывала имя.
+        public static float NameWidth(float areaWidth, float nameOffset)
+        {
+            float free = areaWidth * 0.5f - nameOffset - (BarMargin + TensionBarWidth(areaWidth) + BarClearance);
+            return Math.Max(0f, Math.Min(Math.Max(160f, areaWidth * 0.2f), free));
         }
 
         // «--debug-score L:R» или «--debug-score N» (тогда N:N). Некорректное значение: false, счёт настоящий.

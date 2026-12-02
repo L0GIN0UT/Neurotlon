@@ -151,6 +151,8 @@ namespace Neurotlon
             if (e.components.snake < 0 || e.components.snake > NeurotlonProtocol.SnakePointsMax
                 || e.components.goal < 0 || e.components.goal > NeurotlonProtocol.GoalPointsMax)
                 return e.participant_code + ": components вне границ";
+            if (e.components.goal > launch.FootballGoalBalls)
+                return e.participant_code + ": components.goal больше goal_balls " + launch.FootballGoalBalls;
             if (e.components.snake + e.components.goal != e.points)
                 return e.participant_code + ": сумма components не равна points";
             return null;

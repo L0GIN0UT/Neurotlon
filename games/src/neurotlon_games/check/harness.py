@@ -15,7 +15,6 @@ from neurotlon_bridge.emulator import EmulatedSource
 from neurotlon_bridge.scripted import ScriptedInput
 from neurotlon_bridge.server import FEATURES, BridgeServer, BridgeThread
 from neurotlon_bridge.source import (
-    PROFILES,
     BurstEvent,
     CalibrationProgress,
     CalibrationStep,
@@ -23,6 +22,9 @@ from neurotlon_bridge.source import (
     Segment,
     SensorState,
 )
+from neurotlon_launcher.calibration import station_plan
+
+from .football_input import FootballPairInput
 
 CalibrationPlan = tuple[tuple[CalibrationStep, tuple[str, ...]], ...]
 CALIBRATION_WAIT_S = 120.0  # на все шаги при скорости моста 1; дольше шаги не идут
@@ -33,17 +35,9 @@ class CheckBridgeError(RuntimeError):
     """Мост проверки не смог подготовиться (например, калибровка не прошла)."""
 
 
-def calibration_plan(profile: str) -> CalibrationPlan:
-    """Шаги калибровки, как у лаунчера: ЭМГ шагом `cycle`, ЭЭГ шагом `baseline`.
-
-    Ритм и длительность не задаём: берутся умолчания моста (`segments`, `duration_s` не передаются).
-    """
-    signals = PROFILES[profile]
-    emg = tuple(s for s in signals if s != "eeg")
-    plan: list[tuple[CalibrationStep, tuple[str, ...]]] = [("cycle", emg)]
-    if "eeg" in signals:
-        plan.append(("baseline", ("eeg",)))
-    return tuple(plan)
+def calibration_plan(discipline: str, signals: tuple[str, ...]) -> CalibrationPlan:
+    """Шаги калибровки стенда (`station_plan` лаунчера): ритм и длительности — умолчания моста."""
+    return tuple((step.kind, step.signals) for step in station_plan(discipline, signals))
 
 
 class RecordingSource(EmulatedSource):
@@ -52,8 +46,8 @@ class RecordingSource(EmulatedSource):
 
     Шаги, которые проводит сам мост проверки (`calibrate_locally`), в журнал не попадают."""
 
-    def __init__(self, profile: str, speed: float) -> None:
-        super().__init__(profile, time.monotonic, speed)
+    def __init__(self, profile: str, speed: float, signals: tuple[str, ...] | None = None) -> None:
+        super().__init__(profile, time.monotonic, speed, signals=signals)
         self.speed = speed
         self._calibrated: set[str] = set()
         self._calibrated_lock = threading.Lock()
@@ -131,15 +125,27 @@ class CheckBridge:
     """Мост на свободном порту + сценарий ввода; контекстный менеджер.
 
     `calibrate=True`: перед запуском игры мост калибрует сигналы (как лаунчер), игра видит их
-    готовыми. `calibrate=False`: калибровки нет, как на стенде, где её пропустили."""
+    готовыми. `calibrate=False`: калибровки нет, как на стенде, где её пропустили.
+    `signals`: набор из `launch.json` (None — набор профиля); футболу с двумя датчиками нужен
+    свой сценарий ввода."""
 
-    def __init__(self, profile: str, speed: float, *, calibrate: bool = True) -> None:
-        self.source = RecordingSource(profile, speed)
+    def __init__(
+        self,
+        profile: str,
+        speed: float,
+        *,
+        signals: tuple[str, ...] | None = None,
+        calibrate: bool = True,
+    ) -> None:
+        self.source = RecordingSource(profile, speed, signals)
+        football_pair = profile == "football" and "emg_left" in self.source.signals()
         self._profile = profile
         self._calibrate = calibrate
         self._server = BridgeServer(self.source, port=0)
         self._thread = BridgeThread(self._server)
-        self._input = ScriptedInput(self.source, profile)
+        self._input: ScriptedInput | FootballPairInput = (
+            FootballPairInput(self.source) if football_pair else ScriptedInput(self.source, profile)
+        )
         self._serving = False
         self._port = 0
 
@@ -166,7 +172,7 @@ class CheckBridge:
 
     def _run_calibration(self) -> None:
         deadline = time.monotonic() + CALIBRATION_WAIT_S / self.source.speed + 10.0
-        for step, signals in calibration_plan(self._profile):
+        for step, signals in calibration_plan(self._profile, self.source.signals()):
             for signal in signals:
                 self.source.calibrate_locally(signal, step)
             pending = set(signals)

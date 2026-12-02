@@ -21,7 +21,8 @@ namespace Neurotlon.Games.Pong
                 case PongEventKind.PaddleHit: clip = paddleHit; break;
                 case PongEventKind.WallBounce: clip = wallBounce; break;
                 case PongEventKind.Point: clip = point; break;
-                case PongEventKind.Overtime: clip = overtime; break;
+                case PongEventKind.DecidingBall: clip = overtime; break;
+                case PongEventKind.SetWon:
                 case PongEventKind.GameOver: clip = win; break;
             }
             PlayClip(clip);

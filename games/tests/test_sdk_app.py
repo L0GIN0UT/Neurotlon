@@ -380,3 +380,15 @@ def test_run_loop_headless(tmp_path: Path) -> None:
     game.finish_show_s = 0.0
     assert game.run(windowed=True) == 0
     assert read_result(tmp_path)["status"] == "finished"
+
+
+def test_pong_preparation_is_not_cut_by_time(tmp_path: Path) -> None:
+    """Предохранителей по времени у `GameApp` нет: долгая подготовка понга игру не обрывает."""
+    game, _ = make_game(tmp_path, "pong")
+    game.tick(0.1)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    advance(game, 3600, step=1.0)
+    assert phase_of(game) is Phase.CONFIRM_ABORT
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    to_playing(game)
+    assert not (tmp_path / "result.json").exists()

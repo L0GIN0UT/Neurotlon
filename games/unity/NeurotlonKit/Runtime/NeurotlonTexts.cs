@@ -12,11 +12,35 @@ namespace Neurotlon
         public const string TenseThenRelax = "Напрягите мышцу с датчиком, затем расслабьте";
         public const string RelaxBeforeNext = "Расслабьте мышцу с датчиком, чтобы подготовить следующий раз";
         public const string Focus = "Сосредоточьтесь";
+        public const string TenseSharply = "Резко напрягите мышцу с датчиком";      // бросок и удар по рывку
 
+        // Два датчика (футбол): какой ведёт в какую сторону.
+        public const string Sensor1Left = "Датчик 1 (влево)";
+        public const string Sensor2Right = "Датчик 2 (вправо)";
+
+        // Проба возможностей после обучения; на экране она называется тренировкой.
+        public const string TrialTitle = "ТРЕНИРОВКА: очки не идут";
+        public const string TrialNoScore = "Очки не идут";               // когда «Тренировка» уже стоит на плашке счёта
+        public const string TrialEndHint = "Enter: начать игру";
+
+        public const string TutorialStart = "Нажмите Enter, чтобы начать";   // под крупной карточкой нового шага
         public const string TutorialDone = "Готово";
         public const string TestTitle = "ПРОВЕРКА";
         public const string TutorialRepeat = "Попробуйте ещё раз";
         public const string CallVolunteer = "Позовите волонтёра";
+
+        public static string TrialTimeLeft(float seconds)
+        {
+            int whole = (int)System.Math.Ceiling(System.Math.Max(0f, seconds));
+            return "осталось " + whole + " с";
+        }
+
+        // Строка под заголовком плашки; labelled: «Тренировка» уже на плашке счёта, и плашка состоит из одной этой строки.
+        public static string TrialLine(float seconds, bool labelled)
+        {
+            string line = TrialTimeLeft(seconds) + " · " + TrialEndHint;
+            return labelled ? TrialNoScore + " · " + line : line;
+        }
 
         public static string TutorialCounter(int step, int count)
         {

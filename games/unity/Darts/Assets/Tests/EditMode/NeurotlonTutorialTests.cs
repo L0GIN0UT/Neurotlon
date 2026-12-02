@@ -15,10 +15,17 @@ namespace Neurotlon.Games.Darts.Tests
             return tutorial;
         }
 
-        // Пройти фазу чтения подсказки: механика в ней не считается.
+        // Прочитать карточку и нажать Enter: механика на карточке не считается.
         static void Read(NeurotlonTutorial tutorial)
         {
-            tutorial.Update(NeurotlonTutorial.ReadSeconds + 0.01f, false);
+            Wait(tutorial);
+            Assert.IsTrue(tutorial.PressEnter());
+        }
+
+        // Подождать, пока Enter снова действует.
+        static void Wait(NeurotlonTutorial tutorial)
+        {
+            tutorial.Update(NeurotlonTutorial.EnterGuardSeconds + 0.01f, false);
         }
 
         [Test]
@@ -78,17 +85,59 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void TheHintIsReadFirstAndTheMechanicDoesNotCountWhileReading()
+        public void TheCardWaitsForEnterAndNothingCountsWhileItIsShown()
         {
             var tutorial = new NeurotlonTutorial(1);
             tutorial.Begin();
-            Assert.AreEqual(NeurotlonTutorial.Phase.Reading, tutorial.State);
+            tutorial.Update(600f, true);
+            Assert.AreEqual(NeurotlonTutorial.Phase.Reading, tutorial.State, "карточка не исчезает по времени");
             Assert.IsFalse(tutorial.InPlay);
-            tutorial.Update(NeurotlonTutorial.ReadSeconds * 0.5f, true);
-            Assert.AreEqual(NeurotlonTutorial.Phase.Reading, tutorial.State, "механика во время чтения не засчитывается");
-            tutorial.Update(NeurotlonTutorial.ReadSeconds, false);
+            Assert.AreEqual(0, tutorial.Timeouts, "таймаут и волонтёр считаются только в попытке");
+            Assert.IsFalse(tutorial.NeedsHelp);
+            Assert.IsTrue(tutorial.PressEnter());
             Assert.AreEqual(NeurotlonTutorial.Phase.Trying, tutorial.State);
-            Assert.IsTrue(tutorial.InPlay);
+            Assert.AreEqual(NeurotlonTutorial.StepSeconds, tutorial.TimeLeft, 1e-4f);
+        }
+
+        [Test]
+        public void ADoublePressDoesNotJumpOverTheStep()
+        {
+            var tutorial = new NeurotlonTutorial(2);
+            tutorial.Begin();
+            tutorial.Update(0.1f, false);
+            Assert.IsFalse(tutorial.PressEnter(), "сразу после появления карточки");
+            Assert.AreEqual(NeurotlonTutorial.Phase.Reading, tutorial.State);
+            Read(tutorial);
+            tutorial.Update(0.1f, false);
+            Assert.IsFalse(tutorial.PressEnter(), "сразу после начала попытки");
+            Assert.AreEqual(0, tutorial.Index);
+            Wait(tutorial);
+            Assert.IsTrue(tutorial.PressEnter(), "во время попытки Enter пропускает шаг");
+            Assert.AreEqual(1, tutorial.Index);
+            Assert.AreEqual(NeurotlonTutorial.Phase.Reading, tutorial.State);
+            Assert.IsFalse(tutorial.PressEnter(), "новая карточка снова защищена");
+        }
+
+        [Test]
+        public void ATestStepStartsByEnterButCannotBeSkipped()
+        {
+            var tutorial = new NeurotlonTutorial(1, i => false, null);
+            tutorial.Begin();
+            Read(tutorial);
+            Wait(tutorial);
+            Assert.IsFalse(tutorial.PressEnter());
+            Assert.AreEqual(NeurotlonTutorial.Phase.Trying, tutorial.State);
+        }
+
+        [Test]
+        public void TheShowParameterClosesTheCardByItself()
+        {
+            var tutorial = new NeurotlonTutorial(1) { AutoReadSeconds = 2f };
+            tutorial.Begin();
+            tutorial.Update(1.9f, true);
+            Assert.AreEqual(NeurotlonTutorial.Phase.Reading, tutorial.State);
+            tutorial.Update(0.2f, true);
+            Assert.AreEqual(NeurotlonTutorial.Phase.Trying, tutorial.State);
         }
 
         [Test]
@@ -143,6 +192,20 @@ namespace Neurotlon.Games.Darts.Tests
                 StringAssert.DoesNotContain("рук", text.ToLowerInvariant());
                 StringAssert.DoesNotContain("кулак", text.ToLowerInvariant());
             }
+        }
+
+        [Test]
+        public void ProgressForgetsFailuresAndRestartsTheTry()
+        {
+            var tutorial = new NeurotlonTutorial(1);
+            tutorial.Begin();
+            Read(tutorial);
+            tutorial.Update(NeurotlonTutorial.StepSeconds, false);
+            tutorial.Update(NeurotlonTutorial.StepSeconds, false);
+            Assert.IsTrue(tutorial.NeedsHelp);
+            tutorial.NoteProgress();
+            Assert.IsFalse(tutorial.NeedsHelp);
+            Assert.AreEqual(NeurotlonTutorial.StepSeconds, tutorial.TimeLeft);
         }
     }
 }

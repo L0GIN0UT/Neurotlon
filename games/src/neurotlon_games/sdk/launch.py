@@ -13,6 +13,13 @@ from neurotlon_contracts.contract import schema_problem
 
 Side = Literal["left", "right"]
 
+# поля `launch.rules` своей дисциплины; остальные игра игнорирует
+RULE_FIELDS: dict[str, tuple[str, ...]] = {
+    "pong": ("points_to_win", "sets"),
+    "darts": ("throws",),
+    "football": ("goal_balls", "element_limit_s", "single_sensor"),
+}
+
 
 class LaunchError(ValueError):
     """`launch.json` не читается или нарушает контракт."""
@@ -26,6 +33,33 @@ class Participant:
 
 
 @dataclass(frozen=True)
+class LaunchRules:
+    """Настройки правил из `launch.rules`; не переданное поле — значение по умолчанию схемы."""
+
+    points_to_win: int = 5  # понг
+    sets: int = 1  # понг
+    throws: int = 3  # дартс
+    goal_balls: int = 3  # футбол
+    element_limit_s: int = 90  # футбол
+    single_sensor: bool = False  # футбол
+
+
+DARTS_POINTS_PER_THROW = 2  # лучший бросок дартса: 2 очка
+FOOTBALL_SNAKE_POINTS = 5  # конусов в змейке
+
+
+def default_section_limit(discipline: str, rules: LaunchRules) -> int | None:
+    """Лимит очков за секцию по правилам: дартс `2 * throws`, футбол `5 + goal_balls`.
+
+    Понг не ограничен. Сама игра берёт лимит только из `launch.max_points`."""
+    if discipline == "darts":
+        return DARTS_POINTS_PER_THROW * rules.throws
+    if discipline == "football":
+        return FOOTBALL_SNAKE_POINTS + rules.goal_balls
+    return None
+
+
+@dataclass(frozen=True)
 class LaunchInfo:
     session_id: str
     discipline: str
@@ -36,11 +70,13 @@ class LaunchInfo:
     result_path: Path
     fullscreen: bool = True
     max_points: int | None = None  # лимит очков за секцию (дартс, футбол); нет у понга
+    declared_signals: tuple[str, ...] | None = None  # `launch.signals`; None: поля нет
+    rules: LaunchRules = LaunchRules()
 
     @property
     def signals(self) -> tuple[str, ...]:
-        """Сигналы моста для дисциплины: eeg+emg или emg_left+emg_right."""
-        return PROFILES[self.discipline]
+        """Сигналы моста для игры: `launch.signals`, без поля — набор дисциплины по умолчанию."""
+        return self.declared_signals or PROFILES[self.discipline]
 
     @property
     def is_pong(self) -> bool:
@@ -78,6 +114,8 @@ class LaunchInfo:
             result_path=Path(data["result_path"]),
             fullscreen=bool(data.get("fullscreen", True)),
             max_points=data.get("max_points"),
+            declared_signals=_signals(data.get("signals")),
+            rules=_rules(discipline, data.get("rules", {})),
         )
 
     @classmethod
@@ -101,6 +139,18 @@ class LaunchInfo:
 
 def _participant(raw: dict[str, Any]) -> Participant:
     return Participant(raw["code"], raw["display_name"], raw.get("side"))
+
+
+def _signals(raw: list[str] | None) -> tuple[str, ...] | None:
+    return None if raw is None else tuple(sorted(raw))  # порядок в файле не важен
+
+
+def _rules(discipline: str, raw: dict[str, Any]) -> LaunchRules:
+    values: dict[str, Any] = {k: raw[k] for k in RULE_FIELDS[discipline] if k in raw}
+    for name, value in values.items():
+        if not isinstance(value, bool):
+            values[name] = int(value)  # схема считает 5.0 целым числом
+    return LaunchRules(**values)
 
 
 def _check_participants(discipline: str, participants: tuple[Participant, ...]) -> None:

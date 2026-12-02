@@ -5,8 +5,8 @@ using UnityEngine;
 namespace Neurotlon.Games.Football
 {
     // Обо что ударился мяч: от этого зависит звук. Один материал — один звук, всегда одинаковый:
-    // ткань чехла, сетка, мишень (звон металла), штанга и перекладина (металл), земля (отскоки), мяч о мяч (как мяч о землю). У отскоков от земли меняется только громкость.
-    public enum FootballSurface { Tarp, Net, Ground, Post, Target, Ball }
+    // манекен-вратарь, сетка, земля (отскоки), мяч о мяч (как мяч о землю). У отскоков от земли меняется только громкость.
+    public enum FootballSurface { Keeper, Net, Ground, Ball }
 
     // Звуки игры. Клипы — настоящие записи (ArtSource/Audio/prepare_sounds.py), внешних файлов нет.
     public sealed class FootballSounds : MonoBehaviour
@@ -26,11 +26,9 @@ namespace Neurotlon.Games.Football
         [SerializeField] AudioClip miss;
         [SerializeField] AudioClip tick;
         [SerializeField] AudioClip end;
-        [SerializeField] AudioClip tarp;
+        [SerializeField] AudioClip keeper;      // глухой удар о щит манекена (tarp.wav)
         [SerializeField] AudioClip net;
         [SerializeField] AudioClip ground;
-        [SerializeField] AudioClip target;
-        [SerializeField] AudioClip post;
 
         public void Play(FootballEvent e)
         {
@@ -39,13 +37,9 @@ namespace Neurotlon.Games.Football
                 case FootballEventKind.ElementStarted: Play(tick); break;
                 case FootballEventKind.Touch: Play(touch); break;
                 case FootballEventKind.Kick: Play(kick); break;
-                case FootballEventKind.Landed:
-                    // у передачи и удара звук приземления зависит от материала (Impact); итог — по окончании элемента
-                    if (e.Element == FootballElement.Stop) Play(Verdict(e.Points));
-                    break;
-                case FootballEventKind.ElementFinished:
-                    if (e.Element == FootballElement.Pass || e.Element == FootballElement.Kick) StartCoroutine(PlayLater(Verdict(e.Points), VerdictDelay));
-                    break;
+                case FootballEventKind.Goal: Play(good); break;
+                case FootballEventKind.Short: Play(miss); break;               // отбитый мяч звучит ударом о манекен (Impact)
+                case FootballEventKind.ElementFinished: StartCoroutine(PlayLater(e.Points > 0 ? soft : miss, VerdictDelay)); break;
                 case FootballEventKind.GameOver: StartCoroutine(PlayLater(end, VerdictDelay + 0.6f)); break;      // после итога элемента, не поверх удара
             }
         }
@@ -56,22 +50,10 @@ namespace Neurotlon.Games.Football
         {
             switch (surface)
             {
-                case FootballSurface.Tarp: Play(tarp); break;
+                case FootballSurface.Keeper: Play(keeper); break;
                 case FootballSurface.Net: Play(net); break;
-                case FootballSurface.Post: Play(post); break;
-                case FootballSurface.Target: Play(target); break;
                 default: Play(ground, Mathf.Lerp(QuietestBounce, 1f, Mathf.Clamp01(speed / FullBounceSpeed))); break;     // земля и мяч о мяч: глухой удар
             }
-        }
-
-        public void Metronome()
-        {
-            Play(tick);
-        }
-
-        AudioClip Verdict(int points)
-        {
-            return points >= 2 ? good : (points == 1 ? soft : miss);
         }
 
         IEnumerator PlayLater(AudioClip clip, float seconds)

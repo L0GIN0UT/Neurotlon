@@ -6,7 +6,7 @@
 |---|---|---|
 | `TableTennis/build_tt.py` | Стол (размеры ITTF), сетка, ракетка, мяч, текстуры дерева; экспорт FBX | `NT_PADDLE_REF=<фото> NT_OUT=<папка> blender -b --python build_tt.py` |
 | `Arena/build_arena.py` | Турнирная арена: пол, борта с надписью «BCI SAMARA-2027» и логотипом проекта (`ArenaLogo.fbx`, текстура `Assets/Art/Pong/logo.png`, копия `web/src/station/assets/logo.png`), трибуны, толпа, рамка на стене; экспорт FBX | `NT_OUT=<папка> blender -b --python build_arena.py` |
-| `Audio/make_sounds.py` | Синтез: отскок от края, очко (тихое), золотой мяч, победа | `python -I make_sounds.py <папка>` |
+| `Audio/make_sounds.py` | Синтез: отскок от края, очко (тихое), решающий мяч, победа | `python -I make_sounds.py <папка>` |
 | `Audio/prepare_real_sounds.py` | Удар ракетки и отскок от стола из настоящих записей (ускорение, обрезка, выравнивание); нужен ffmpeg | `python -I prepare_real_sounds.py <папка Kenney> <папка>` |
 
 Результат (FBX, PNG, WAV) копируется в `Assets/Art/` и `Assets/Audio/`.
@@ -18,6 +18,6 @@
 - **Надписи на арене** — шрифт Inter (SIL Open Font License) из поставки Blender, вырезан в геометрию. Системные шрифты не используются.
 - **Толпа** — силуэты зрителей, нарисованные скриптом (`build_arena.py`), чужих изображений нет.
 - **Удар ракетки и отскок от стола** — настоящие записи из пака Kenney «Impact Sounds» (лицензия CC0, https://kenney.nl/assets/impact-sounds), `impact_generic_light_001` и `impact_wood_medium_001`: выше по тону, обрезаны и выровнены (`prepare_real_sounds.py`). Сам пак в репозиторий не входит.
-- **Остальные звуки** (отскок от края, очко, золотой мяч, победа) синтезированы скриптом.
+- **Остальные звуки** (отскок от края, очко, решающий мяч, победа) синтезированы скриптом.
 
 Интернет для сборки не нужен.

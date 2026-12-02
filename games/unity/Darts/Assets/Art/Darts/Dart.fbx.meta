@@ -12,8 +12,8 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: DT_FlightRed
-    second: {fileID: 2100000, guid: ce0d29b8caf23c54ab2b340acbd7b1c8, type: 2}
+      name: DT_FlightBlue
+    second: {fileID: 2100000, guid: 78627b8f20bab97498b8f9d7ddf1a18c, type: 2}
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule

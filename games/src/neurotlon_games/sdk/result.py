@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from neurotlon_contracts.contract import PROTOCOL, RESULT_REASON_MAX, result_problem
 
-from .launch import LaunchInfo
+from .launch import LaunchInfo, LaunchRules
 
 Reason = Literal["participant_refused", "health", "equipment", "no_show", "other"]
 
@@ -20,12 +20,22 @@ class ResultError(ValueError):
 
 
 @dataclass(frozen=True)
+class Components:
+    """Футбол: баллы элементов; их сумма равна `points`."""
+
+    snake: int
+    goal: int
+
+
+@dataclass(frozen=True)
 class ResultEntry:
     participant_code: str
     outcome: Literal["completed", "not_completed"]
     points: int | None = None
     wins: int | None = None
     reason: Reason | None = None
+    components: Components | None = None  # футбол
+    sets: tuple[tuple[int, int], ...] | None = None  # понг: (свои, соперника) по сетам
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"participant_code": self.participant_code, "outcome": self.outcome}
@@ -35,22 +45,57 @@ class ResultEntry:
             out["wins"] = self.wins
         if self.reason is not None:
             out["reason"] = self.reason
+        if self.components is not None:
+            out["components"] = asdict(self.components)
+        if self.sets is not None:
+            out["sets"] = [list(row) for row in self.sets]
         return out
 
 
-def completed(code: str, points: int, wins: int | None = None) -> ResultEntry:
+def completed(
+    code: str,
+    points: int,
+    wins: int | None = None,
+    *,
+    components: Components | None = None,
+    sets: Sequence[tuple[int, int]] | None = None,
+) -> ResultEntry:
     """Участник доиграл. `wins` только в понге: 1 у победителя, 0 у проигравшего.
+
+    Необязательные подробности: `components` (футбол) и `sets` (понг); их правила проверяет
+    `ResultWriter`.
 
     `points` — целое число (решение 28); дробное значение — `ResultError`.
     """
     if isinstance(points, bool) or not isinstance(points, (int, float)) or points != int(points):
         raise ResultError(f"points должны быть целым числом, а не {points!r}")
     points = int(points)
-    return ResultEntry(code, "completed", points=points, wins=wins)
+    return ResultEntry(
+        code,
+        "completed",
+        points=points,
+        wins=wins,
+        components=components,
+        sets=None if sets is None else tuple((own, other) for own, other in sets),
+    )
 
 
 def not_completed(code: str, reason: Reason = "equipment") -> ResultEntry:
     return ResultEntry(code, "not_completed", reason=reason)
+
+
+def goal_problem(rules: LaunchRules, entries: Sequence[Mapping[str, Any]]) -> str | None:
+    """Футбол: голов в `components.goal` не больше ударов по воротам (`rules.goal_balls`).
+
+    Схема `shared/` настроек не знает; сервер проверяет то же по настройкам дисциплины."""
+    for entry in entries:
+        parts = entry.get("components")
+        if parts is not None and parts["goal"] > rules.goal_balls:
+            code = entry["participant_code"]
+            return (
+                f"у {code} components.goal {parts['goal']:g} больше goal_balls {rules.goal_balls}"
+            )
+    return None
 
 
 class ResultWriter:
@@ -86,7 +131,7 @@ class ResultWriter:
             discipline=launch.discipline,
             codes=[p.code for p in launch.participants],
             max_points=launch.max_points,
-        )
+        ) or goal_problem(launch.rules, data["entries"])
         if problem:
             raise ResultError(problem)
         path = launch.result_path

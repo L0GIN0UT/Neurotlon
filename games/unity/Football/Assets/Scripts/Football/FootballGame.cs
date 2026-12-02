@@ -3,9 +3,9 @@ using UnityEngine;
 
 namespace Neurotlon.Games.Football
 {
-    // Футбольная полоса: четыре элемента по очереди на одном поле. Камера всегда сзади мяча. Управление: напряжение мышцы
-    // с датчиком (ЭМГ, сигнал `emg`) и сосредоточение (ЭЭГ, сигнал `eeg`). Запуск, мост, калибровку, отсчёт, паузу и результат делает
-    // NeurotlonGame; здесь правила (FootballRules), картинка, звук и экран игрока.
+    // Футбол: змейка из конусов, потом удары по воротам с манекеном-вратарём. Камера всегда сзади мяча. Управление только
+    // мышцами (ЭМГ): два датчика или запасной режим с одним. Запуск, мост, отсчёт, паузу и результат делает NeurotlonGame;
+    // здесь правила (FootballRules), картинка, звук и экран игрока.
     public sealed class FootballGame : NeurotlonGame
     {
         enum Phase { Intro, Playing, Result }
@@ -13,13 +13,14 @@ namespace Neurotlon.Games.Football
         const float IntroSeconds = 1.8f;
         const float SandboxPhaseSeconds = 0.8f;     // в песочнице обучения заставка и итог элемента короткие
         const float ResultSeconds = 1.8f;
-        const float RetryShowSeconds = 1.0f;
-        const float EndDelaySeconds = 1.2f;
+        const float RetryShowSeconds = 1.5f;
         const float CameraHeight = 1.6f;
         const float CameraBack = 2.3f;
-        const float CameraBackAimed = 1.7f;               // у цели камера стоит ближе к мячу: мишень и ворота крупнее
+        const float CameraBackAimed = 1.7f;               // у ворот камера стоит ближе к мячу: ворота крупнее
         const float CameraSmoothSeconds = 0.55f;
-        const int RingSegments = 64;
+        const float RetryNoticeHeight = 0.22f;            // над подсказкой обучения, не на ней
+        const float TrialPopupShift = 0.12f;              // в пробе надписи ниже плашки кита
+        const string PracticeLabel = "Тренировка";
 
         [Header("Объекты сцены")]
         [SerializeField] Transform ball;
@@ -27,73 +28,72 @@ namespace Neurotlon.Games.Football
         [SerializeField] Camera viewCamera;
         [SerializeField] FootballSounds sounds;
         [SerializeField] FootballNet goalNet;           // сетка ворот (прогибается от мяча)
-        [SerializeField] FootballNet stopNet;           // сетка-занавес за зоной остановки (прогибается от мяча)
-        [SerializeField] FootballTarp tarp;             // мягкий чехол ворот (прогибается от мяча)
-        [SerializeField] Material reticleMaterial;      // прозрачный материал без освещения для колец прицела
+        [SerializeField] FootballKeeper keeper;         // манекен-вратарь
 
         static readonly Color Ink = new Color(0.02f, 0.03f, 0.07f, 0.92f);
         static readonly Color Cyan = new Color(0.25f, 0.92f, 1f, 1f);
         static readonly Color Good = new Color(0.15f, 1f, 0.40f, 1f);
         static readonly Color Okay = new Color(1f, 0.56f, 0.04f, 1f);
         static readonly Color Bad = new Color(0.95f, 0.35f, 0.35f, 1f);
+        static readonly Color Idle = new Color(0.20f, 0.26f, 0.38f, 1f);
         static readonly Color PlaqueFill = new Color(0.03f, 0.06f, 0.13f, 0.90f);
         static readonly Color PlaqueEdge = new Color(0.30f, 0.88f, 1f, 1f);
         static readonly Color Cream = new Color(0.94f, 0.97f, 1f, 1f);
-        static readonly Color Gold = new Color(1f, 0.80f, 0.10f, 1f);
 
         readonly FootballTuning tuning = new FootballTuning();
-        readonly System.Random random = new System.Random();
-        readonly int[] elementPoints = { -1, -1, -1, -1 };
+        readonly int[] elementPoints = { -1, -1 };
+        readonly int[] elementMax = { 0, 0 };
         FootballRules rules;
+        SensorMode mode;
+        string[] muscleSignals;
+        IStrikeSource strikes;
         Phase phase;
         float phaseTimer;
-        float endTimer = -1f;
+        float resultTime;                                 // сколько показывается итог элемента
+        string shotText;                                  // исход последнего удара элемента: крупно перед итогом
+        bool shotGood;
+        bool outro;                                       // игра окончена, картинка доигрывается
+        GatesElement lastGates;                           // чей манекен на поле (ходит и после конца элемента)
+        float keeperIdle;                                 // сколько он ходит после конца своего элемента
+        Vector3 coast;                                    // скорость мяча после змейки
         bool worldReady;                                  // сцена и физика мяча подготовлены (один раз: для обучения и для игры)
         bool tutorialActive;                              // идёт обучение: песочница на отдельных правилах, очки в результат не идут
         bool tutorialPlay;                                // идёт попытка шага: правила песочницы работают (пока читают подсказку, стоят)
+        bool trialActive;                                 // идёт проба: свои правила по кругу
         FootballTutorial tutorial;                        // условия «шаг обучения засчитан»
-        TutorialStep[] tutorialSteps = new TutorialStep[0];
+        int tutorialProgress;                             // сколько частей шага уже сделано
         float retryTimer;                                 // показывается «Попробуйте ещё раз»: песочница стоит, потом заводится заново
-        const string PracticeLabel = "Тренировка";
         int debugScore = -1;                              // --debug-score N: показать этот счёт вместо настоящего (только подпись)
         FootballElement shown;                           // элемент, который сейчас показывается
-        float lastEmg;
-        KickTrigger kickTrigger;
-        string resultText = "";
+        Muscles muscles;
+        float lastForce;
+        string popupText = "";
+        bool popupGood;
+        float popupTimer;
         FootballElement resultElement;
-        int resultPoints;
-        int bonusShown = -1;
+        int resultPoints, resultMax;
 
         // мяч и камера
         Vector3 ballPos;
         Vector3 lastBallPos;
         Vector3 camPos, camLook;
         bool camReady;
-        Vector3 flightFrom, flightTo;
         Vector3 ballScale = Vector3.one;
         bool ballVisible = true;
         float ballScaleK = 1f;
         readonly List<SpentBall> spentBalls = new List<SpentBall>();
         Rigidbody ballProxy;                              // физическое тело мяча на змейке: толкает конусы по-настоящему
         SphereCollider ballProxyCollider;
-        float stopHitAge = -1f;                           // сколько секунд прошло с удара мяча о сетку остановки (−1 — удара не было)
-        float stopHitSpeed;
-        Vector3 stopRest;
-        bool stopNetPressed;
-        const int StopNetContact = 9001;
-        FootballDemo demo;                                // автоигрок для демонстрационных видео (--demo right|wrong)
         FootballCone[] coneBodies;                        // конусы-твёрдые тела: мяч даёт им импульс, дальше работает физика
 
-        // Пробитый мяч живёт по физике: скорость при ударе берётся из полёта, дальше гравитация, отскок от чехла или мишени,
-        // отскок от земли, качение с трением; в сетке ворот мяч быстро гаснет. На следующую попытку берётся новый мяч.
+        // Пробитый мяч живёт по физике: скорость берётся из удара, дальше гравитация, отскок от земли, качение с трением;
+        // в сетке ворот мяч быстро гаснет. На следующий удар берётся новый мяч.
         sealed class SpentBall
         {
             public Transform body;
             public Vector3 pos, vel;
             public bool entered;                       // мяч влетел в ворота через проём
             public bool resting;
-            public bool tarpHit;                       // мячу ещё предстоит удар о ткань чехла
-            public bool inContact;
             public int netMask;                         // с какими поверхностями сетки мяч сейчас в контакте (биты: задняя стенка, боковина, крыша)
             public float lastBumpTime = -1f;           // когда мяч в последний раз ударился о другой мяч (чтобы звук не стрекотал)
             public int contactId;
@@ -104,56 +104,50 @@ namespace Neurotlon.Games.Football
         const float SpentBallRestitution = 0.6f;  // упругость удара мяча о мяч
         const float GroundBounce = 0.55f;         // доля вертикальной скорости, остающаяся после отскока от земли
         const float RollingDecel = 1.5f;          // торможение катящегося мяча, м/с²
-        const float TarpStiffness = 1500f;        // жёсткость ткани (пружина), 1/с²: мяч глубже вдавливает при сильном ударе
-        const float TarpDamping = 24f;            // затухание: после отскока остаётся около трети скорости
-        const float BoardBounce = 0.34f;          // жёсткая мишень отдаёт больше
         const float NetDrag = 1.6f;               // 1/с: сопротивление воздуха и нитей, основное торможение даёт пружина сетки
         const float NetStiffness = 650f;          // пружина сетки: мяч вдавливает её и отскакивает мягко
         const float NetDamping = 11f;
-        const float NetMaxStretch = 0.30f;        // дальше этого сетка мяч не пропускает совсем               // 1/с: в сетке скорость падает быстро
+        const float NetMaxStretch = 0.30f;        // дальше этого сетка мяч не пропускает совсем
+        const float KeeperBounce = 0.35f;         // доля скорости, с которой мяч отлетает от манекена
+        const float KeeperLift = 0.4f;            // чуть вверх после удара о щит, м/с
+        const float KeeperSoundSpeed = 0.6f;      // тише этого сближения щит не стучит
+        float keeperOffset, keeperVelocity;
 
-        // кольца прицела и подсказки
-        LineRenderer zoneRing, zoneBack, aimRing, aimBack, stopRing, stopBack, beatRing, beatBack, holeRing, holeBack;
-        Transform dot, dotBack;
-        GUIStyle nameStyle, scoreStyle, labelStyle, bigStyle, midStyle, popupStyle, hintStyle;
-        float lastBeat = -1f;
-        int attemptPoints;                                // очки последней попытки для всплывающей подписи
-        int attemptNumber;
-        float attemptTimer;
+        GUIStyle nameStyle, scoreStyle, labelStyle, bigStyle, midStyle, popupStyle;
 
         // ---------- запуск ----------
 
         void Awake()
         {
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "--fps") >= 0) gameObject.AddComponent<FootballFpsMeter>();
-            string mode = ReadArg("--dribble");
-            if (mode == "throttle") tuning.Dribble = DribbleMode.Throttle;
-            else if (mode == "rhythm") tuning.Dribble = DribbleMode.Rhythm;
             int parsedScore;
             if (int.TryParse(ReadArg("--debug-score"), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out parsedScore) && parsedScore >= 0)
                 debugScore = parsedScore;
-            zoneBack = Ring("ЗонаРазбросаОбводка", 0.030f, Ink, 1);
-            zoneRing = Ring("ЗонаРазброса", 0.016f, Good, 2);
-            aimBack = Ring("ПрицелОбводка", 0.026f, Ink, 3);
-            aimRing = Ring("Прицел", 0.012f, Cyan, 4);
-            stopBack = Ring("ОстановкаОбводка", 0.07f, Ink, 1);
-            stopRing = Ring("Остановка", 0.04f, Okay, 2);
-            beatBack = Ring("ТактОбводка", 0.07f, Ink, 1);
-            beatRing = Ring("Такт", 0.04f, Cyan, 2);
-            holeBack = Ring("ЦельОбводка", 0.075f, Ink, 1);
-            holeRing = Ring("Цель", 0.045f, Gold, 2);
-            dotBack = Quad("ТочкаОбводка", DiscTexture(), Ink);
-            dot = Quad("Точка", DiscTexture(), Cyan);
-            HideAll();
+        }
+
+        // Настройки из launch.json: правила, режим датчиков и источник удара (в режиме двух удар даёт рывок любого).
+        protected override void OnLaunchLoaded()
+        {
+            tuning.Balls = Launch.FootballGoalBalls;
+            tuning.SnakeSeconds = tuning.GateSeconds = Launch.FootballElementLimitSeconds;
+            muscleSignals = Launch.Signals;
+            mode = SensorSetup.ModeFor(muscleSignals);
+            strikes = new NeurotlonBridgeStrikeSource(Bridge, tuning.StrikeOnLevel, tuning.StrikeOffLevel, muscleSignals)
+            {
+                StrikeTimeoutSeconds = tuning.StrikeTimeoutSeconds,
+            };
+        }
+
+        FootballRules NewRules(FootballTuning settings)
+        {
+            return new FootballRules(settings, Steering.Create(mode, settings), FootballRules.Order(ReadArg("--element")));
         }
 
         protected override void OnGameStart()
         {
             PrepareWorld();
-            tutorialActive = false;
-            tutorialPlay = false;
-            var real = new FootballRules(tuning, () => (float)random.NextDouble());
-            if (Launch.MaxPoints > 0) real.MaxPoints = Launch.MaxPoints;
+            var real = NewRules(tuning);
+            real.MaxPoints = Launch.MaxPoints;
             StartRules(real);
         }
 
@@ -169,66 +163,49 @@ namespace Neurotlon.Games.Football
                 for (int i = 0; i < cones.Length; i++)
                     if (cones[i] != null) coneBodies[i] = cones[i].GetComponent<FootballCone>();
             }
-            string demoMode = ReadArg("--demo");
-            if (demoMode == "right" || demoMode == "wrong") demo = new FootballDemo(demoMode == "right", tuning);
             CreateBallProxy();
         }
 
-        // Запустить правила (песочницы обучения или игры) с чистого листа: очки, надписи и физика прошлого прогона не переходят.
+        // Запустить правила (песочницы обучения, пробы или игры) с чистого листа: очки, надписи и физика прошлого прогона не переходят.
         void StartRules(FootballRules next)
         {
             rules = next;
             rules.Raised += OnRulesEvent;
             for (int i = 0; i < elementPoints.Length; i++) elementPoints[i] = -1;
-            endTimer = -1f;
-            bonusShown = -1;
-            resultText = "";
-            attemptTimer = 0f;
+            popupTimer = 0f;
+            lastForce = 0f;
+            lastGates = null;
+            ShowCones(rules.Tuning.ConeY.Length);
             EnterIntro(rules.Current.Kind);
         }
 
-        // ---------- обучение: все механики по очереди, каждая в своей песочнице; шаг 4 это проверка «попади сам» ----------
+        // ---------- обучение: все механики по очереди, каждая в своей песочнице ----------
 
         protected override string[] TutorialSteps()
         {
-            tutorial = new FootballTutorial(tuning);
-            tutorialSteps = FootballTutorial.StepsFor(tuning.Dribble);
-            var texts = new string[tutorialSteps.Length];
-            for (int i = 0; i < texts.Length; i++) texts[i] = FootballTutorial.TextFor(tutorialSteps[i], tuning.Dribble, BurstKicks);
+            tutorial = new FootballTutorial();
+            var steps = FootballTutorial.Steps;
+            var texts = new string[steps.Length];
+            for (int i = 0; i < texts.Length; i++) texts[i] = FootballTutorial.TextFor(steps[i], mode);
             return texts;
-        }
-
-        TutorialStep StepAt(int index)
-        {
-            return tutorialSteps[Mathf.Clamp(index, 0, tutorialSteps.Length - 1)];
-        }
-
-        protected override bool TutorialStepSkippable(int index)
-        {
-            return FootballTutorial.IsSkippable(StepAt(index));
-        }
-
-        protected override float TutorialStepTimeout(int index)
-        {
-            return FootballTutorial.TimeoutFor(StepAt(index));
         }
 
         // Шаг начался (первый раз или повтор после неудачи за таймаут): песочница заводится заново и ждёт. Пока подсказку читают,
         // камера доезжает, сцена видна, а правила стоят.
         protected override void OnTutorialStepStart(int index)
         {
-            BeginTutorialSandbox(StepAt(index), false);
+            BeginTutorialSandbox(FootballTutorial.Steps[index], false);
         }
 
         // Чтение закончилось или повтор: счётчики шага с нуля, правила пошли.
         protected override void OnTutorialTryStart(int index)
         {
-            tutorial.Begin(StepAt(index));
+            tutorial.Begin(FootballTutorial.Steps[index]);
             tutorialPlay = true;
         }
 
-        // Песочница шага: короткие правила на копии настроек (два конуса, одна попытка, у «попади сам» пять), мяч, конусы,
-        // пробитые мячи, чехол и сети сброшены. play: правила идут сразу (повтор) или ждут начала попытки.
+        // Песочница шага: короткие правила на копии настроек, мяч и конусы на местах. play: правила идут сразу (повтор)
+        // или ждут начала попытки.
         void BeginTutorialSandbox(TutorialStep step, bool play)
         {
             PrepareWorld();
@@ -236,24 +213,9 @@ namespace Neurotlon.Games.Football
             tutorialPlay = play;
             retryTimer = 0f;
             tutorial.Begin(step);
-            ClearSpent();
-            ResetCones();
-            var sandbox = tuning.CopyForTutorial(FootballTutorial.SandboxCones, FootballTutorial.AttemptsFor(step));
-            StartRules(new FootballRules(sandbox, () => (float)random.NextDouble(), SandboxOrder(step)));
-        }
-
-        static int[] SandboxOrder(TutorialStep step)
-        {
-            switch (step)
-            {
-                case TutorialStep.Focus:
-                case TutorialStep.Shot:
-                case TutorialStep.Hits: return new[] { 3 };
-                case TutorialStep.Gate: return new[] { 1 };
-                case TutorialStep.Slow:
-                case TutorialStep.StopZone: return new[] { 2 };
-                default: return new[] { 0 };
-            }
+            tutorialProgress = tutorial.Progress;
+            var sandbox = FootballTutorial.Sandbox(tuning, step);
+            StartRules(new FootballRules(sandbox, Steering.Create(mode, sandbox), new[] { FootballTutorial.ElementOf(step) }));
         }
 
         protected override bool OnTutorialUpdate(int index, float dt)
@@ -269,7 +231,13 @@ namespace Neurotlon.Games.Football
             }
             StepGame(dt);
             if (!tutorialPlay) return false;
-            if (!tutorial.Retry) ObserveTutorial(dt);
+            var snake = rules.Current as SnakeElement;
+            if (snake != null && phase == Phase.Playing) tutorial.ObserveBall(snake.X);
+            if (tutorial.Progress > tutorialProgress)
+            {
+                tutorialProgress = tutorial.Progress;
+                NoteTutorialProgress();                  // часть шага сделана: волонтёр пока не нужен, время попытки заново
+            }
             if (tutorial.Retry)
             {
                 retryTimer = RetryShowSeconds;
@@ -278,148 +246,173 @@ namespace Neurotlon.Games.Football
             return tutorial.Done;
         }
 
-        // Что видно в песочнице сейчас: концентрация и скорость катящегося мяча. Остальные события приходят из правил сами.
-        void ObserveTutorial(float dt)
-        {
-            if (phase != Phase.Playing) return;
-            var aimed = rules.Current as AimedElement;
-            if (aimed != null) tutorial.ObserveConcentration(aimed.Concentration, dt);
-            var stop = rules.Current as StopElement;
-            if (stop != null) tutorial.ObserveStopSpeed(stop.Speed, stop.HitNet);
-        }
-
-        // Обучение закончилось: песочницу убрать, мяч и конусы на места.
+        // Обучение закончилось: песочницу убрать.
         protected override void OnTutorialEnd()
         {
             tutorialActive = false;
             tutorialPlay = false;
             retryTimer = 0f;
             ClearSpent();
-            ResetCones();
-            HideAll();
         }
 
-        // Шкалы под подсказкой (подсказку и «Готово» рисует кит): нижняя плашка; верхняя только на шаге «попади сам».
-        // Подсказка обучения стоит слева (там свободно), чтобы не закрывать ворота, мишень и мяч.
+        // Подсказка обучения стоит слева (там свободно), чтобы не закрывать ворота и мяч.
         protected override Rect TutorialHintArea
         {
             get { return new Rect(Screen.width * 0.02f, Screen.height * 0.34f, Screen.width * 0.28f, 0f); }
         }
 
+        // вверху: внизу мяч и конус
+        protected override float VolunteerCallHeight { get { return 0.11f; } }
+
         protected override void DrawTutorial(int index)
         {
             float s = Screen.height / 1080f;
-            float w = Screen.width, h = Screen.height;
             EnsureStyles(s);
-            float plaqueW = Mathf.Min(w * 0.94f, 1180f * s);
-            float px = (w - plaqueW) * 0.5f;
-            var bottom = new Rect(px, h - 20f * s - 112f * s, plaqueW, 112f * s);
-            Plaque(bottom, s);
-            DrawBars(bottom, s);
-            if (StepAt(index) == TutorialStep.Hits) DrawHitsCounter(new Rect(px, 20f * s, plaqueW, 88f * s), s);
-            if (retryTimer > 0f)
-            {
-                DrawNotice(NeurotlonTexts.TutorialRepeat, 0.40f);
-            }
+            DrawBottom(s);
+            if (retryTimer > 0f) DrawNotice(NeurotlonTexts.TutorialRepeat, RetryNoticeHeight);
+            else if (popupTimer > 0f) DrawShotPopup(s);           // «Манекен отбил», «Мяч не докатился»: видно, что удар был
+            if (tutorial.Step == TutorialStep.Steer) DrawSteerMarks(s);
         }
 
-        // Шаг «попади сам»: в верхней плашке подпись «Попаданий: n из 2», под ней точки попыток как в игре.
-        void DrawHitsCounter(Rect top, float s)
+        // Какие стороны на шаге руления уже получились.
+        void DrawSteerMarks(float s)
         {
-            Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleCenter;
-            OutlinedLabel(top, FootballTutorial.HitsText(tutorial.Hits.Hits), nameStyle);
-            int used = tutorial.Hits.Used;
-            DrawAttemptDots(top, s, TutorialHits.MaxAttempts, used < TutorialHits.MaxAttempts ? used : -1, tutorial.Hits.ResultOf);
+            float w = Screen.width, y = Screen.height - 20f * s - 112f * s - 64f * s;
+            midStyle.alignment = TextAnchor.MiddleCenter;
+            Color keep = midStyle.normal.textColor;
+            midStyle.normal.textColor = tutorial.WentLeft ? Good : Cream;
+            OutlinedLabel(new Rect(w * 0.30f, y, w * 0.18f, 48f * s), tutorial.WentLeft ? "ВЛЕВО: есть" : "ВЛЕВО", midStyle);
+            midStyle.normal.textColor = tutorial.WentRight ? Good : Cream;
+            OutlinedLabel(new Rect(w * 0.52f, y, w * 0.18f, 48f * s), tutorial.WentRight ? "ВПРАВО: есть" : "ВПРАВО", midStyle);
+            midStyle.normal.textColor = keep;
         }
+
+        // ---------- проба: змейка и ворота по кругу, очки не идут ----------
+
+        protected override void OnTrialStart()
+        {
+            PrepareWorld();
+            trialActive = true;
+            StartRules(NewRules(tuning));
+        }
+
+        protected override void OnTrialUpdate(float dt)
+        {
+            StepGame(dt);
+        }
+
+        protected override void DrawTrial()
+        {
+            DrawGame();
+        }
+
+        protected override void OnTrialEnd()
+        {
+            trialActive = false;
+            ClearSpent();
+        }
+
+        protected override float TrialBannerHeight { get { return 0.19f; } }
+        protected override bool ShowsPracticeLabel { get { return true; } }
+
+        // ---------- ход игры ----------
 
         protected override void OnGameUpdate(float dt)
         {
             StepGame(dt);
         }
 
-        // Удар по `burst`: мост умеет событие, а игру ведёт не автоигрок.
-        bool BurstKicks { get { return demo == null && Bridge != null && Bridge.BurstSupported; } }
-
-        // Готова ли игра принять удар: идёт попытка прицельного элемента (не заставка, не подсказка, не шаг без ударов).
-        bool ReadyForKick(AimedElement aimed)
-        {
-            if (aimed == null || phase != Phase.Playing || !aimed.ReadyForKick) return false;
-            if (tutorialActive && (!tutorialPlay || tutorial.Step == TutorialStep.Focus)) return false;
-            return true;
-        }
-
-        // События `burst` только запускают удар; торможение и ведение по-прежнему идут по уровню emg.
-        void PollKick()
-        {
-            if (rules == null) return;
-            if (kickTrigger == null)
-                kickTrigger = new KickTrigger(() => BurstKicks, () => Bridge.TryTakeBurst(NeurotlonProtocol.SignalEmg), () => Bridge.DiscardBursts(NeurotlonProtocol.SignalEmg));
-            var aimed = rules.Current as AimedElement;
-            if (aimed != null) aimed.BurstMode = kickTrigger.BurstMode;
-            if (kickTrigger.Poll(ReadyForKick(aimed))) aimed.RequestKick();
-        }
-
-        // Ход игры или песочницы обучения: сигналы, фазы (заставка, игра, итог элемента), картинка.
+        // Ход игры, пробы или песочницы обучения: сигналы, фазы (заставка, игра, итог элемента), картинка.
         void StepGame(float dt)
         {
-            float? eeg = Bridge.Value(NeurotlonProtocol.SignalEeg);
-            float? emg = Bridge.Value(NeurotlonProtocol.SignalEmg);
-            if (demo != null)
-            {
-                float demoEeg, demoEmg;
-                if (phase == Phase.Playing) demo.Step(dt);                // часы автоигрока идут, только пока идут правила: иначе «расслабление» истекает ещё в заставке
-                demo.Signals(rules, out demoEeg, out demoEmg);
-                eeg = demoEeg;
-                emg = demoEmg;
-            }
-            if (emg.HasValue) lastEmg = emg.Value;
-            if (tutorialActive && tutorial.Step == TutorialStep.Focus) emg = null;      // шаг сосредоточения: ударов нет, только круг разброса
-            if (!tutorialActive) HandleKeys();
-            PollKick();
+            muscles = new Muscles(Bridge.Value(muscleSignals[0]), muscleSignals.Length > 1 ? Bridge.Value(muscleSignals[1]) : null);
+            bool running = phase == Phase.Playing && (!tutorialActive || tutorialPlay);          // пока читают подсказку, правила песочницы стоят
+            float? strike = strikes.Poll(dt, running && rules.Current.ReadyForStrike);
             phaseTimer -= dt;
-            attemptTimer -= dt;
+            popupTimer -= dt;
             switch (phase)
             {
                 case Phase.Intro:
                     if (phaseTimer <= 0f) phase = Phase.Playing;
                     break;
                 case Phase.Playing:
-                    if (!tutorialActive || tutorialPlay) rules.Step(dt, eeg, emg);          // пока читают подсказку, правила песочницы стоят
+                    if (running) rules.Step(dt, muscles, strike);
                     break;
                 case Phase.Result:
-                    if (phaseTimer <= 0f)
-                    {
-                        if (rules.Over)
-                        {
-                            // песочница кончилась, а механика не сработала (мяч упёрся в сетку и т. п.): завести заново
-                            if (tutorialActive) tutorial.MarkRetry();
-                            else if (endTimer < 0f) endTimer = EndDelaySeconds;
-                        }
-                        else EnterIntro(rules.Current.Kind);
-                    }
+                    resultTime += dt;
+                    if (phaseTimer > 0f) break;
+                    if (!rules.Over) EnterIntro(rules.Current.Kind);
+                    else if (tutorialActive) tutorial.MarkRetry();            // песочница кончилась, а механика не сработала
+                    else if (trialActive) StartRules(NewRules(tuning));
                     break;
             }
-            if (endTimer >= 0f)
-            {
-                endTimer -= dt;
-                if (endTimer <= 0f) FinishGame();
-            }
             UpdateVisuals(dt);
+            if (rules.Over && !Practice) FinishGame();             // результат пишется сразу, картинка доигрывается
+        }
+
+        // ---------- завершение: мяч долетает и успокаивается, манекен ходит, исход и итог крупно ----------
+
+        protected override float OutroSeconds { get { return tuning.OutroSeconds; } }
+
+        protected override void OnFinishedUpdate(float dt)
+        {
+            if (rules == null) return;
+            if (!outro) BeginOutro();
+            resultTime += dt;
+            popupTimer -= dt;
+            UpdateVisuals(dt);
+        }
+
+        // Конец по элементам уже показывает итог; конец по времени — посреди элемента: его тоже доиграть и подвести.
+        void BeginOutro()
+        {
+            outro = true;
+            if (phase == Phase.Result) return;
+            var gates = rules.Current as GatesElement;
+            if (gates != null) LetFlyingBallGo(gates);
+            ShowResult(rules.Current.Kind, rules.Current.Points);
+        }
+
+        void ShowResult(FootballElement element, int points)
+        {
+            resultElement = element;
+            resultPoints = points;
+            resultMax = rules.Current.MaxPoints;
+            elementPoints[(int)element] = points;
+            elementMax[(int)element] = resultMax;
+            shown = element;
+            phase = Phase.Result;
+            resultTime = 0f;
+            bool gates = element == FootballElement.Gates;
+            phaseTimer = tutorialActive ? SandboxPhaseSeconds : (gates ? tuning.OutroSeconds : ResultSeconds);
+        }
+
+        // Элемент кончился, пока мяч летел: он не исчезает, а летит дальше по физике (гол уже не засчитывается).
+        void LetFlyingBallGo(GatesElement gates)
+        {
+            if (ball == null || gates.Phase != GatesElement.PhaseKind.Flying) return;
+            Shot shot = gates.LastShot;
+            Vector3 at = FlightPoint(shot, gates.FlightProgress);
+            AddSpent(at, new Vector3(shot.Speed * 0.85f, 0f, 0f), false);
         }
 
         protected override IList<ResultEntryData> BuildResult()
         {
-            int points = rules.Score;
-            if (Launch.MaxPoints > 0) points = Mathf.Min(points, Launch.MaxPoints);
-            return new List<ResultEntryData> { NeurotlonResult.Completed(Launch.Participants[0].code, points) };
+            return new List<ResultEntryData> { rules.ResultFor(Launch.Participants[0].code) };
         }
 
         protected override bool DrawsOwnTimer { get { return true; } }
 
+        protected override string TimerText()
+        {
+            int seconds = Mathf.CeilToInt(rules != null ? rules.ElementTimeLeft(TimeLeft) : TimeLeft);
+            return (seconds / 60) + ":" + (seconds % 60).ToString("00");
+        }
+
         protected override string FinishedMessage()
         {
-            return rules == null ? base.FinishedMessage() : "Результат: " + rules.Score + " из 10";
+            if (rules == null) return base.FinishedMessage();
+            return "Змейка: " + rules.SnakePoints + "    Ворота: " + rules.GatePoints + "\nРезультат: " + rules.Score;
         }
 
         // ---------- события правил ----------
@@ -428,55 +421,51 @@ namespace Neurotlon.Games.Football
         {
             if (tutorialActive) tutorial.ObserveEvent(e);
             if (sounds != null) sounds.Play(e);
+            var gates = rules.Current as GatesElement;
             switch (e.Kind)
             {
-                case FootballEventKind.Touch:
-                    break;                                    // звук касания играет FootballSounds; конус толкает физика
                 case FootballEventKind.Kick:
-                    flightFrom = ballPos;
-                    flightTo = AimedEnd(e.Element);
+                    if (gates != null) lastForce = gates.LastShot.Force;
                     break;
-                case FootballEventKind.Landed:
-                    if (e.Element == FootballElement.Stop)
-                    {
-                        var stopping = rules.Current as StopElement;
-                        if (stopping != null && stopping.HitNet)
-                        {
-                            if (sounds != null) sounds.Impact(FootballSurface.Net, 3f);
-                            stopHitAge = 0f;
-                            stopHitSpeed = stopping.ImpactSpeed;
-                            stopRest = StartPosition(FootballElement.Stop) + Vector3.left * stopping.Distance;
-                            stopNetPressed = false;
-                        }
-                    }
-                    if (e.Element == FootballElement.Pass || e.Element == FootballElement.Kick)
-                    {
-                        var attempt = rules.Current as AimedElement;
-                        attemptPoints = e.Points;
-                        attemptNumber = attempt != null ? attempt.Attempt + 1 : 1;
-                        attemptTimer = 1.4f;
-                    }
-                    if (e.Element == FootballElement.Pass || e.Element == FootballElement.Kick) SpawnSpent(e.Element, e.Points);
+                case FootballEventKind.Goal:
+                    ShowPopup("Гол! +1", true);
+                    SetShot("ГОЛ!", true);
+                    if (gates != null) SpawnSpent(gates);
+                    break;
+                case FootballEventKind.Saved:
+                    ShowPopup("Манекен отбил", false);
+                    SetShot("МАНЕКЕН ОТБИЛ", false);
+                    if (gates != null) SpawnSpent(gates);
+                    break;
+                case FootballEventKind.Short:
+                    ShowPopup("Мяч не докатился", false);
+                    SetShot("МИМО", false);
+                    if (gates != null) SpawnSpent(gates);
                     break;
                 case FootballEventKind.ElementFinished:
-                    elementPoints[(int)e.Element] = e.Points;
-                    resultPoints = e.Points;
-                    resultText = "готово";
-                    resultElement = e.Element;
-                    phase = Phase.Result;
-                    phaseTimer = tutorialActive ? SandboxPhaseSeconds : ResultSeconds;
-                    break;
-                case FootballEventKind.GameOver:
-                    bonusShown = rules.AccuracyBonus;
+                    if (gates != null) LetFlyingBallGo(gates);
+                    ShowResult(e.Element, e.Points);
                     break;
             }
+        }
+
+        void SetShot(string text, bool good)
+        {
+            shotText = text;
+            shotGood = good;
+        }
+
+        void ShowPopup(string text, bool good)
+        {
+            popupText = text;
+            popupGood = good;
+            popupTimer = 1.4f;
         }
 
         void EnterIntro(FootballElement kind)
         {
             ClearSpent();
-            stopHitAge = -1f;
-            if (stopNet != null) stopNet.Release(StopNetContact);
+            shotText = null;
             if (kind == FootballElement.Snake) ResetCones();
             shown = kind;
             phase = Phase.Intro;
@@ -484,124 +473,61 @@ namespace Neurotlon.Games.Football
             ballPos = StartPosition(kind);
             lastBallPos = ballPos;
             if (ball != null) ball.position = ballPos;
-            if (!camReady) camPos = Vector3.zero;
-            var pose = CameraPose(kind);
-            if (!camReady) { camPos = pose.pos; camLook = pose.look; camReady = true; }
-        }
-
-        void HandleKeys()
-        {
-            if (rules == null || rules.CurrentIndex != 0) return;
-            try
+            if (!camReady)
             {
-                if (Input.GetKeyDown(KeyCode.F1)) Switch(DribbleMode.Level);
-                else if (Input.GetKeyDown(KeyCode.F2)) Switch(DribbleMode.Throttle);
-                else if (Input.GetKeyDown(KeyCode.F3)) Switch(DribbleMode.Rhythm);
+                var pose = CameraPose(kind);
+                camPos = pose.pos;
+                camLook = pose.look;
+                camReady = true;
             }
-            catch (System.InvalidOperationException) { }              // старая система ввода выключена: клавиши недоступны
-        }
-
-        void Switch(DribbleMode mode)
-        {
-            if (rules.SwitchDribble(mode)) EnterIntro(FootballElement.Snake);
         }
 
         // ---------- положения ----------
 
         static Vector3 StartPosition(FootballElement kind)
         {
-            Vector3 p;
-            switch (kind)
-            {
-                case FootballElement.Pass: p = FootballLayout.PassBall; break;
-                case FootballElement.Stop: p = FootballLayout.StopBall; break;
-                case FootballElement.Kick: p = FootballLayout.KickBall; break;
-                default: p = FootballLayout.SnakeBall; break;
-            }
+            Vector3 p = kind == FootballElement.Gates ? FootballLayout.GateBall : FootballLayout.SnakeBall;
             p.y = FootballLayout.BallRadius;
             return p;
-        }
-
-        static Vector3 Forward(FootballElement kind)
-        {
-            switch (kind)
-            {
-                case FootballElement.Pass: return Vector3.right;
-                case FootballElement.Stop: return Vector3.left;
-                default: return Vector3.forward;
-            }
         }
 
         struct Pose { public Vector3 pos, look; }
 
         Pose CameraPose(FootballElement kind)
         {
-            Vector3 f = Forward(kind);
-            Vector3 b = StartPosition(kind);
+            Vector3 start = StartPosition(kind);
             var pose = new Pose();
-            if (kind == FootballElement.Snake && rules != null && phase != Phase.Intro && rules.CurrentIndex == 0)
+            if (kind == FootballElement.Gates)
             {
-                pose.pos = new Vector3(ballPos.x * 0.35f, CameraHeight, ballPos.z - CameraBack);
-                pose.look = new Vector3(ballPos.x * 0.6f, 0.15f, ballPos.z + 3.2f);
+                pose.pos = new Vector3(start.x - CameraBackAimed, CameraHeight, start.z);
+                pose.look = new Vector3(FootballLayout.GoalMouth.x, 0.6f, FootballLayout.GoalMouth.z);
                 return pose;
             }
-            if (kind == FootballElement.Stop && phase != Phase.Intro)
-            {
-                // едет вслед за мячом (на 70 % его пути): мяч не уменьшается до точки, а удар о сетку виден крупно
-                Vector3 anchor = Vector3.Lerp(b, ballPos, 0.7f);
-                pose.pos = new Vector3(anchor.x - f.x * CameraBack, CameraHeight, anchor.z - f.z * CameraBack);
-                float lookX = Mathf.Lerp(FootballLayout.ZoneCentre.x, FootballLayout.StopNet.x, 0.5f);
-                pose.look = new Vector3(lookX, 0.2f, FootballLayout.ZoneCentre.z);
-                return pose;
-            }
-            float back = (kind == FootballElement.Pass || kind == FootballElement.Kick) ? CameraBackAimed : CameraBack;
-            pose.pos = new Vector3(b.x - f.x * back, CameraHeight, b.z - f.z * back);
-            switch (kind)
-            {
-                case FootballElement.Pass: pose.look = new Vector3(FootballLayout.GoalMouth.x, 0.6f, FootballLayout.GoalMouth.z); break;
-                case FootballElement.Stop: pose.look = new Vector3(FootballLayout.ZoneCentre.x + 1f, 0.15f, FootballLayout.ZoneCentre.z); break;
-                case FootballElement.Kick: pose.look = new Vector3(0f, 1.0f, FootballLayout.TargetBase.z); break;
-                default: pose.look = new Vector3(0f, 0.15f, FootballLayout.SnakeBall.z + 3.2f); break;
-            }
+            Vector3 at = phase == Phase.Intro ? start : ballPos;                 // змейка: камера едет за мячом
+            pose.pos = new Vector3(at.x * 0.35f, CameraHeight, at.z - CameraBack);
+            pose.look = new Vector3(at.x * 0.6f, 0.15f, at.z + 3.2f);
             return pose;
-        }
-
-        Vector3 AimedEnd(FootballElement kind)
-        {
-            var a = rules.Current as AimedElement;
-            if (a == null) return ballPos;
-            if (kind == FootballElement.Pass)
-            {
-                var g = FootballLayout.GoalMouth;
-                return new Vector3(g.x - 0.13f, Mathf.Max(FootballLayout.BallRadius, FootballLayout.GoalCentreHeight + a.HitZ), g.z - a.HitX);
-            }
-            var t = FootballLayout.TargetBase;
-            return new Vector3(a.HitX, Mathf.Max(FootballLayout.BallRadius, tuning.TargetCentreZ + a.HitZ), t.z - 0.12f);
         }
 
         // ---------- картинка ----------
 
         void UpdateVisuals(float dt)
         {
-            HideAll();
             if (rules == null || ball == null) return;
+            var current = rules.Current as GatesElement;
+            if (current != null) lastGates = current;
             ballVisible = true;
             ballScaleK = 1f;
             FootballElement kind = phase == Phase.Result ? shown : rules.Current.Kind;
             if (phase != Phase.Intro) shown = kind;
-            switch (kind)
-            {
-                case FootballElement.Snake: VisualsSnake(dt); break;
-                case FootballElement.Pass: VisualsAimed(dt, true); break;
-                case FootballElement.Stop: VisualsStop(dt); break;
-                default: VisualsAimed(dt, false); break;
-            }
+            if (kind == FootballElement.Snake) VisualsSnake(dt);
+            else VisualsGates();
+            VisualsKeeper(dt);
             Roll();
             ball.position = ballPos;
             ball.localScale = ballScale * ballScaleK;
             if (ball.gameObject.activeSelf != ballVisible) ball.gameObject.SetActive(ballVisible);
             UpdateSpent(dt);
-            if (stopHitAge >= 0f) stopHitAge += dt;
             SyncBallProxy();
             UpdateCamera(dt);
         }
@@ -609,145 +535,82 @@ namespace Neurotlon.Games.Football
         void VisualsSnake(float dt)
         {
             if (phase == Phase.Intro) { ballPos = StartPosition(FootballElement.Snake); return; }
-            var s = rules.Current as SnakeElement;
-            if (s == null) return;
-            ballPos = new Vector3(s.X, FootballLayout.BallRadius, s.Y);
-            var rhythm = s.Dribble as RhythmDribble;
-            if (rhythm != null && phase == Phase.Playing)
-            {
-                float phaseBeat = rhythm.BeatPhase;
-                if (phaseBeat < lastBeat && sounds != null) sounds.Metronome();          // такт метронома
-                lastBeat = phaseBeat;
-                float r = 0.28f + 0.55f * (1f - phaseBeat);                               // кольцо сужается к мячу к моменту такта
-                SetGroundRing(beatRing, beatBack, new Vector3(ballPos.x, 0.03f, ballPos.z), r, true);
-            }
-        }
-
-        // Мяч упёрся в сетку-занавес: вдавливает её и мягко отходит (пружина с затуханием), сетка прогибается вместе с ним.
-        void AnimateNetStop()
-        {
-            const float omega = 12f, damping = 3.5f;                  // мягкая сетка: вдавливание (около 0,25 м при ударе 3 м/с)
-            const float rollDeceleration = 1.2f;                      // м/с²: мяч откатывается от сетки по траве и тормозит
-            float pressTime = Mathf.PI / omega;                       // полупериод: пока мяч в сетке
-            float p = 0f;
-            if (stopHitAge <= pressTime)
-            {
-                p = stopHitSpeed / omega * Mathf.Exp(-damping * stopHitAge) * Mathf.Sin(omega * stopHitAge);   // > 0 — вглубь сетки
-                ballPos = stopRest + Vector3.left * p;
-            }
-            else
-            {
-                float reboundSpeed = stopHitSpeed * Mathf.Exp(-damping * pressTime);                          // упругий отскок: около 0,4 скорости удара
-                float t = Mathf.Min(stopHitAge - pressTime, reboundSpeed / rollDeceleration);
-                ballPos = stopRest + Vector3.right * (reboundSpeed * t - 0.5f * rollDeceleration * t * t);
-            }
-            ballPos.y = FootballLayout.BallRadius;
-            if (stopNet == null) return;
-            if (p > 0f) { stopNet.Press(StopNetContact, ballPos, p, Vector3.left); stopNetPressed = true; }
-            else if (stopNetPressed) { stopNet.Release(StopNetContact); stopNetPressed = false; }
-        }
-
-        void VisualsStop(float dt)
-        {
-            if (stopHitAge >= 0f && phase != Phase.Intro) { AnimateNetStop(); return; }
-            Vector3 start = StartPosition(FootballElement.Stop);
-            if (phase == Phase.Intro) { ballPos = start; return; }
-            var s = rules.Current as StopElement;
-            if (s != null && phase == Phase.Playing)
-            {
-                ballPos = start + Vector3.left * s.Distance;
-                Vector3 stop = start + Vector3.left * s.PredictedStop;
-                SetGroundRing(stopRing, stopBack, new Vector3(stop.x, 0.03f, stop.z), 0.32f, true);
-            }
-        }
-
-        void VisualsAimed(float dt, bool pass)
-        {
-            FootballElement kind = pass ? FootballElement.Pass : FootballElement.Kick;
-            if (phase == Phase.Intro) { ballPos = StartPosition(kind); return; }
             if (phase == Phase.Result)
             {
-                ballVisible = false;                                  // последний мяч уже лежит на месте
+                ballPos += coast * dt;                                           // мяч докатывается, камера едет за ним
+                coast *= Mathf.Exp(-tuning.CoastDecay * dt);
                 return;
             }
-            var a = rules.Current as AimedElement;
-            if (a == null) return;
-            // плоскость цели, лицом к игроку
-            Vector3 centre, right;
-            if (pass)
-            {
-                centre = new Vector3(FootballLayout.GoalMouth.x - 0.05f, FootballLayout.GoalCentreHeight, FootballLayout.GoalMouth.z);
-                right = new Vector3(0f, 0f, -1f);
-            }
-            else
-            {
-                centre = new Vector3(0f, tuning.TargetCentreZ, FootballLayout.TargetBase.z - 0.1f);
-                right = Vector3.right;
-            }
-            Vector3 up = Vector3.up;
-            if (a.Phase == AimedElement.PhaseKind.Flying)
-            {
-                float p = a.FlightProgress;
-                Vector3 mid = (flightFrom + flightTo) * 0.5f + Vector3.up * 0.9f;
-                ballPos = Bezier(flightFrom, mid, flightTo, p);
-                return;
-            }
-            if (a.Phase == AimedElement.PhaseKind.Settling)
-            {
-                // пробитый мяч лежит копией; в конце паузы на отметке вырастает новый
-                float t = a.SettleProgress;
-                ballPos = StartPosition(kind);
-                lastBallPos = ballPos;
-                ballVisible = t >= 0.45f;
-                ballScaleK = Mathf.SmoothStep(0.25f, 1f, Mathf.Clamp01((t - 0.45f) / 0.35f));
-                if (pass) ShowTargetHole(a, centre, right, up);
-                return;
-            }
-            ballPos = StartPosition(kind);
-            Vector3 zoneCentre = centre + right * a.CentreX + up * a.CentreZ;
-            Color zone = Color.HSVToRGB(Mathf.Lerp(0.07f, 0.40f, Mathf.Clamp01(a.Concentration)), 0.92f, 1f);
-            zoneRing.startColor = zoneRing.endColor = zone;
-            SetCircle(zoneBack, zoneCentre, right, up, a.Amplitude);
-            SetCircle(zoneRing, zoneCentre, right, up, a.Amplitude);
-            Vector3 aim = zoneCentre + right * a.AimX + up * a.AimZ;
-            SetCircle(aimBack, aim, right, up, 0.07f);
-            SetCircle(aimRing, aim, right, up, 0.07f);
-            FaceCamera(dot, aim, 0.022f);
-            FaceCamera(dotBack, aim, 0.034f);
-            zoneRing.enabled = zoneBack.enabled = aimRing.enabled = aimBack.enabled = true;
-            dot.gameObject.SetActive(true);
-            dotBack.gameObject.SetActive(true);
-            if (pass) ShowTargetHole(a, centre, right, up);
+            var s = rules.Current as SnakeElement;
+            if (s == null) return;
+            var next = new Vector3(s.X, FootballLayout.BallRadius, s.Y);
+            if (dt > 0f) coast = Vector3.ClampMagnitude((next - ballPos) / dt, 2f * tuning.ForwardSpeed);
+            ballPos = next;
         }
 
-        // Золотое кольцо вокруг отверстия, в которое надо бить; мигает, чтобы цель читалась сразу.
-        void ShowTargetHole(AimedElement a, Vector3 centre, Vector3 right, Vector3 up)
+        void VisualsGates()
         {
-            Vector3 hole = centre + right * a.CentreX + up * a.CentreZ;
-            float radius = tuning.TarpHoleRadius + 0.055f;
-            SetCircle(holeBack, hole, right, up, radius);
-            SetCircle(holeRing, hole, right, up, radius);
-            float pulse = 0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 6f);
-            holeRing.startColor = holeRing.endColor = new Color(Gold.r, Gold.g, Gold.b, pulse);
-            holeRing.enabled = holeBack.enabled = true;
+            Vector3 start = StartPosition(FootballElement.Gates);
+            if (phase == Phase.Intro) { ballPos = start; return; }
+            if (phase == Phase.Result)
+            {
+                // пробитый мяч уже живёт копией; не пробитый (кончилось время) остаётся на отметке
+                ballVisible = lastGates == null || lastGates.Phase == GatesElement.PhaseKind.Aiming;
+                ballPos = start;
+                return;
+            }
+            var g = rules.Current as GatesElement;
+            if (g == null) return;
+            ballPos = g.Phase == GatesElement.PhaseKind.Flying ? FlightPoint(g.LastShot, g.FlightProgress) : start;
+            if (g.Phase != GatesElement.PhaseKind.Settling) return;
+            // пробитый мяч лежит копией; в конце паузы на отметке вырастает новый
+            lastBallPos = ballPos;
+            ballVisible = g.SettleProgress >= 0.45f;
+            ballScaleK = Mathf.SmoothStep(0.25f, 1f, Mathf.Clamp01((g.SettleProgress - 0.45f) / 0.35f));
         }
 
-        // Отскок от трубы рамы: жёсткий металл отдаёт мяч назад, а в сторону уводит по тому, с какой стороны от оси труба задета.
-        Vector3 FrameBounce(Vector3 v, FootballTuning.FrameContact contact, float x, float z)
+        // Где мяч на доле progress полёта: прямо к середине ворот, низкой дугой; слабый удар катится и встаёт.
+        Vector3 FlightPoint(Shot shot, float progress)
         {
-            const float rigid = 0.55f;
-            float reach = tuning.FrameTubeRadius + tuning.BallRadius;
-            if (contact == FootballTuning.FrameContact.Post)
+            bool rolling = shot.Outcome == ShotOutcome.Short;
+            float travelled = shot.Distance * (rolling ? 1f - (1f - progress) * (1f - progress) : progress);
+            float lift = shot.HeightAt(rules.Tuning, travelled) - rules.Tuning.BallRadius;
+            return StartPosition(FootballElement.Gates) + new Vector3(travelled, lift, 0f);
+        }
+
+        void VisualsKeeper(float dt)
+        {
+            if (keeper == null) return;
+            if (keeper.gameObject.activeSelf != rules.Tuning.KeeperEnabled) keeper.gameObject.SetActive(rules.Tuning.KeeperEnabled);
+            float offset = 0f;
+            if (lastGates != null)
             {
-                float side = Mathf.Clamp((Mathf.Abs(x) - tuning.GoalHalfWidth) / reach, -1f, 1f) * Mathf.Sign(x);   // + наружу, − внутрь
-                return new Vector3(-Mathf.Abs(v.x) * rigid, v.y * 0.7f, -(v.z + side * 2.2f));
+                bool walking = !lastGates.Finished;
+                keeperIdle = walking ? 0f : keeperIdle + dt;
+                offset = KeeperPath.OffsetAt(lastGates.Clock + keeperIdle, rules.Tuning.EffectiveKeeperAmplitude, rules.Tuning.KeeperSpeed);
             }
-            float above = Mathf.Clamp((z - tuning.GoalHeight * 0.5f) / reach, -1f, 1f);
-            return new Vector3(-Mathf.Abs(v.x) * rigid, Mathf.Abs(v.y) * 0.4f + above * 2.2f, v.z * 0.8f);
+            keeperVelocity = dt > 0f ? Mathf.Clamp((offset - keeperOffset) / dt, -rules.Tuning.KeeperSpeed, rules.Tuning.KeeperSpeed) : 0f;
+            keeperOffset = offset;
+            keeper.SetOffset(offset);
+        }
+
+        // Щит манекена твёрдый и для лежащих, отскакивающих и выкатывающихся из ворот мячей: идущий манекен толкает их.
+        void HitKeeper(SpentBall sb)
+        {
+            if (keeper == null || !keeper.gameObject.activeSelf) return;
+            float into;
+            if (!KeeperCollision.Resolve(rules.Tuning, keeperOffset, keeperVelocity, KeeperBounce, ref sb.pos, ref sb.vel, out into)) return;
+            if (into <= 0f) return;
+            sb.resting = false;
+            if (into > KeeperSoundSpeed && Time.time - sb.lastBumpTime > 0.2f && sounds != null)
+            {
+                sounds.Impact(FootballSurface.Keeper, into);
+                sb.lastBumpTime = Time.time;
+            }
         }
 
         // Физическое тело мяча (кинематическое): идёт по траектории игры и толкает конусы, на которые наталкивается.
-        // Включено только пока идёт змейка; на других элементах мяч конусов не касается.
+        // Включено только пока идёт змейка; на воротах мяч конусов не касается.
         void CreateBallProxy()
         {
             var go = new GameObject("МячФизика");
@@ -776,67 +639,51 @@ namespace Neurotlon.Games.Football
             if (solid) ballProxy.MovePosition(ballPos);
         }
 
+        // Выставить первые count конусов (в песочницах обучения не все) на исходные места.
+        void ShowCones(int count)
+        {
+            if (cones == null) return;
+            for (int i = 0; i < cones.Length; i++)
+                if (cones[i] != null) cones[i].gameObject.SetActive(i < count);
+            ResetCones();
+        }
+
         void ResetCones()
         {
             if (coneBodies == null) return;
             foreach (var cone in coneBodies)
-                if (cone != null) cone.ResetPose();
+                if (cone != null && cone.gameObject.activeSelf) cone.ResetPose();
         }
 
-        void SpawnSpent(FootballElement kind, int points)
+        // Мяч после удара дальше живёт по физике: летит в сетку, отскакивает от манекена или лежит там, куда докатился.
+        void SpawnSpent(GatesElement gates)
         {
             if (ball == null) return;
-            // скорость в конце полёта: производная квадратичной кривой Безье
-            Vector3 mid = (flightFrom + flightTo) * 0.5f + Vector3.up * 0.9f;
-            Vector3 v = 2f * (flightTo - mid) / tuning.KickFlightSeconds;
-            float incoming = v.magnitude;
-            bool tarpHit = false;
-            if (kind == FootballElement.Pass)
+            Shot shot = gates.LastShot;
+            Vector3 at = FlightPoint(shot, 1f);
+            Vector3 v = Vector3.zero;
+            if (shot.Outcome == ShotOutcome.Goal) v = new Vector3(shot.Speed * 0.85f, 0.4f, 0f);
+            else if (shot.Outcome == ShotOutcome.Saved)
             {
-                var attempt = rules.Current as AimedElement;
-                bool through = points >= 2 || (attempt != null && points == 1 && tuning.InAnyHole(attempt.HitX, attempt.HitZ));
-                if (through) v *= 0.85f;                                               // в отверстие: летит дальше, в сетку
-                else if (points == 1)                                                  // удар в чехол
-                {
-                    v = new Vector3(v.x, v.y * 0.8f, v.z * 0.8f);                // дальше ткань действует как пружина (TarpContact)
-                    tarpHit = true;
-                    if (sounds != null) sounds.Impact(FootballSurface.Tarp, incoming);
-                }
-                else
-                {
-                    var shot = rules.Current as AimedElement;
-                    var contact = shot != null ? tuning.FrameAt(shot.HitX, shot.HitZ) : FootballTuning.FrameContact.None;
-                    if (contact == FootballTuning.FrameContact.None && AtFabric(flightTo))
-                    {
-                        // низ чехла: ниже зачётной зоны, но мяч всё равно достигает ткани у земли и отскакивает от неё, а не проходит насквозь
-                        v = new Vector3(v.x, v.y * 0.8f, v.z * 0.8f);
-                        tarpHit = true;
-                        if (sounds != null) sounds.Impact(FootballSurface.Tarp, incoming);
-                    }
-                    else if (contact == FootballTuning.FrameContact.None) v *= 0.55f;          // мимо ворот: тишина до падения
-                    else
-                    {
-                        v = FrameBounce(v, contact, shot.HitX, shot.HitZ);                         // штанга или перекладина
-                        if (sounds != null) sounds.Impact(FootballSurface.Post, incoming);
-                    }
-                }
+                // отскок по месту касания: от плоскости щита назад, от края фигуры в сторону
+                float into;
+                v = KeeperCollision.Bounce(new Vector3(shot.Speed, 0f, 0f), KeeperCollision.Normal(shot.Contact), keeperVelocity, KeeperBounce, out into)
+                    + Vector3.up * KeeperLift;
+                if (sounds != null) sounds.Impact(FootballSurface.Keeper, shot.Speed);
             }
-            else
-            {
-                if (points >= 1)                                                       // удар в мишень
-                {
-                    v = new Vector3(v.x * 0.7f, v.y * 0.45f, -Mathf.Abs(v.z) * BoardBounce);
-                    if (sounds != null) sounds.Impact(FootballSurface.Target, incoming);                          // мишень из одного материала: звук везде один
-                }
-                else v *= 0.55f;                                                       // мимо мишени
-            }
+            AddSpent(at, v, shot.Outcome == ShotOutcome.Short);
+        }
+
+        // Копия мяча, которая дальше живёт по физике.
+        void AddSpent(Vector3 at, Vector3 v, bool resting)
+        {
             var body = Instantiate(ball.gameObject).transform;
             body.name = "ПробитыйМяч";
             body.localScale = ballScale;
-            body.position = flightTo;
+            body.position = at;
             body.rotation = ball.rotation;
             body.gameObject.SetActive(true);
-            spentBalls.Add(new SpentBall { body = body, pos = flightTo, vel = v, tarpHit = tarpHit, contactId = ++contactSeq });
+            spentBalls.Add(new SpentBall { body = body, pos = at, vel = v, resting = resting, contactId = ++contactSeq });
         }
 
         void UpdateSpent(float dt)
@@ -848,6 +695,7 @@ namespace Neurotlon.Games.Football
                 float h = Mathf.Min(step, left);
                 left -= h;
                 foreach (var sb in spentBalls) if (!sb.resting) StepSpent(sb, h);
+                foreach (var sb in spentBalls) HitKeeper(sb);
                 CollideSpent();
             }
             foreach (var sb in spentBalls) sb.body.position = sb.pos;
@@ -915,49 +763,17 @@ namespace Neurotlon.Games.Football
             }
         }
 
-        // Точка p (мировая) лежит против ткани чехла: в пределах проёма по ширине и высоте.
-        bool AtFabric(Vector3 p)
-        {
-            return Mathf.Abs(p.z - FootballLayout.GoalMouth.z) <= tuning.GoalHalfWidth && p.y <= tuning.GoalHeight + FootballLayout.BallRadius;
-        }
-
-        // Мяч давит на ткань чехла: пружина с затуханием даёт мягкий отскок и вдавливание, которое видно на чехле.
-        void TarpContact(SpentBall sb, float dt)
-        {
-            var g = FootballLayout.GoalMouth;
-            float r = FootballLayout.BallRadius, front = g.x - 0.014f;
-            float depth = sb.pos.x + r - front;
-            bool onFabric = AtFabric(sb.pos);
-            if (depth > 0f && onFabric)
-            {
-                sb.inContact = true;
-                sb.vel.x += (-TarpStiffness * depth - TarpDamping * sb.vel.x) * dt;
-                float slide = Mathf.Exp(-2.5f * dt);                       // трение о ткань
-                sb.vel.y *= slide;
-                sb.vel.z *= slide;
-                if (depth > 0.30f) { sb.pos.x = front - r + 0.30f; sb.vel.x = Mathf.Min(sb.vel.x, 0f); }
-                if (tarp != null) tarp.Press(sb.contactId, sb.pos, depth);
-            }
-            else if (sb.inContact)
-            {
-                sb.inContact = false;
-                sb.tarpHit = false;
-                if (tarp != null) tarp.Release(sb.contactId);
-            }
-        }
-
         void StepSpent(SpentBall sb, float dt)
         {
             float r = FootballLayout.BallRadius;
             Vector3 before = sb.pos;
             sb.vel.y -= Gravity * dt;
             sb.pos += sb.vel * dt;
-            if (sb.tarpHit) TarpContact(sb, dt);
-            // сетка ворот: внутрь мяч попадает только через проём (под перекладиной, не задев чехол); сверху и сзади садится на сетку
+            // сетка ворот: внутрь мяч попадает только через проём (под перекладиной); сверху и сзади садится на сетку
             var g = FootballLayout.GoalMouth;
             float front = g.x - 0.014f, side = tuning.GoalHalfWidth - r;
             float lateral = Mathf.Abs(sb.pos.z - g.z);
-            if (!sb.entered && !sb.tarpHit && before.x <= front && sb.pos.x > front && lateral < side && sb.pos.y < tuning.GoalHeight - r * 0.5f)
+            if (!sb.entered && before.x <= front && sb.pos.x > front && lateral < side && sb.pos.y < tuning.GoalHeight - r * 0.5f)
             {
                 sb.entered = true;
                 if (sounds != null) sounds.Impact(FootballSurface.Net, sb.vel.magnitude);
@@ -976,7 +792,7 @@ namespace Neurotlon.Games.Football
                 float ceiling = tuning.GoalHeight - r + NetMaxStretch;
                 if (sb.pos.y > ceiling) { sb.pos.y = ceiling; sb.vel.y = Mathf.Min(sb.vel.y, 0f); }
             }
-            else if (!sb.tarpHit && lateral < tuning.GoalHalfWidth + r)
+            else if (lateral < tuning.GoalHalfWidth + r)
             {
                 // мяч снаружи: над воротами он падает на крышу сетки или на её наклонную заднюю стенку и скатывается
                 float top = tuning.NetTopHeight(sb.pos.x - front);
@@ -1030,10 +846,9 @@ namespace Neurotlon.Games.Football
             spentBalls.Clear();
         }
 
-        // Убираемый мяч мог давить на чехол и сетку ворот: отпустить их, иначе прогиб останется.
+        // Убираемый мяч мог давить на сетку ворот: отпустить её, иначе прогиб останется.
         void ReleaseContacts(SpentBall sb)
         {
-            if (tarp != null) tarp.Release(sb.contactId);
             if (goalNet == null) return;
             for (int surface = 0; surface < 3; surface++) goalNet.Release(sb.contactId * 4 + surface);
         }
@@ -1061,106 +876,14 @@ namespace Neurotlon.Games.Football
             viewCamera.transform.rotation = Quaternion.LookRotation(camLook - camPos, Vector3.up);
         }
 
-        static Vector3 Bezier(Vector3 a, Vector3 b, Vector3 c, float t)
-        {
-            float u = 1f - t;
-            return u * u * a + 2f * u * t * b + t * t * c;
-        }
-
-        void HideAll()
-        {
-            if (zoneRing == null) return;
-            zoneRing.enabled = zoneBack.enabled = aimRing.enabled = aimBack.enabled = false;
-            stopRing.enabled = stopBack.enabled = beatRing.enabled = beatBack.enabled = holeRing.enabled = holeBack.enabled = false;
-            dot.gameObject.SetActive(false);
-            dotBack.gameObject.SetActive(false);
-        }
-
-        // ---------- построение колец ----------
-
-        LineRenderer Ring(string name, float width, Color color, int order)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            var lr = go.AddComponent<LineRenderer>();
-            lr.useWorldSpace = true;
-            lr.loop = true;
-            lr.positionCount = RingSegments;
-            lr.startWidth = lr.endWidth = width;
-            lr.startColor = lr.endColor = color;
-            lr.sharedMaterial = reticleMaterial;
-            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            lr.receiveShadows = false;
-            lr.sortingOrder = order;
-            return lr;
-        }
-
-        static void SetCircle(LineRenderer lr, Vector3 centre, Vector3 right, Vector3 up, float radius)
-        {
-            for (int i = 0; i < RingSegments; i++)
-            {
-                float a = i * Mathf.PI * 2f / RingSegments;
-                lr.SetPosition(i, centre + (right * Mathf.Cos(a) + up * Mathf.Sin(a)) * radius);
-            }
-        }
-
-        void SetGroundRing(LineRenderer ring, LineRenderer back, Vector3 centre, float radius, bool on)
-        {
-            SetCircle(back, centre, Vector3.right, Vector3.forward, radius);
-            SetCircle(ring, centre, Vector3.right, Vector3.forward, radius);
-            ring.enabled = back.enabled = on;
-        }
-
-        Transform Quad(string name, Texture2D texture, Color color)
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            go.name = name;
-            go.transform.SetParent(transform, false);
-            Destroy(go.GetComponent<Collider>());
-            var material = new Material(reticleMaterial);
-            material.mainTexture = texture;
-            material.color = color;
-            var renderer = go.GetComponent<MeshRenderer>();
-            renderer.sharedMaterial = material;
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            renderer.sortingOrder = 5;
-            return go.transform;
-        }
-
-        void FaceCamera(Transform quad, Vector3 position, float radius)
-        {
-            quad.position = position;
-            if (viewCamera != null) quad.rotation = Quaternion.LookRotation(viewCamera.transform.forward, Vector3.up);
-            quad.localScale = new Vector3(radius * 2f, radius * 2f, 1f);
-        }
-
-        static Texture2D DiscTexture()
-        {
-            const int size = 64;
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true);
-            tex.wrapMode = TextureWrapMode.Clamp;
-            var pixels = new Color32[size * size];
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = (x + 0.5f) / size * 2f - 1f, dy = (y + 0.5f) / size * 2f - 1f;
-                    float d = Mathf.Sqrt(dx * dx + dy * dy);
-                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)(255f * Mathf.Clamp01((1f - d) / 0.08f)));
-                }
-            }
-            tex.SetPixels32(pixels);
-            tex.Apply();
-            return tex;
-        }
-
         // ---------- экран игрока ----------
+
+        bool Practice { get { return tutorialActive || trialActive; } }
 
         protected override void DrawGame()
         {
             float s = Screen.height / 1080f;
-            float w = Screen.width, h = Screen.height;
+            float w = Screen.width;
             EnsureStyles(s);
             float plaqueW = Mathf.Min(w * 0.94f, 1180f * s);
             float px = (w - plaqueW) * 0.5f;
@@ -1169,28 +892,25 @@ namespace Neurotlon.Games.Football
             Plaque(top, s);
             nameStyle.alignment = TextAnchor.MiddleLeft;
             OutlinedLabel(new Rect(top.x + 36f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
-            DrawPips(top, s);
-            scoreStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(FootballHud.TimerRect(top, s), TimerText(), scoreStyle);
+            DrawElementPips(top, s);
+            if (!Practice)
+            {
+                scoreStyle.alignment = TextAnchor.MiddleLeft;
+                OutlinedLabel(FootballHud.TimerRect(top, s), TimerText(), scoreStyle);
+            }
             scoreStyle.alignment = TextAnchor.MiddleRight;
             int score = debugScore >= 0 ? debugScore : (rules != null ? rules.Score : 0);          // --debug-score меняет только подпись, в результат не идёт
-            // в обучении очки не считаются (они не идут в результат): вместо счёта подпись, как в дартсе
-            string scoreText = tutorialActive ? PracticeLabel : NeurotlonHud.ScoreText(score);
+            // в пробе очки не идут в результат: вместо счёта подпись
+            string scoreText = Practice ? PracticeLabel : NeurotlonHud.ScoreText(score);
             Rect scoreRect = NeurotlonHud.RightAligned(FootballHud.ScoreRightEdge(top, s), top.y, top.height, scoreText, scoreStyle.fontSize, top.width * 0.2f);
             OutlinedLabel(scoreRect, scoreText, scoreStyle);
 
-            // шкалы внизу (без подсказок: правила показаны в обучении)
-            var bottom = new Rect(px, h - 20f * s - 112f * s, plaqueW, 112f * s);
-            Plaque(bottom, s);
-            DrawBars(bottom, s);
-
-            DrawAttempts(top, s);
+            DrawBottom(s);
+            DrawTries(top, s);
             if (phase == Phase.Intro) DrawIntro(s);
-            else
-            {
-                if (attemptTimer > 0f && phase != Phase.Result) DrawAttemptPopup(s);                // в итоге элемента отдельная надпись попытки не нужна: она бы наложилась на итог
-                if (phase == Phase.Result && !string.IsNullOrEmpty(resultText)) DrawResultPopup(s);
-            }
+            else if (phase == Phase.Result && shotText != null && resultTime < tuning.OutroShotSeconds) DrawFinalShot(s);
+            else if (phase == Phase.Result) DrawResultPopup(s);                 // надпись удара в итоге не нужна: наложилась бы на итог
+            else if (popupTimer > 0f) DrawShotPopup(s);
         }
 
         void DrawIntro(float s)
@@ -1201,46 +921,71 @@ namespace Neurotlon.Games.Football
             GUI.color = Color.white;
             bigStyle.alignment = TextAnchor.MiddleCenter;
             midStyle.alignment = TextAnchor.MiddleCenter;
-            OutlinedLabel(new Rect(0f, h * 0.32f, w, 50f * s), "ЭЛЕМЕНТ " + ((int)shown + 1) + " ИЗ 4", midStyle);
+            OutlinedLabel(new Rect(0f, h * 0.32f, w, 50f * s), "ЭЛЕМЕНТ " + (rules.CurrentIndex + 1) + " ИЗ " + elementPoints.Length, midStyle);
             OutlinedLabel(new Rect(0f, h * 0.38f, w, 100f * s), ElementName(shown).ToUpper(), bigStyle);
         }
 
-        // Под верхней плашкой: три кружка попыток у передачи и удара (цвет — очки попытки, рамка — текущая).
-        void DrawAttempts(Rect top, float s)
+        // Под верхней плашкой: кружки конусов змейки или мячей ворот (зелёный: балл, красный: нет, рамка: следующий).
+        void DrawTries(Rect top, float s)
         {
-            if (rules == null || rules.Over) return;
-            var a = rules.Current as AimedElement;
-            if (a == null || (shown != FootballElement.Pass && shown != FootballElement.Kick) || phase == Phase.Intro) return;
-            DrawAttemptDots(top, s, a.AttemptCount, a.Finished ? -1 : Mathf.Min(a.Attempt, a.AttemptCount - 1), a.AttemptResult);
-        }
-
-        // Кружки попыток под плашкой top: count штук, цвет по очкам попытки (resultOf: -1 — ещё не сделана), рамка у current (−1: нет).
-        // Те же кружки рисует шаг обучения «попади сам».
-        void DrawAttemptDots(Rect top, float s, int count, int current, System.Func<int, int> resultOf)
-        {
+            if (rules == null || rules.Over || phase != Phase.Playing) return;
+            var snake = rules.Current as SnakeElement;
+            var gates = rules.Current as GatesElement;
+            int count = rules.Current.MaxPoints;
             float size = 30f * s, gap = 14f * s;
             float total = count * size + (count - 1) * gap;
             float x0 = top.x + (top.width - total) * 0.5f, y0 = top.yMax + 10f * s;
+            bool currentMarked = false;
             for (int i = 0; i < count; i++)
             {
-                int r = resultOf(i);
-                GUI.color = i == current ? Cyan : Ink;
-                GUI.DrawTexture(new Rect(x0 + i * (size + gap) - 3f, y0 - 3f, size + 6f, size + 6f), Texture2D.whiteTexture);
-                GUI.color = r < 0 ? new Color(0.20f, 0.26f, 0.38f) : (r >= 2 ? Good : (r == 1 ? Okay : Bad));
-                GUI.DrawTexture(new Rect(x0 + i * (size + gap), y0, size, size), Texture2D.whiteTexture);
+                Color c = Idle;
+                if (snake != null)
+                {
+                    var mark = snake.MarkOf(i);
+                    if (mark != ConeMark.Pending) c = mark == ConeMark.Scored ? Good : Bad;
+                }
+                else
+                {
+                    var outcome = gates.OutcomeOf(i);
+                    if (outcome.HasValue) c = outcome.Value == ShotOutcome.Goal ? Good : Bad;
+                }
+                bool current = !currentMarked && c == Idle;
+                currentMarked |= current;
+                Pip(new Rect(x0 + i * (size + gap), y0, size, size), c, current, 3f);
             }
+        }
+
+        static void Pip(Rect area, Color fill, bool current, float border)
+        {
+            GUI.color = current ? Cyan : Ink;
+            GUI.DrawTexture(new Rect(area.x - border, area.y - border, area.width + 2f * border, area.height + 2f * border), Texture2D.whiteTexture);
+            GUI.color = fill;
+            GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = Color.white;
         }
 
-        void DrawAttemptPopup(float s)
+        void DrawShotPopup(float s)
         {
             float w = Screen.width, h = Screen.height;
             popupStyle.alignment = TextAnchor.MiddleCenter;
-            string text = "Попытка " + attemptNumber + ": " + (attemptPoints > 0 ? "+" + attemptPoints : "мимо");
             int old = popupStyle.fontSize;
             popupStyle.fontSize = Mathf.RoundToInt(58f * s);
-            popupStyle.normal.textColor = attemptPoints >= 2 ? Good : (attemptPoints == 1 ? Okay : Bad);
-            OutlinedLabel(new Rect(0f, h * 0.25f, w, 90f * s), text, popupStyle);                 // под плашкой и выше мишени: мяч и мишень ниже
+            popupStyle.normal.textColor = popupGood ? Good : Bad;
+            float shift = trialActive ? TrialPopupShift : 0f;
+            OutlinedLabel(new Rect(0f, h * (0.25f + shift), w, 90f * s), popupText, popupStyle);                 // под плашкой и выше ворот
+            popupStyle.fontSize = old;
+        }
+
+        // Исход последнего удара элемента крупно, перед итогом.
+        void DrawFinalShot(float s)
+        {
+            float w = Screen.width, h = Screen.height;
+            popupStyle.alignment = TextAnchor.MiddleCenter;
+            popupStyle.normal.textColor = shotGood ? Good : Bad;
+            int old = popupStyle.fontSize;
+            popupStyle.fontSize = Mathf.RoundToInt((shotGood ? 150f : 96f) * s);
+            float shift = trialActive ? TrialPopupShift : 0f;
+            OutlinedLabel(new Rect(0f, h * (0.17f + shift), w, 180f * s), shotText, popupStyle);
             popupStyle.fontSize = old;
         }
 
@@ -1249,62 +994,60 @@ namespace Neurotlon.Games.Football
             float w = Screen.width, h = Screen.height;
             popupStyle.alignment = TextAnchor.MiddleCenter;
             midStyle.alignment = TextAnchor.MiddleCenter;
-            Color c = resultPoints >= 2 ? Good : (resultPoints == 1 ? Okay : Bad);
-            popupStyle.normal.textColor = c;
-            // в верхней части экрана, под плашкой игрока: ниже летают мяч и мишень, надпись их не закрывает
-            OutlinedLabel(new Rect(0f, h * 0.15f, w, 50f * s), ElementName(resultElement).ToUpper(), midStyle);
-            OutlinedLabel(new Rect(0f, h * 0.19f, w, 150f * s), resultPoints > 0 ? "+" + resultPoints : "мимо", popupStyle);
+            popupStyle.normal.textColor = PointsColor(resultPoints, resultMax);
+            float shift = trialActive ? TrialPopupShift : 0f;
+            // в верхней части экрана, под плашкой игрока: ниже летает мяч, надпись его не закрывает
+            OutlinedLabel(new Rect(0f, h * (0.15f + shift), w, 50f * s), ElementName(resultElement).ToUpper(), midStyle);
+            OutlinedLabel(new Rect(0f, h * (0.19f + shift), w, 150f * s), resultPoints + " из " + resultMax, popupStyle);
         }
 
-        void DrawPips(Rect plaque, float s)
+        static Color PointsColor(int points, int max)
+        {
+            return points >= max ? Good : (points > 0 ? Okay : Bad);
+        }
+
+        // Два элемента посередине верхней плашки: цвет по набранному, рамка у текущего.
+        void DrawElementPips(Rect plaque, float s)
         {
             float size = 36f * s, gap = 16f * s;
-            float total = 4 * size + 3 * gap;
+            int count = elementPoints.Length;
+            float total = count * size + (count - 1) * gap;
             float x0 = plaque.x + (plaque.width - total) * 0.5f, y0 = plaque.y + (plaque.height - size) * 0.5f;
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < count; i++)
             {
-                int result = elementPoints[i];
-                Color c = result < 0 ? new Color(0.20f, 0.26f, 0.38f) : (result >= 2 ? Good : (result == 1 ? Okay : Bad));
-                bool current = rules != null && !rules.Over && i == (int)shown;
-                GUI.color = current ? Cyan : Ink;
-                GUI.DrawTexture(new Rect(x0 + i * (size + gap) - 4f, y0 - 4f, size + 8f, size + 8f), Texture2D.whiteTexture);
-                GUI.color = c;
-                GUI.DrawTexture(new Rect(x0 + i * (size + gap), y0, size, size), Texture2D.whiteTexture);
+                Color c = elementPoints[i] < 0 ? Idle : PointsColor(elementPoints[i], elementMax[i]);
+                Pip(new Rect(x0 + i * (size + gap), y0, size, size), c, rules != null && !rules.Over && i == (int)shown, 4f);
             }
-            GUI.color = Color.white;
         }
 
-        void DrawBars(Rect bottom, float s)
+        // Шкалы внизу (без подсказок: правила показаны в обучении).
+        void DrawBottom(float s)
         {
+            float w = Screen.width, h = Screen.height;
+            float plaqueW = Mathf.Min(w * 0.94f, 1180f * s);
+            var bottom = new Rect((w - plaqueW) * 0.5f, h - 20f * s - 112f * s, plaqueW, 112f * s);
+            Plaque(bottom, s);
             float pad = 40f * s, barW = (bottom.width - pad * 3f) * 0.5f, barH = 22f * s, y = bottom.y + 72f * s;
-            bool aimed = shown == FootballElement.Pass || shown == FootballElement.Kick;
-            float grip = tuning.GripOn;
-            string leftLabel = "МЫШЦА";
-            Color leftColor = aimed && lastEmg >= grip ? Good : Okay;
-            DrawBar(new Rect(bottom.x + pad, y, barW, barH), leftLabel, lastEmg, leftColor, aimed && !BurstKicks ? grip : -1f, s);
-            string rightLabel;
-            float rightValue = 0f;
-            if (aimed)
+            var left = new Rect(bottom.x + pad, y, barW, barH);
+            var right = new Rect(bottom.x + pad * 2f + barW, y, barW, barH);
+            float first = muscles.First ?? 0f, second = muscles.Second ?? 0f;
+            string muscle = NeurotlonTexts.SensorMuscle.ToUpper();
+            if (shown == FootballElement.Gates)
             {
-                var a = rules != null ? rules.Current as AimedElement : null;
-                rightLabel = "СОСРЕДОТОЧЕНИЕ";
-                rightValue = a != null ? a.Concentration : 0f;
+                DrawBar(left, muscle, Mathf.Max(first, second), Okay, -1f, s);
+                DrawBar(right, "СИЛА УДАРА", lastForce, lastForce >= tuning.MinForce ? Good : Bad, tuning.MinForce, s);
             }
-            else if (shown == FootballElement.Stop)
+            else if (mode == SensorMode.Two)
             {
-                var st = rules != null ? rules.Current as StopElement : null;
-                rightLabel = "СКОРОСТЬ МЯЧА";
-                rightValue = st != null ? Mathf.Clamp01(st.Speed / tuning.StopStartSpeed) : 1f;
+                DrawBar(left, NeurotlonTexts.Sensor1Left.ToUpper(), first, Okay, -1f, s);
+                DrawBar(right, NeurotlonTexts.Sensor2Right.ToUpper(), second, Cyan, -1f, s);
             }
             else
             {
-                var sn = rules != null ? rules.Current as SnakeElement : null;
-                var rh = sn != null ? sn.Dribble as RhythmDribble : null;
-                if (rh != null) { rightLabel = "КОНТРОЛЬ РИТМА"; rightValue = rh.Quality; }
-                else if (tuning.Dribble == DribbleMode.Throttle) { rightLabel = "СКОРОСТЬ"; rightValue = sn != null ? Mathf.Clamp01((sn.Dribble.Speed - tuning.ThrottleMinSpeed) / (tuning.ThrottleMaxSpeed - tuning.ThrottleMinSpeed)) : 0f; }
-                else { rightLabel = "ПОЛОЖЕНИЕ МЯЧА"; rightValue = sn != null ? Mathf.Clamp01(sn.X / (2f * tuning.LateralMax) + 0.5f) : 0.5f; }
+                var snake = rules != null ? rules.Current as SnakeElement : null;
+                DrawBar(left, muscle, first, Okay, -1f, s);
+                DrawBar(right, "ПОЛОЖЕНИЕ МЯЧА", snake != null ? snake.X / (2f * tuning.LateralMax) + 0.5f : 0.5f, Cyan, -1f, s);
             }
-            DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), rightLabel, rightValue, Cyan, -1f, s);
         }
 
         void DrawBar(Rect area, string label, float value, Color color, float threshold, float s)
@@ -1344,8 +1087,7 @@ namespace Neurotlon.Games.Football
                 bigStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
                 midStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
                 popupStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
-                hintStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
-                foreach (var st in new[] { nameStyle, scoreStyle, labelStyle, bigStyle, midStyle, hintStyle })
+                foreach (var st in new[] { nameStyle, scoreStyle, labelStyle, bigStyle, midStyle })
                     st.normal.textColor = Cream;
             }
             nameStyle.fontSize = Mathf.RoundToInt(38f * s);
@@ -1354,7 +1096,6 @@ namespace Neurotlon.Games.Football
             bigStyle.fontSize = Mathf.RoundToInt(78f * s);
             midStyle.fontSize = Mathf.RoundToInt(32f * s);
             popupStyle.fontSize = Mathf.RoundToInt(120f * s);
-            hintStyle.fontSize = Mathf.RoundToInt(27f * s);
         }
 
         // ---------- тексты ----------
@@ -1368,13 +1109,7 @@ namespace Neurotlon.Games.Football
 
         static string ElementName(FootballElement e)
         {
-            switch (e)
-            {
-                case FootballElement.Pass: return "Передача в ворота";
-                case FootballElement.Stop: return "Остановка в зоне";
-                case FootballElement.Kick: return "Удар в мишень";
-                default: return "Ведение змейкой";
-            }
+            return e == FootballElement.Gates ? "Ворота" : "Змейка";
         }
 
         static string ReadArg(string name)

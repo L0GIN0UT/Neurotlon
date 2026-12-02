@@ -2,83 +2,93 @@ using System;
 
 namespace Neurotlon.Games.Football
 {
-    public enum FootballElement { Snake, Pass, Stop, Kick }
+    public enum FootballElement { Snake, Gates }
 
-    // Три варианта ведения мяча змейкой (владелец выберет один после показа).
-    public enum DribbleMode { Level, Throttle, Rhythm }
-
-    // Все числа футбола в одном месте. Методики очков для футбола пока нет, поэтому значения по умолчанию:
-    // за элемент 0…2 (передача и удар: три попытки по 0…2, сумма 5–6 дают 2, 2–4 дают 1), , плюс до 2 очков за среднюю точность, всего не больше 10.
-    // Длины — метры в мире поля (ось Y — вдоль поля вперёд, X — вправо, Z — вверх).
+    // Все числа футбола в одном месте. Два элемента: змейка (балл за каждый конус) и ворота (балл за гол).
+    // Длины в метрах мира поля (Y вдоль поля вперёд, X вправо), скорости в м/с, время в секундах.
     public sealed class FootballTuning
     {
-        public DribbleMode Dribble = DribbleMode.Throttle;     // по умолчанию «газ и тормоз»; окончательный выбор способа за владельцем (открытый вопрос)
-        public float ElementSeconds = 60f;                 // время на один элемент
-        public float GripOn = 0.6f;                        // порог напряжения мышцы (удар/передача)
-        public float GripOff = 0.35f;                      // порог отпускания; после удара надо расслабить мышцу
+        public float SnakeSeconds = NeurotlonProtocol.FootballElementLimitDefaultSeconds;   // лимит змейки (launch.rules.element_limit_s)
+        public float GateSeconds = NeurotlonProtocol.FootballElementLimitDefaultSeconds;    // лимит ворот (оттуда же)
 
         // --- змейка ---
         public float[] ConeY = { -6.5f, -4.3f, -2.1f, 0.1f, 2.3f };       // конусы в одну линию по X = 0
         public float StartY = -10f;
         public float FinishPastLastCone = 1.6f;
-        public float PassSideOffset = 0.8f;                // на сколько обходить конус сбоку
-        public const float TutorialElementSeconds = 150f;  // в песочнице элемент не кончается по времени раньше таймаута шага (до 90 с)
-
-        // Копия для песочницы обучения: первые coneCount конусов настоящего поля, attempts попыток в прицельных элементах.
-        public FootballTuning CopyForTutorial(int coneCount, int attempts)
-        {
-            var copy = (FootballTuning)MemberwiseClone();
-            int cones = Math.Max(1, Math.Min(coneCount, ConeY.Length));
-            copy.ConeY = new float[cones];
-            Array.Copy(ConeY, copy.ConeY, cones);
-            copy.Attempts = attempts;
-            copy.ElementSeconds = Math.Max(ElementSeconds, TutorialElementSeconds);
-            return copy;
-        }
-
-        public float TouchRadius = 0.28f;                  // ближе — касание конуса
+        public float FreeTrackLength = 21f;                // длина пути без конусов (обучение рулению): дольше шага обучения
+        public float ForwardSpeed = 1.0f;                  // мяч катится вперёд с постоянной скоростью
+        public float TouchRadius = 0.28f;                  // ближе к оси конуса: конус сбит
         public float LateralMax = 1.4f;                    // край коридора по X
-        public float ForwardSpeed = 1.7f;                  // скорость вперёд (уровень и ритм)
-        public float LevelResponseSeconds = 0.18f;         // насколько быстро мяч идёт за уровнем напряжения
-        public float ThrottleMinSpeed = 0.6f;
-        public float ThrottleMaxSpeed = 3.2f;
-        public float ThrottleLagBase = 0.10f;              // запаздывание руля: база + k * скорость
-        public float ThrottleLagPerSpeed = 0.12f;
-        public float RhythmBeatSeconds = 0.75f;            // период метронома
-        public float RhythmWindowSeconds = 0.20f;          // допуск попадания в такт
-        public float RhythmStepMeters = 1.1f;              // шаг за точное касание
-        public float RhythmTapOn = 0.6f;
-        public float RhythmTapOff = 0.35f;
+        public float SteerSpeed = 1.2f;                    // два датчика: скорость в сторону при полном напряжении
+        public float SteerDeadZone = 0.10f;                // два датчика: напряжение ниже этого не рулит
+        public float SteerResponseSeconds = 0.25f;         // один датчик: насколько быстро мяч идёт за уровнем
 
-        // --- передача и удар: по три попытки ---
-        public int Attempts = 3;
-        public float AttemptPauseSeconds = 1.3f;           // пауза между попытками: мяч возвращается на отметку
-        public float BallRadius = 0.11f;
-        public float WobbleGamma = 1.0f;
-        public float EegSmoothSeconds = 0.6f;
-        public float KickFlightSeconds = 0.85f;
-        public float ResultSeconds = 1.6f;                 // сколько показывается итог элемента
+        // --- удар ---
+        public float MinForce = NeurotlonStrike.ReachForce;     // слабее: мяч не докатывается до ворот
+        public float StrikeOnLevel = NeurotlonStrike.DefaultOnLevel;     // мост без burst: рывок считается по уровню
+        public float StrikeOffLevel = NeurotlonStrike.DefaultOffLevel;
+        public float StrikeTimeoutSeconds = NeurotlonBridgeStrikeSource.DefaultStrikeTimeoutSeconds;   // сколько ждать strike
+        public float MinShotSpeed = 3.5f;                  // скорость мяча на пороге силы
+        public float MaxShotSpeed = 9f;                    // и при максимальной силе
+        public float WeakRollSeconds = 1.2f;               // сколько катится слабый удар
+        public float WeakStopGap = 0.35f;                  // слабый удар встаёт не ближе этого к манекену
+        public float ShotDistance = FootballLayout.GoalMouth.x - FootballLayout.GateBall.x - FootballLayout.GoalLineGap;
 
-        // --- передача в ворота: чехол с тремя отверстиями по диагонали ---
+        // --- завершение ---
+        public float OutroSeconds = 2.8f;                  // после ворот: крупно исход последнего удара, потом итог
+        public float OutroShotSeconds = 1.4f;              // сколько из них стоит исход удара
+        public float CoastDecay = 0.9f;                    // 1/с: как быстро успокаивается мяч после змейки
+
+        // --- ворота ---
+        public int Balls = NeurotlonProtocol.FootballGoalBallsDefault;    // launch.rules.goal_balls
+        public float AttemptPauseSeconds = 1.6f;           // пауза между ударами: мяч возвращается на отметку
+        public float BallRadius = FootballLayout.BallRadius;
         public float GoalHalfWidth = 1.2f;
         public float GoalHeight = 1.4f;
-        public float PassWobbleMax = 1.6f;                 // разброс без сосредоточения, м
-        public float PassWobbleMin = 0.10f;
-        public float TarpHoleRadius = 0.26f;               // радиус отверстия в чехле
-        // Мяч проходит сквозь отверстие, если его центр не дальше этого от центра отверстия (иначе он заденет край).
-        public float PassHoleRadius { get { return TarpHoleRadius - BallRadius; } }
-        // Три отверстия чехла по диагонали (x вправо с места игрока, z от середины проёма): верх-лево, центр, низ-право.
-        public float[] TarpHoleX = { -0.80f, 0f, 0.80f };
-        public float[] TarpHoleZ = { 0.33f, 0f, -0.33f };
-        // В какие отверстия бить по попыткам: верх-лево, низ-право, центр.
-        public int[] PassOrder = { 0, 2, 1 };
-
-        public float PassX(int attempt) { return TarpHoleX[PassOrder[Math.Min(attempt, PassOrder.Length - 1)]]; }
-        public float PassZ(int attempt) { return TarpHoleZ[PassOrder[Math.Min(attempt, PassOrder.Length - 1)]]; }
-
-        // Сетка ворот: крыша на высоте перекладины глубиной GoalDepthTop, дальше задняя стенка наклонно вниз до глубины GoalDepthBottom.
         public float GoalDepthBottom = 1.0f;
         public float GoalDepthTop = 0.55f;
+
+        // --- манекен-вратарь ---
+        public bool KeeperEnabled = true;                  // выключается только в шаге обучения «удар»
+        public float KeeperAhead = 0.4f;                   // на сколько штанга вынесена перед линией ворот
+        public float KeeperWidth = 0.72f;                  // не шире MaxKeeperShare ворот
+        public float KeeperHeight = 1.15f;
+        public float KeeperSpeed = 0.75f;
+        public float KeeperAmplitude = 0.84f;              // отклонение от середины ворот в каждую сторону
+        public const float MaxKeeperShare = 0.4f;
+
+        public const float TutorialElementSeconds = 150f;  // в песочнице обучения элемент не кончается раньше шага
+
+        public float EffectiveKeeperWidth { get { return Math.Min(KeeperWidth, MaxKeeperShare * 2f * GoalHalfWidth); } }
+
+        // Манекен не выезжает за стойки.
+        public float EffectiveKeeperAmplitude { get { return Math.Max(0f, Math.Min(KeeperAmplitude, GoalHalfWidth - EffectiveKeeperWidth * 0.5f)); } }
+
+        // Путь центра мяча от отметки до плоскости щита манекена.
+        public float KeeperPlaneDistance
+        {
+            get { return FootballLayout.GoalMouth.x - KeeperAhead - FootballLayout.GateBall.x; }
+        }
+
+        // Путь центра мяча от отметки до касания щита.
+        public float KeeperDistance
+        {
+            get { return KeeperPlaneDistance - BallRadius - KeeperShape.Thickness * 0.5f; }
+        }
+
+        // Копия для песочницы обучения: первые coneCount конусов, balls мячей, с манекеном или без.
+        public FootballTuning CopyForTutorial(int coneCount, int balls, bool keeper)
+        {
+            var copy = (FootballTuning)MemberwiseClone();
+            var cones = new float[Math.Max(0, Math.Min(coneCount, ConeY.Length))];
+            Array.Copy(ConeY, cones, cones.Length);
+            copy.ConeY = cones;
+            copy.Balls = balls;
+            copy.KeeperEnabled = keeper;
+            copy.SnakeSeconds = Math.Max(SnakeSeconds, TutorialElementSeconds);
+            copy.GateSeconds = Math.Max(GateSeconds, TutorialElementSeconds);
+            return copy;
+        }
 
         // Высота верха сетки на расстоянии depth от передней рамы (м) или −1, если это перед воротами.
         public float NetTopHeight(float depth)
@@ -95,53 +105,5 @@ namespace Neurotlon.Games.Football
             float k = Math.Max(0f, Math.Min(1f, y / GoalHeight));
             return GoalDepthBottom + (GoalDepthTop - GoalDepthBottom) * k;
         }
-
-        // Рама ворот: чехол закрывает проём почти до самой трубы, дальше мяч бьёт уже по штанге или перекладине.
-        public float TarpEdge = 0.025f;                    // ширина полосы между краем чехла и осью трубы
-        public float FrameTubeRadius = 0.038f;
-        public enum FrameContact { None, Post, Crossbar }
-
-        // Куда попал мяч (x вправо, z от середины проёма): в чехол, в штангу, в перекладину или мимо.
-        public bool OnTarp(float x, float z)
-        {
-            return Math.Abs(x) <= GoalHalfWidth - TarpEdge && Math.Abs(z) <= GoalHeight * 0.5f - TarpEdge;
-        }
-
-        public FrameContact FrameAt(float x, float z)
-        {
-            if (OnTarp(x, z)) return FrameContact.None;
-            float reach = FrameTubeRadius + BallRadius;               // центр мяча ближе этого к оси трубы — удар по трубе
-            float ax = Math.Abs(x), top = GoalHeight * 0.5f;
-            bool post = Math.Abs(ax - GoalHalfWidth) <= reach && z <= top + reach;
-            bool bar = Math.Abs(z - top) <= reach && ax <= GoalHalfWidth + reach;
-            if (post) return FrameContact.Post;
-            return bar ? FrameContact.Crossbar : FrameContact.None;
-        }
-
-        // Попадает ли точка в любое из отверстий (мяч пролетит сквозь чехол).
-        public bool InAnyHole(float x, float z)
-        {
-            for (int i = 0; i < TarpHoleX.Length; i++)
-            {
-                float dx = x - TarpHoleX[i], dz = z - TarpHoleZ[i];
-                if (dx * dx + dz * dz <= PassHoleRadius * PassHoleRadius) return true;
-            }
-            return false;
-        }
-
-        // --- остановка мяча в зоне ---
-        public float StopZoneDistance = 6.0f;              // от точки удара до центра зоны вдоль движения
-        public float StopZoneHalf = 1.3f;                  // половина стороны зоны
-        public float StopStartSpeed = 4.5f;
-        public float StopNetDistance = FootballLayout.StopNetDistance;   // за зоной стоит сетка: мяч, докатившись до неё, останавливается
-        public float StopFriction = 0.5f;                  // собственное торможение мяча, м/с²
-        public float StopBrakeGain = 4.0f;                 // торможение при полном напряжении, м/с²
-
-        // --- удар в круглую мишень ⌀ 1,6 м: жёлтое и красное — 2 очка, остальные кольца — 1, мимо — 0 ---
-        public float TargetRadius = 0.8f;
-        public float TargetInnerRadius = 0.304f;
-        public float TargetCentreZ = 1.25f;
-        public float KickWobbleMax = 1.7f;
-        public float KickWobbleMin = 0.12f;
     }
 }

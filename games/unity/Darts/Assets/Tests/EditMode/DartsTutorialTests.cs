@@ -1,3 +1,4 @@
+using System;
 using NUnit.Framework;
 
 namespace Neurotlon.Games.Darts.Tests
@@ -14,147 +15,32 @@ namespace Neurotlon.Games.Darts.Tests
             return result;
         }
 
+        static DartsRules Practice()
+        {
+            var random = new Random(1);
+            return new DartsRules(new DartsTuning(), () => (float)random.NextDouble(), true);
+        }
+
+        static void Fly(DartsRules rules)
+        {
+            for (float time = 0f; time < 5f && rules.Phase == DartsPhase.Flying; time += Dt) rules.Step(Dt, 0.5f);
+        }
+
+        // Бросок на тренировочных правилах до приземления.
+        static void ThrowAndLand(DartsRules rules, float force)
+        {
+            for (float time = 0f; time < 5f && !rules.ReadyToThrow; time += Dt) rules.Step(Dt, 0.5f);
+            Assert.IsTrue(rules.Throw(force));
+            Fly(rules);
+        }
+
         [Test]
-        public void StepsGoInOrderFocusThrowThenAim()
+        public void OneStepPerMechanicFocusThrowThenStrong()
         {
             Assert.AreEqual(0, DartsTutorial.FocusStep);
             Assert.AreEqual(1, DartsTutorial.ThrowStep);
-            Assert.AreEqual(2, DartsTutorial.AimStep);
+            Assert.AreEqual(2, DartsTutorial.StrongStep);
             Assert.AreEqual(3, DartsTutorial.StepCount);
-        }
-
-        static void Land(DartsTutorial t, int points)
-        {
-            t.NoteEvent(new DartsEvent(DartsEventKind.Hit, points));
-        }
-
-        [Test]
-        public void AimStepIsDoneByTwoHits()
-        {
-            var t = new DartsTutorial();
-            Land(t, 1);
-            Assert.IsFalse(t.Update(DartsTutorial.AimStep, Dt, 0f));
-            Land(t, 2);
-            Assert.IsTrue(t.Update(DartsTutorial.AimStep, Dt, 0f));
-        }
-
-        [Test]
-        public void AimStepIgnoresMisses()
-        {
-            var t = new DartsTutorial();
-            Land(t, 0);
-            Land(t, 0);
-            Land(t, 0);
-            Assert.AreEqual(0, t.Counter.Hits);
-            Assert.IsFalse(t.Update(DartsTutorial.AimStep, Dt, 0f));
-        }
-
-        [Test]
-        public void AimStepIsNotDoneByAThrowEventAlone()
-        {
-            var t = new DartsTutorial();
-            t.NoteEvent(new DartsEvent(DartsEventKind.Throw, 0));
-            Assert.IsFalse(t.Update(DartsTutorial.AimStep, Dt, 1f));
-        }
-
-        [Test]
-        public void ResetClearsTheAimCounter()
-        {
-            var t = new DartsTutorial();
-            Land(t, 2);
-            Land(t, 0);
-            t.Reset();
-            Assert.AreEqual(0, t.Counter.Hits);
-            Assert.IsFalse(t.Update(DartsTutorial.AimStep, Dt, 0f));
-        }
-
-        [Test]
-        public void CounterCheckpointIsTwoHitsOutOfFiveThrows()
-        {
-            Assert.AreEqual(2, DartsHitCounter.Needed);
-            Assert.AreEqual(5, DartsHitCounter.Throws);
-            var c = new DartsHitCounter();
-            c.NoteThrow(1);
-            Assert.IsFalse(c.Passed);
-            c.NoteThrow(2);
-            Assert.IsTrue(c.Passed, "два попадания засчитывают шаг");
-            Assert.AreEqual(2, c.Hits);
-        }
-
-        [Test]
-        public void AMissIsAThrowButNotAHit()
-        {
-            var c = new DartsHitCounter();
-            c.NoteThrow(0);
-            Assert.AreEqual(0, c.Hits);
-            Assert.AreEqual(1, c.Thrown, "промах тратит бросок");
-        }
-
-        [Test]
-        public void FiveThrowsWithoutTwoHitsMustRestart()
-        {
-            var c = new DartsHitCounter();
-            c.NoteThrow(2);
-            for (int i = 0; i < 4; i++) c.NoteThrow(0);
-            Assert.IsTrue(c.MustRestart);
-            Assert.IsFalse(c.Passed);
-            c.NoteThrow(2);
-            Assert.AreEqual(1, c.Hits, "после пятого броска новые не учитываются");
-        }
-
-        [Test]
-        public void TheSecondHitOnTheFifthThrowStillPasses()
-        {
-            var c = new DartsHitCounter();
-            for (int i = 0; i < 3; i++) c.NoteThrow(0);
-            c.NoteThrow(2);
-            c.NoteThrow(1);
-            Assert.IsTrue(c.Passed);
-            Assert.IsFalse(c.MustRestart, "второе попадание на пятом броске засчитывает шаг, перезапуска нет");
-        }
-
-        [Test]
-        public void CounterStopsCountingOncePassed()
-        {
-            var c = new DartsHitCounter();
-            c.NoteThrow(2);
-            c.NoteThrow(2);
-            c.NoteThrow(1);
-            Assert.AreEqual(2, c.Hits);
-            Assert.AreEqual(2, c.Thrown);
-        }
-
-        [Test]
-        public void CounterResetStartsOver()
-        {
-            var c = new DartsHitCounter();
-            c.NoteThrow(2);
-            c.NoteThrow(0);
-            c.Reset();
-            Assert.AreEqual(0, c.Hits);
-            Assert.AreEqual(0, c.Thrown);
-            Assert.IsFalse(c.Passed);
-            Assert.IsFalse(c.MustRestart);
-        }
-
-        [Test]
-        public void CounterLabelShowsHitsOfTwo()
-        {
-            Assert.AreEqual("Попаданий: 0 из 2", DartsHitCounter.Label(0));
-            Assert.AreEqual("Попаданий: 1 из 2", DartsHitCounter.Label(1));
-        }
-
-        [Test]
-        public void CounterUsesTheSameRingsAsScoring()
-        {
-            var tuning = new DartsTuning();
-            var c = new DartsHitCounter();
-            c.NoteThrow(DartsRules.PointsFor(tuning, 0f, 0f));
-            c.NoteThrow(DartsRules.PointsFor(tuning, tuning.OnePointRadius - 0.001f, 0f));
-            Assert.IsTrue(c.Passed);
-            var miss = new DartsHitCounter();
-            miss.NoteThrow(DartsRules.PointsFor(tuning, tuning.OnePointRadius + 0.001f, 0f));
-            Assert.AreEqual(0, miss.Hits);
         }
 
         [Test]
@@ -200,20 +86,36 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void ThrowIsDoneByTheThrowEvent()
+        public void AnyThrowCompletesTheThrowStep()
         {
             var t = new DartsTutorial();
-            t.NoteEvent(new DartsEvent(DartsEventKind.Throw, 0));
+            var rules = Practice();
+            rules.Raised += t.NoteEvent;
+            Assert.IsTrue(rules.Throw(0.1f));
             Assert.IsTrue(t.Update(DartsTutorial.ThrowStep, Dt, 0f));
         }
 
         [Test]
-        public void HitAndGameOverEventsDoNotCountAsAThrow()
+        public void WeakThrowsDoNotCompleteTheStrongStep()
         {
             var t = new DartsTutorial();
-            t.NoteEvent(new DartsEvent(DartsEventKind.Hit, 2));
-            t.NoteEvent(new DartsEvent(DartsEventKind.GameOver, 5));
-            Assert.IsFalse(t.Update(DartsTutorial.ThrowStep, Dt, 0f));
+            var rules = Practice();
+            rules.Raised += t.NoteEvent;
+            ThrowAndLand(rules, 0.1f);
+            ThrowAndLand(rules, 0.2f);
+            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, Dt, 1f));
+        }
+
+        [Test]
+        public void AStrongThrowCompletesTheStrongStepWhenItLands()
+        {
+            var t = new DartsTutorial();
+            var rules = Practice();
+            rules.Raised += t.NoteEvent;
+            Assert.IsTrue(rules.Throw(0.9f));
+            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, Dt, 0f), "дротик ещё летит");
+            Fly(rules);
+            Assert.IsTrue(t.Update(DartsTutorial.StrongStep, Dt, 0f));
         }
 
         [Test]
@@ -221,36 +123,12 @@ namespace Neurotlon.Games.Darts.Tests
         {
             var t = new DartsTutorial();
             t.NoteEvent(new DartsEvent(DartsEventKind.Throw, 0));
+            t.NoteEvent(new DartsEvent(DartsEventKind.Hit, 2));
             t.Update(DartsTutorial.ThrowStep, Dt, 0f);
             t.Reset();
             Assert.IsFalse(t.Done);
             Assert.IsFalse(t.Update(DartsTutorial.ThrowStep, Dt, 0f));
-        }
-
-        [Test]
-        public void RealRulesRaiseThrowEventThatCompletesTheStep()
-        {
-            var rules = new DartsRules(new DartsTuning { Throws = 99 }, () => 0.3f);
-            var t = new DartsTutorial();
-            rules.Raised += t.NoteEvent;
-            for (float time = 0f; time < 0.2f; time += Dt) rules.Step(Dt, 0.5f, 0.0f);        // мышца расслаблена
-            Assert.IsFalse(t.Update(DartsTutorial.ThrowStep, Dt, 0f));
-            for (float time = 0f; time < 1f && !t.Done; time += Dt)
-            {
-                rules.Step(Dt, 0.5f, 0.9f);
-                t.Update(DartsTutorial.ThrowStep, Dt, 0f);
-            }
-            Assert.IsTrue(t.Done);
-        }
-
-        [Test]
-        public void FocusStepWithoutMuscleSignalNeverThrows()
-        {
-            var rules = new DartsRules(new DartsTuning { Throws = 99 }, () => 0.3f);
-            int throws = 0;
-            rules.Raised += e => { if (e.Kind == DartsEventKind.Throw) throws++; };
-            for (float time = 0f; time < 5f; time += Dt) rules.Step(Dt, 1f, null);
-            Assert.AreEqual(0, throws);
+            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, Dt, 0f));
         }
 
         [Test]

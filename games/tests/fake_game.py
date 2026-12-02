@@ -15,9 +15,13 @@ from neurotlon_games.stub import build_result, connect_bridge, write_atomic
 CALIBRATION_AWARE = ("strict", "strict-hang", "calibrates")
 
 
+def signals_of(launch: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(launch.get("signals") or PROFILES[launch["discipline"]])
+
+
 def open_bridge(launch: dict[str, Any], wait_s: float = 5.0) -> BridgeClient:
     """Подключиться к мосту и дождаться `hello` (состояния всех сигналов игры)."""
-    names = PROFILES[launch["discipline"]]
+    names = signals_of(launch)
     client = BridgeClient(launch["bridge"]["host"], launch["bridge"]["port"])
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
@@ -27,13 +31,13 @@ def open_bridge(launch: dict[str, Any], wait_s: float = 5.0) -> BridgeClient:
     return client
 
 
-def uncalibrated(client: BridgeClient, discipline: str) -> bool:
+def uncalibrated(client: BridgeClient, launch: dict[str, Any]) -> bool:
     """Мост объявил `calibration_state`, а сигнал не откалиброван и не эмулируется."""
     if "calibration_state" not in client.features:
         return False
     return any(
         not client.calibrated(n) and client.sensor_state(n) != "emulated"
-        for n in PROFILES[discipline]
+        for n in signals_of(launch)
     )
 
 
@@ -42,6 +46,7 @@ def main() -> int:
     parser.add_argument("--launch", type=Path, required=True)
     parser.add_argument("--mode", default="ok")
     parser.add_argument("--no-bridge", action="store_true")
+    parser.add_argument("--tutorial-read-seconds", type=float)  # проверка дописывает всегда
     args = parser.parse_args()
     launch: dict[str, Any] = json.loads(args.launch.read_text(encoding="utf-8"))
     result = build_result(launch, random.Random(1), abort=False)
@@ -53,7 +58,7 @@ def main() -> int:
                 first = "emg_left" if launch["discipline"] == "pong" else "emg"
                 client.calibrate(first, "cycle")
                 time.sleep(0.3)
-            elif uncalibrated(client, launch["discipline"]):
+            elif uncalibrated(client, launch):
                 if args.mode == "strict-hang":
                     time.sleep(300)
                 reason = "датчики не откалиброваны: пройдите калибровку в лаунчере"

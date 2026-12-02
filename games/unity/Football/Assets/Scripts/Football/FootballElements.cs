@@ -2,13 +2,13 @@ using System;
 
 namespace Neurotlon.Games.Football
 {
-    public enum FootballEventKind { ElementStarted, Touch, Kick, Landed, ElementFinished, GameOver }
+    public enum FootballEventKind { ElementStarted, Touch, Kick, Goal, Saved, Short, ElementFinished, GameOver }
 
     public struct FootballEvent
     {
         public readonly FootballEventKind Kind;
         public readonly FootballElement Element;
-        public readonly int Points;
+        public readonly int Points;                 // у Touch это номер конуса
 
         public FootballEvent(FootballEventKind kind, FootballElement element, int points)
         {
@@ -18,58 +18,51 @@ namespace Neurotlon.Games.Football
         }
     }
 
-    // Один элемент полосы. Правила чистые: без Unity, без сцены.
+    // Один элемент футбола. Правила чистые: без сцены.
     public interface IElement
     {
         FootballElement Kind { get; }
         bool Finished { get; }
-        int Points { get; }                 // 0…2, определён после окончания
-        float Accuracy { get; }             // 0…1, определён после окончания
+        int Points { get; }                 // набрано сейчас
+        int MaxPoints { get; }
         float TimeLeft { get; }
-        void Step(float dt, float? eeg, float? emg);
+        bool ReadyForStrike { get; }        // элемент ждёт удара
+        void Step(float dt, Muscles muscles, float? strike);
         event Action<FootballEvent> Raised;
     }
 
     public abstract class ElementBase : IElement
     {
         protected readonly FootballTuning T;
-        float timeLeft;
 
         public abstract FootballElement Kind { get; }
-        public bool Finished { get; protected set; }
-        public int Points { get; protected set; }
-        public float Accuracy { get; protected set; }
-        public float TimeLeft { get { return timeLeft; } }
+        public abstract int Points { get; }
+        public abstract int MaxPoints { get; }
+        public virtual bool ReadyForStrike { get { return false; } }
+        public bool Finished { get; private set; }
+        public float TimeLeft { get; private set; }
         public event Action<FootballEvent> Raised;
 
-        protected ElementBase(FootballTuning t)
+        protected ElementBase(FootballTuning t, float seconds)
         {
             T = t;
-            timeLeft = t.ElementSeconds;
+            TimeLeft = seconds;
         }
 
-        public void Step(float dt, float? eeg, float? emg)
+        public void Step(float dt, Muscles muscles, float? strike)
         {
             if (Finished) return;
-            timeLeft -= dt;
-            Update(dt, eeg, emg);
-            if (!Finished && timeLeft <= 0f) TimeUp();
+            TimeLeft = Math.Max(0f, TimeLeft - dt);
+            Update(dt, muscles, strike);
+            if (!Finished && TimeLeft <= 0f) Finish();                 // несделанное даёт 0
         }
 
-        protected abstract void Update(float dt, float? eeg, float? emg);
+        protected abstract void Update(float dt, Muscles muscles, float? strike);
 
-        // Время вышло: по умолчанию элемент не выполнен.
-        protected virtual void TimeUp()
-        {
-            Finish(0, 0f);
-        }
-
-        protected void Finish(int points, float accuracy)
+        protected void Finish()
         {
             Finished = true;
-            Points = points;
-            Accuracy = accuracy < 0f ? 0f : (accuracy > 1f ? 1f : accuracy);
-            Raise(FootballEventKind.ElementFinished, points);
+            Raise(FootballEventKind.ElementFinished, Points);
         }
 
         protected void Raise(FootballEventKind kind, int points)
@@ -79,299 +72,248 @@ namespace Neurotlon.Games.Football
         }
     }
 
-    // Ведение змейкой: пройти конусы, не задев их. Вариант управления задаётся в FootballTuning.Dribble.
+    public enum ConeMark { Pending, Scored, Lost }
+
+    // Змейка: мяч катится вперёд, мышцы рулят. Балл за конус, который не сбит и обойдён с нужной стороны: первый с любой,
+    // каждый следующий со стороны, противоположной фактической стороне предыдущего.
     public sealed class SnakeElement : ElementBase
     {
-        readonly IDribble dribble;
-        readonly bool[] touched;
-        public override FootballElement Kind { get { return FootballElement.Snake; } }
-        public IDribble Dribble { get { return dribble; } }
-        public int Touches { get; private set; }
-        public float FinishY { get { return T.ConeY[T.ConeY.Length - 1] + T.FinishPastLastCone; } }
-        public float X { get { return dribble.X; } }
-        public float Y { get { return dribble.Y; } }
-
-        public SnakeElement(FootballTuning t) : base(t)
+        struct Cone
         {
-            dribble = DribbleFactory.Create(t);
-            touched = new bool[t.ConeY.Length];
+            public bool knocked, passed, rightSide;
+            public int side;                // −1 слева, +1 справа, 0 не определена
         }
 
-        protected override void Update(float dt, float? eeg, float? emg)
+        readonly ISteering steering;
+        readonly Cone[] cones;
+
+        public override FootballElement Kind { get { return FootballElement.Snake; } }
+        public float X { get; private set; }
+        public float Y { get; private set; }
+        public override int MaxPoints { get { return cones.Length; } }
+
+        public float FinishY
         {
-            dribble.Step(dt, emg);
-            for (int i = 0; i < touched.Length; i++)
+            get { return cones.Length > 0 ? T.ConeY[cones.Length - 1] + T.FinishPastLastCone : T.StartY + T.FreeTrackLength; }
+        }
+
+        public SnakeElement(FootballTuning t, ISteering steering) : base(t, t.SnakeSeconds)
+        {
+            this.steering = steering;
+            cones = new Cone[t.ConeY.Length];
+            Y = t.StartY;
+        }
+
+        public ConeMark MarkOf(int i)
+        {
+            if (cones[i].knocked) return ConeMark.Lost;
+            if (!cones[i].passed) return ConeMark.Pending;
+            return cones[i].rightSide ? ConeMark.Scored : ConeMark.Lost;
+        }
+
+        public override int Points
+        {
+            get
             {
-                if (touched[i]) continue;
-                float dy = dribble.Y - T.ConeY[i];
-                if (Math.Abs(dy) < T.TouchRadius && Math.Abs(dribble.X) < T.TouchRadius)
+                int sum = 0;
+                for (int i = 0; i < cones.Length; i++) if (MarkOf(i) == ConeMark.Scored) sum++;
+                return sum;
+            }
+        }
+
+        protected override void Update(float dt, Muscles muscles, float? strike)
+        {
+            float fromX = X, fromY = Y;
+            X = Math.Max(-T.LateralMax, Math.Min(T.LateralMax, steering.Step(X, dt, muscles)));
+            Y += T.ForwardSpeed * dt;
+            for (int i = 0; i < cones.Length; i++)
+            {
+                float coneY = T.ConeY[i];
+                if (!cones[i].passed && fromY < coneY && Y >= coneY) Pass(i, fromX + (X - fromX) * (coneY - fromY) / (Y - fromY));
+                if (!cones[i].knocked && SegmentDistance(fromX, fromY, X, Y, 0f, coneY) < T.TouchRadius)
                 {
-                    touched[i] = true;
-                    Touches++;
-                    Raise(FootballEventKind.Touch, i);                          // Points у Touch — номер конуса
+                    cones[i].knocked = true;
+                    Raise(FootballEventKind.Touch, i);
                 }
             }
-            if (dribble.Y >= FinishY)
-            {
-                int points = Touches <= 1 ? 2 : 1;
-                Finish(points, 1f - (float)Touches / touched.Length);
-            }
+            if (Y >= FinishY) Finish();
+        }
+
+        // Мяч поравнялся с конусом в точке x. Сторона сбитого конуса тоже считается стороной обхода.
+        void Pass(int i, float x)
+        {
+            int required = i > 0 ? -cones[i - 1].side : 0;
+            int side = Math.Sign(x);
+            cones[i].passed = true;
+            cones[i].rightSide = required == 0 || side == required;
+            cones[i].side = side != 0 ? side : required;
+        }
+
+        static float SegmentDistance(float ax, float ay, float bx, float by, float px, float py)
+        {
+            float dx = bx - ax, dy = by - ay;
+            float length = dx * dx + dy * dy;
+            float k = length > 0f ? Math.Max(0f, Math.Min(1f, ((px - ax) * dx + (py - ay) * dy) / length)) : 0f;
+            float x = ax + dx * k - px, y = ay + dy * k - py;
+            return (float)Math.Sqrt(x * x + y * y);
         }
     }
 
-    // Общая часть «прицельных» элементов (передача и удар): три попытки подряд. Прицел гуляет по цели, бросок — напряжение мышцы.
-    // Очки элемента из суммы попыток (каждая 0…2): 5–6 → 2, 2–4 → 1, меньше → 0.
-    public abstract class AimedElement : ElementBase
+    // Манекен ходит по штанге равномерно: из середины вправо, до края, обратно до другого края и так далее.
+    public static class KeeperPath
     {
-        readonly AimWobble aim;
-        readonly int[] attemptPoints;
-        readonly float[] attemptAccuracy;
-        float flightLeft;
-        float pauseLeft;
-        bool armed;
-        bool kickRequested;
+        // Отклонение от середины ворот (вправо с места игрока) через seconds после начала.
+        public static float OffsetAt(float seconds, float amplitude, float speed)
+        {
+            if (amplitude <= 0f) return 0f;
+            float s = (speed * seconds + amplitude) % (4f * amplitude);
+            return s < 2f * amplitude ? s - amplitude : 3f * amplitude - s;
+        }
+    }
+
+    public enum ShotOutcome { Goal, Saved, Short }
+
+    // Что будет с ударом: известно сразу, потому что манекен ходит равномерно. Мяч проводится по всей траектории мимо
+    // силуэта щита мелкими шагами: гол только если он нигде не коснулся фигуры.
+    public struct Shot
+    {
+        public float Force;
+        public float Power;             // сила сверх порога, 0…1
+        public float Speed;             // м/с
+        public float Distance;          // докуда долетит мяч от отметки, м
+        public float Duration;          // с
+        public ShotOutcome Outcome;
+        public KeeperContact Contact;   // чем мяч коснулся щита (только Saved)
+
+        const float SweepStep = 0.004f;     // шаг проверки вдоль полёта, м: много меньше мяча и толщины щита с ним
+
+        // Высота центра мяча на пути travelled от отметки: низкая дуга, слабый удар катится.
+        public float HeightAt(FootballTuning t, float travelled)
+        {
+            if (Outcome == ShotOutcome.Short) return t.BallRadius;
+            return t.BallRadius + (0.1f + 0.35f * Power) * (float)Math.Sin(Math.PI * travelled / t.ShotDistance);
+        }
+
+        // clock: секунды хода манекена в момент удара.
+        public static Shot Plan(FootballTuning t, float force, float clock)
+        {
+            return Plan(t, force, seconds => KeeperPath.OffsetAt(clock + seconds, t.EffectiveKeeperAmplitude, t.KeeperSpeed));
+        }
+
+        // keeperAt(секунды от удара): отклонение манекена от середины ворот (вправо с места игрока).
+        public static Shot Plan(FootballTuning t, float force, Func<float, float> keeperAt)
+        {
+            var shot = new Shot { Force = force };
+            if (!NeurotlonStrike.Reaches(force, t.MinForce))
+            {
+                float share = t.MinForce > 0f ? Math.Max(0f, force) / t.MinForce : 0f;
+                shot.Distance = Math.Max(0.2f, share * (t.KeeperDistance - t.WeakStopGap));
+                shot.Duration = t.WeakRollSeconds;
+                shot.Speed = 2f * shot.Distance / shot.Duration;
+                shot.Outcome = ShotOutcome.Short;
+                return shot;
+            }
+            shot.Power = NeurotlonStrike.Power01(force, t.MinForce);
+            shot.Speed = t.MinShotSpeed + (t.MaxShotSpeed - t.MinShotSpeed) * shot.Power;
+            shot.Outcome = ShotOutcome.Goal;
+            shot.Distance = t.ShotDistance;
+            if (t.KeeperEnabled)
+            {
+                float plane = t.KeeperPlaneDistance, around = t.BallRadius + KeeperShape.Thickness;
+                for (float s = Math.Max(0f, plane - around); s <= plane + around; s += SweepStep)
+                {
+                    KeeperContact contact;
+                    // мяч летит в середину ворот: от середины фигуры он в стороне на минус отклонение манекена
+                    if (!KeeperShape.Touches(t, -keeperAt(s / shot.Speed), shot.HeightAt(t, s), s - plane, out contact)) continue;
+                    shot.Outcome = ShotOutcome.Saved;
+                    shot.Distance = s;
+                    shot.Contact = contact;
+                    break;
+                }
+            }
+            shot.Duration = shot.Distance / shot.Speed;
+            return shot;
+        }
+    }
+
+    // Ворота: несколько мячей по очереди, удар всегда прямо в середину ворот, перед ними ходит манекен. Гол даёт 1 балл.
+    public sealed class GatesElement : ElementBase
+    {
         public enum PhaseKind { Aiming, Flying, Settling }
+
+        readonly ShotOutcome[] outcomes;
+        float clock;                    // ход манекена
+        float phaseTime;
+
+        public override FootballElement Kind { get { return FootballElement.Gates; } }
         public PhaseKind Phase { get; private set; }
-        public int Attempt { get; private set; }                          // номер текущей попытки, с нуля
-        public int AttemptCount { get { return attemptPoints.Length; } }
-        public float AimX { get { return aim.X; } }
-        public float AimZ { get { return aim.Z; } }
-        public float Amplitude { get { return aim.Amplitude; } }
-        public float Concentration { get { return aim.Concentration; } }
-        // Центр зоны разброса: у передачи это отверстие текущей попытки, у удара центр мишени.
-        public virtual float CentreX { get { return 0f; } }
-        public virtual float CentreZ { get { return 0f; } }
-        public float HitX { get; private set; }
-        public float HitZ { get; private set; }
-        public float FlightProgress { get; private set; }
-        public float SettleProgress { get; private set; }                 // 0…1 за время паузы после попытки
+        public int BallsTaken { get; private set; }
+        public float Clock { get { return clock; } }             // секунды хода манекена
+        public Shot LastShot { get; private set; }
+        public override int MaxPoints { get { return outcomes.Length; } }
+        public override bool ReadyForStrike { get { return !Finished && Phase == PhaseKind.Aiming; } }
+        public float KeeperOffset { get { return KeeperPath.OffsetAt(clock, T.EffectiveKeeperAmplitude, T.KeeperSpeed); } }
+        public float FlightProgress { get { return Phase == PhaseKind.Flying ? Math.Min(1f, phaseTime / LastShot.Duration) : 0f; } }
+        public float SettleProgress { get { return Phase == PhaseKind.Settling ? Math.Min(1f, phaseTime / T.AttemptPauseSeconds) : 0f; } }
 
-        // Очки попытки i или -1, если она ещё не сделана.
-        public int AttemptResult(int i) { return i < Attempt || (i == Attempt && Finished) ? attemptPoints[i] : -1; }
-        // Удар по событию `burst` вместо порога уровня emg: включает игра, когда мост умеет burst.
-        public bool BurstMode { get; set; }
-        // Прицельный элемент ждёт удара: идёт прицеливание, элемент не закончен.
-        public bool ReadyForKick { get { return !Finished && Phase == PhaseKind.Aiming; } }
-
-        // Запустить удар по событию (при BurstMode). Вне готовности или при повторе в том же кадре ничего не делает.
-        public bool RequestKick()
+        public GatesElement(FootballTuning t) : base(t, t.GateSeconds)
         {
-            if (!BurstMode || !ReadyForKick || kickRequested) return false;
-            kickRequested = true;
-            return true;
+            outcomes = new ShotOutcome[t.Balls];
         }
 
-        public int AttemptsDone { get { return Math.Min(Attempt, AttemptCount); } }
-
-        protected AimedElement(FootballTuning t, float wobbleMax, float wobbleMin, Func<float> random01) : base(t)
+        // Исход удара i или null, если он ещё не сделан.
+        public ShotOutcome? OutcomeOf(int i)
         {
-            aim = new AimWobble(wobbleMax, wobbleMin, t.WobbleGamma, t.EegSmoothSeconds, random01);
-            attemptPoints = new int[t.Attempts];
-            attemptAccuracy = new float[t.Attempts];
+            return i < BallsTaken ? outcomes[i] : (ShotOutcome?)null;
         }
 
-        protected override void Update(float dt, float? eeg, float? emg)
+        public override int Points
         {
-            aim.Step(dt, eeg);
+            get
+            {
+                int sum = 0;
+                for (int i = 0; i < BallsTaken; i++) if (outcomes[i] == ShotOutcome.Goal) sum++;
+                return sum;
+            }
+        }
+
+        protected override void Update(float dt, Muscles muscles, float? strike)
+        {
+            clock += dt;
+            phaseTime += dt;
             switch (Phase)
             {
                 case PhaseKind.Aiming:
-                    if (BurstMode)
-                    {
-                        bool fire = kickRequested;
-                        kickRequested = false;
-                        if (fire) Launch();
-                        break;
-                    }
-                    if (!emg.HasValue) return;
-                    if (emg.Value <= T.GripOff) armed = true;
-                    if (armed && emg.Value >= T.GripOn)
-                    {
-                        armed = false;
-                        Launch();
-                    }
+                    if (!strike.HasValue) return;
+                    LastShot = Shot.Plan(T, strike.Value, clock);
+                    Enter(PhaseKind.Flying);
+                    Raise(FootballEventKind.Kick, 0);
                     break;
                 case PhaseKind.Flying:
-                    flightLeft -= dt;
-                    FlightProgress = Math.Min(1f, 1f - flightLeft / T.KickFlightSeconds);
-                    if (flightLeft <= 0f) Land();
+                    if (phaseTime >= LastShot.Duration) Land();
                     break;
                 default:
-                    pauseLeft -= dt;
-                    SettleProgress = Math.Min(1f, 1f - pauseLeft / T.AttemptPauseSeconds);
-                    if (pauseLeft <= 0f)
-                    {
-                        Phase = PhaseKind.Aiming;
-                        armed = false;                                    // новая попытка только после расслабления мышцы
-                    }
+                    if (phaseTime >= T.AttemptPauseSeconds) Enter(PhaseKind.Aiming);
                     break;
             }
         }
 
-        void Launch()
+        void Enter(PhaseKind next)
         {
-            HitX = CentreX + aim.X;
-            HitZ = CentreZ + aim.Z;
-            Phase = PhaseKind.Flying;
-            flightLeft = T.KickFlightSeconds;
-            FlightProgress = 0f;
-            Raise(FootballEventKind.Kick, 0);
+            Phase = next;
+            phaseTime = 0f;
         }
 
         void Land()
         {
-            int points;
-            float accuracy;
-            Evaluate(HitX, HitZ, out points, out accuracy);
-            attemptPoints[Attempt] = points;
-            attemptAccuracy[Attempt] = accuracy;
-            Raise(FootballEventKind.Landed, points);
-            Attempt++;
-            if (Attempt >= AttemptCount)
-            {
-                FinishAll();
-                return;
-            }
-            Phase = PhaseKind.Settling;
-            pauseLeft = T.AttemptPauseSeconds;
-            SettleProgress = 0f;
-        }
-
-        // Время вышло: несделанные попытки считаются нулём.
-        protected override void TimeUp()
-        {
-            FinishAll();
-        }
-
-        void FinishAll()
-        {
-            int sum = 0;
-            float acc = 0f;
-            for (int i = 0; i < AttemptCount; i++)
-            {
-                if (i < Attempt) { sum += attemptPoints[i]; acc += attemptAccuracy[i]; }
-            }
-            Finish(PointsFromSum(sum, AttemptCount), acc / AttemptCount);
-        }
-
-        // Сумма очков попыток (каждая 0…2) → очки элемента: от 5/6 максимума 2, от 1/3 максимума 1.
-        public static int PointsFromSum(int sum, int attempts)
-        {
-            int max = 2 * attempts;
-            return sum * 6 >= max * 5 ? 2 : (sum * 3 >= max ? 1 : 0);
-        }
-
-        // Точка (x вправо, z вверх от центра цели) → очки попытки и точность 0…1.
-        protected abstract void Evaluate(float x, float z, out int points, out float accuracy);
-    }
-
-    // Передача в ворота: чехол с отверстиями в углах. Куда бить на каждой попытке, задано в FootballTuning.
-    // В отверстие — 2, в ворота мимо отверстия — 1, мимо ворот — 0.
-    public sealed class PassElement : AimedElement
-    {
-        public override FootballElement Kind { get { return FootballElement.Pass; } }
-
-        public PassElement(FootballTuning t, Func<float> random01) : base(t, t.PassWobbleMax, t.PassWobbleMin, random01) { }
-
-        public float TargetX { get { return T.PassX(Attempt); } }
-        public float TargetZ { get { return T.PassZ(Attempt); } }
-        public override float CentreX { get { return TargetX; } }
-        public override float CentreZ { get { return TargetZ; } }
-
-        public static int PointsAt(FootballTuning t, float x, float z, float targetX, float targetZ)
-        {
-            float d = (float)Math.Sqrt((x - targetX) * (x - targetX) + (z - targetZ) * (z - targetZ));
-            if (d <= t.PassHoleRadius) return 2;
-            return t.OnTarp(x, z) ? 1 : 0;                                  // штанга и перекладина — как мимо
-        }
-
-        protected override void Evaluate(float x, float z, out int points, out float accuracy)
-        {
-            float d = (float)Math.Sqrt((x - TargetX) * (x - TargetX) + (z - TargetZ) * (z - TargetZ));
-            points = PointsAt(T, x, z, TargetX, TargetZ);
-            accuracy = points == 2 ? 1f - 0.3f * d / T.PassHoleRadius : (points == 1 ? 0.4f * (1f - Math.Min(1f, d / 1.6f)) : 0f);
-        }
-    }
-
-    // Удар в круглую мишень: жёлтое и красное кольцо — 2, дальше до края — 1, мимо — 0.
-    public sealed class KickElement : AimedElement
-    {
-        public override FootballElement Kind { get { return FootballElement.Kick; } }
-
-        public KickElement(FootballTuning t, Func<float> random01) : base(t, t.KickWobbleMax, t.KickWobbleMin, random01) { }
-
-        public static int PointsAt(FootballTuning t, float x, float z)
-        {
-            float d = (float)Math.Sqrt(x * x + z * z);
-            return d <= t.TargetInnerRadius ? 2 : (d <= t.TargetRadius ? 1 : 0);
-        }
-
-        protected override void Evaluate(float x, float z, out int points, out float accuracy)
-        {
-            float d = (float)Math.Sqrt(x * x + z * z);
-            points = PointsAt(T, x, z);
-            accuracy = points == 0 ? 0f : 1f - Math.Min(1f, d / T.TargetRadius) * 0.7f;
-        }
-    }
-
-    // Остановка мяча в зоне: мяч катится сам; напряжение мышцы тормозит. Нужно остановить его в жёлтом квадрате.
-    public sealed class StopElement : ElementBase
-    {
-        float distance;
-        float speed;
-        public override FootballElement Kind { get { return FootballElement.Stop; } }
-        public float Distance { get { return distance; } }              // пройдено от точки удара, м
-        public float Speed { get { return speed; } }
-        public float ZoneCentre { get { return T.StopZoneDistance; } }
-        public float Brake { get; private set; }                         // текущее торможение от мышцы, м/с²
-        public bool HitNet { get; private set; }                         // мяч докатился до сетки за зоной и остановился в ней
-        public float ImpactSpeed { get; private set; }                   // скорость мяча в момент удара о сетку, м/с
-
-        // Где мяч остановится, если держать нынешнее торможение (подсказка на экране).
-        public float PredictedStop
-        {
-            get
-            {
-                float decel = T.StopFriction + Brake;
-                float stop = decel <= 0f ? distance + 99f : distance + speed * speed / (2f * decel);
-                return Math.Min(stop, NetStop);
-            }
-        }
-
-        float NetStop { get { return T.StopNetDistance - T.BallRadius; } }     // докуда доходит центр мяча: до сетки
-
-        public StopElement(FootballTuning t) : base(t)
-        {
-            speed = t.StopStartSpeed;
-        }
-
-        protected override void Update(float dt, float? eeg, float? emg)
-        {
-            if (emg.HasValue) Brake = (emg.Value < 0f ? 0f : (emg.Value > 1f ? 1f : emg.Value)) * T.StopBrakeGain;
-            float decel = T.StopFriction + Brake;
-            speed = Math.Max(0f, speed - decel * dt);
-            distance += speed * dt;
-            if (distance >= NetStop)
-            {
-                distance = NetStop;                                       // мяч упёрся в сетку и остановился: ждать, пока он докатится, не нужно
-                ImpactSpeed = speed;
-                speed = 0f;
-                HitNet = true;
-            }
-            if (speed <= 0.02f) Resolve();
-        }
-
-        protected override void TimeUp()
-        {
-            Resolve();
-        }
-
-        void Resolve()
-        {
-            float miss = Math.Abs(distance - T.StopZoneDistance);
-            int points = miss <= T.StopZoneHalf ? 2 : (miss <= T.StopZoneHalf * 2f ? 1 : 0);
-            Raise(FootballEventKind.Landed, points);
-            Finish(points, 1f - Math.Min(1f, miss / (T.StopZoneHalf * 2f)));
+            var outcome = LastShot.Outcome;
+            outcomes[BallsTaken] = outcome;
+            BallsTaken++;
+            Enter(PhaseKind.Settling);
+            var kind = outcome == ShotOutcome.Goal ? FootballEventKind.Goal
+                : (outcome == ShotOutcome.Saved ? FootballEventKind.Saved : FootballEventKind.Short);
+            Raise(kind, outcome == ShotOutcome.Goal ? 1 : 0);
+            if (BallsTaken >= outcomes.Length) Finish();
         }
     }
 }

@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -6,499 +5,187 @@ namespace Neurotlon.Games.Football.Tests
 {
     public class FootballTutorialTests
     {
-        static readonly FootballTuning Tuning = new FootballTuning();
-
-        static FootballTutorial Begin(TutorialStep step)
+        static FootballTutorial At(TutorialStep step)
         {
-            var tutorial = new FootballTutorial(Tuning);
+            var tutorial = new FootballTutorial();
             tutorial.Begin(step);
             return tutorial;
         }
 
-        static FootballEvent Event(FootballEventKind kind, FootballElement element, int points = 0)
+        static FootballEvent Event(FootballEventKind kind, int points = 0)
         {
-            return new FootballEvent(kind, element, points);
+            return new FootballEvent(kind, FootballElement.Snake, points);
         }
 
-        static FootballEvent Landed(int points)
+        // Прогнать песочницу шага: правила одного элемента, события идут в обучение.
+        static FootballTutorial Play(TutorialStep step, float x, float? force)
         {
-            return Event(FootballEventKind.Landed, FootballElement.Kick, points);
+            var tutorial = At(step);
+            var sandbox = FootballTutorial.Sandbox(new FootballTuning { KeeperSpeed = 0f }, step);
+            var rules = new FootballRules(sandbox, new Hold(x), new[] { FootballTutorial.ElementOf(step) });
+            rules.Raised += tutorial.ObserveEvent;
+            for (int i = 0; i < 2000 && !rules.Over && !tutorial.Done && !tutorial.Retry; i++)
+                rules.Step(0.02f, default(Muscles), rules.Current.ReadyForStrike ? force : null);
+            return tutorial;
         }
 
-        static readonly TutorialStep[] ExpectedOrder =
+        sealed class Hold : ISteering
         {
-            TutorialStep.Cones, TutorialStep.Focus, TutorialStep.Shot, TutorialStep.Hits,
-            TutorialStep.Gate, TutorialStep.Slow, TutorialStep.StopZone,
-        };
-
-        // ---------- порядок шагов и тексты ----------
-
-        [TestCase(DribbleMode.Throttle)]
-        [TestCase(DribbleMode.Level)]
-        [TestCase(DribbleMode.Rhythm)]
-        public void EveryModeHasSevenStepsInTheSameOrder(DribbleMode mode)
-        {
-            CollectionAssert.AreEqual(ExpectedOrder, FootballTutorial.StepsFor(mode));
-        }
-
-        [Test]
-        public void OnlyTheHitsStepIsACheckAndCannotBeSkipped()
-        {
-            foreach (var step in ExpectedOrder)
-                Assert.AreEqual(step != TutorialStep.Hits, FootballTutorial.IsSkippable(step), step.ToString());
-            Assert.AreEqual(90f, FootballTutorial.TimeoutFor(TutorialStep.Hits));
-            Assert.AreEqual(NeurotlonTutorial.StepSeconds, FootballTutorial.TimeoutFor(TutorialStep.Cones));
+            readonly float at;
+            public Hold(float x) { at = x; }
+            public float Step(float x, float dt, Muscles muscles) { return at; }
         }
 
         [Test]
-        public void TheFirstStepTextFollowsTheDribbleModeAndOthersDoNot()
+        public void OneStepPerMechanic()
         {
-            string throttle = FootballTutorial.TextFor(TutorialStep.Cones, DribbleMode.Throttle);
-            string level = FootballTutorial.TextFor(TutorialStep.Cones, DribbleMode.Level);
-            string rhythm = FootballTutorial.TextFor(TutorialStep.Cones, DribbleMode.Rhythm);
-            Assert.AreNotEqual(throttle, level);
-            Assert.AreNotEqual(throttle, rhythm);
-            Assert.AreNotEqual(level, rhythm);
-            foreach (var text in new[] { throttle, level, rhythm }) StringAssert.EndsWith("Обведите два конуса, не задев их", text);
-            StringAssert.StartsWith(NeurotlonTexts.Tense, throttle);
-            StringAssert.Contains("быстрее", throttle);
-            StringAssert.Contains("тормозит", throttle);
-            StringAssert.Contains("в такт", rhythm);
-            for (int i = 1; i < ExpectedOrder.Length; i++)
-                Assert.AreEqual(FootballTutorial.TextFor(ExpectedOrder[i], DribbleMode.Throttle), FootballTutorial.TextFor(ExpectedOrder[i], DribbleMode.Rhythm));
+            CollectionAssert.AreEqual(new[] { TutorialStep.Steer, TutorialStep.Cone, TutorialStep.Strike, TutorialStep.Goal }, FootballTutorial.Steps);
         }
 
         [Test]
-        public void EveryStepHasItsOwnShortText()
+        public void SteeringNeedsBothSides()
         {
-            var seen = new System.Collections.Generic.HashSet<string>();
-            foreach (var step in ExpectedOrder)
-            {
-                string text = FootballTutorial.TextFor(step, DribbleMode.Throttle);
-                Assert.IsFalse(string.IsNullOrEmpty(text), step.ToString());
-                Assert.Less(text.Length, 120, "подсказка короткая: " + step);
-                Assert.LessOrEqual(text.Split('\n').Length, 2, "не больше двух строк: " + step);
-                seen.Add(text);
-            }
-            Assert.AreEqual(ExpectedOrder.Length, seen.Count, "у каждой механики своя подсказка");
+            var tutorial = At(TutorialStep.Steer);
+            tutorial.ObserveBall(-FootballTutorial.SteerGoal);
+            tutorial.ObserveBall(-FootballTutorial.SteerGoal - 0.2f);
+            Assert.IsTrue(tutorial.WentLeft);
+            Assert.IsFalse(tutorial.Done);
+            tutorial.ObserveBall(FootballTutorial.SteerGoal);
+            Assert.IsTrue(tutorial.Done);
+        }
+
+        // Два датчика поровну: мяч уходит влево и возвращается только к середине (так было с эмулятором и «Позовите
+        // волонтёра»). Это тоже движение в обе стороны.
+        [Test]
+        public void ComingBackFromTheLeftCountsAsSteeringRight()
+        {
+            var tutorial = At(TutorialStep.Steer);
+            foreach (float x in new[] { -0.3f, -0.8f, -0.5f }) tutorial.ObserveBall(x);
+            Assert.IsFalse(tutorial.Done);
+            tutorial.ObserveBall(-0.05f);
+            Assert.IsTrue(tutorial.Done);
         }
 
         [Test]
-        public void TextsUseSensorMuscleWordingOnly()
+        public void SmallWobblesAreNotSteering()
         {
-            var banned = new Regex("рук|кист|кулак|сжат|сжим|сожм|нога|ногу|ногой|ноги|ног\\b", RegexOptions.IgnoreCase);
-            foreach (DribbleMode mode in new[] { DribbleMode.Throttle, DribbleMode.Level, DribbleMode.Rhythm })
-                foreach (var step in ExpectedOrder)
-                    Assert.IsFalse(banned.IsMatch(FootballTutorial.TextFor(step, mode)), step + " " + mode);
-            Assert.IsFalse(banned.IsMatch(FootballTutorial.HitsText(1)));
-            StringAssert.StartsWith(NeurotlonTexts.Tense, FootballTutorial.TextFor(TutorialStep.Shot, DribbleMode.Throttle));
+            var tutorial = At(TutorialStep.Steer);
+            foreach (float x in new[] { 0.2f, -0.2f, 0.25f, -0.2f, 0.2f }) tutorial.ObserveBall(x);
+            Assert.AreEqual(0, tutorial.Progress);
         }
 
         [Test]
-        public void HitsCaptionShowsHitsOutOfTwo()
+        public void ARetryKeepsTheDoneSideAndANewStepForgetsIt()
         {
-            Assert.AreEqual("Попаданий: 0 из 2", FootballTutorial.HitsText(0));
-            Assert.AreEqual("Попаданий: 2 из 2", FootballTutorial.HitsText(2));
+            var tutorial = At(TutorialStep.Steer);
+            tutorial.ObserveBall(-1f);
+            tutorial.Begin(TutorialStep.Steer);
+            Assert.IsTrue(tutorial.WentLeft);
+            tutorial.ObserveBall(1f);
+            Assert.IsTrue(tutorial.Done);
+            tutorial.Begin(TutorialStep.Cone);
+            Assert.AreEqual(0, tutorial.Progress);
         }
 
         [Test]
-        public void OnlyTheHitsStepGetsFiveAttemptsLikeTheDotsInTheGame()
+        public void TheConeStepPassesOnAConeLeftStanding()
         {
-            Assert.AreEqual(5, FootballTutorial.AttemptsFor(TutorialStep.Hits));
-            foreach (var step in ExpectedOrder)
-                if (step != TutorialStep.Hits) Assert.AreEqual(1, FootballTutorial.AttemptsFor(step), step.ToString());
-        }
-
-        // ---------- два конуса ----------
-
-        [Test]
-        public void ConeTouchMeansRetryAndNeverDone()
-        {
-            var t = Begin(TutorialStep.Cones);
-            t.ObserveEvent(Event(FootballEventKind.Touch, FootballElement.Snake));
-            Assert.IsTrue(t.Retry);
-            t.ObserveEvent(Event(FootballEventKind.ElementFinished, FootballElement.Snake, 1));
-            Assert.IsFalse(t.Done);
+            Assert.IsTrue(Play(TutorialStep.Cone, -0.7f, null).Done);
+            Assert.IsTrue(Play(TutorialStep.Cone, 0.7f, null).Done);
+            Assert.IsTrue(Play(TutorialStep.Cone, 0f, null).Retry, "сбитый конус: заново");
         }
 
         [Test]
-        public void TwoConesPassedWithoutTouchesIsDone()
+        public void TheStrikeStepNeedsABallThatReachesTheGoal()
         {
-            var t = Begin(TutorialStep.Cones);
-            Assert.IsFalse(t.Done);
-            t.ObserveEvent(Event(FootballEventKind.ElementFinished, FootballElement.Snake, 2));
-            Assert.IsTrue(t.Done);
-            Assert.IsFalse(t.Retry);
+            Assert.IsTrue(Play(TutorialStep.Strike, 0f, 0.8f).Done);
+            Assert.IsTrue(Play(TutorialStep.Strike, 0f, 0.1f).Retry);
         }
 
         [Test]
-        public void SandboxWithTwoConesHasTwoConesOfTheRealField()
+        public void TheGoalStepDoesNotDependOnLuck()
         {
-            var sandbox = Tuning.CopyForTutorial(FootballTutorial.SandboxCones, 1);
-            Assert.AreEqual(2, sandbox.ConeY.Length);
-            Assert.AreEqual(Tuning.ConeY[0], sandbox.ConeY[0]);
-            Assert.AreEqual(Tuning.ConeY[1], sandbox.ConeY[1]);
+            var saved = Play(TutorialStep.Goal, 0f, 0.8f);                    // манекен стоит в середине: гола не будет
+            Assert.IsTrue(saved.Done);
+            Assert.AreEqual(FootballTutorial.SavedBallsEnough, saved.SavedBalls);
+            var scored = At(TutorialStep.Goal);
+            scored.ObserveEvent(Event(FootballEventKind.Goal, 1));
+            Assert.IsTrue(scored.Done);
         }
 
         [Test]
-        public void SnakeThroughTheMiddleTouchesAConeAndRestartsTheStep()
+        public void OneSavedBallIsNotEnoughAndSurvivesARetry()
         {
-            // тот же путь, что в игре: правила песочницы, события идут в условие шага
-            var tuning = new FootballTuning { Dribble = DribbleMode.Level }.CopyForTutorial(2, 1);
-            var t = Begin(TutorialStep.Cones);
-            var rules = new FootballRules(tuning, () => 0.5f, new[] { 0 });
-            rules.Raised += t.ObserveEvent;
-            for (int i = 0; i < 9000 && !rules.Over && !t.Retry; i++) rules.Step(0.01f, 0.5f, 0.5f);      // ровно по центру: конус задет
-            Assert.IsTrue(t.Retry);
-            Assert.IsFalse(t.Done);
+            var tutorial = At(TutorialStep.Goal);
+            tutorial.ObserveEvent(Event(FootballEventKind.Saved));
+            Assert.IsFalse(tutorial.Done);
+            Assert.IsFalse(tutorial.Retry, "следующий мяч, без перезапуска песочницы");
+            tutorial.Begin(TutorialStep.Goal);
+            Assert.AreEqual(1, tutorial.SavedBalls);
         }
 
         [Test]
-        public void SnakeWithDemoPlayerFinishesTheTwoConeSandbox()
+        public void WeakBallsDoNotPassTheGoalStep()
         {
-            var tuning = new FootballTuning().CopyForTutorial(2, 1);
-            var t = Begin(TutorialStep.Cones);
-            var rules = new FootballRules(tuning, () => 0.5f, new[] { 0 });
-            var demo = new FootballDemo(true, tuning);
-            rules.Raised += t.ObserveEvent;
-            for (int i = 0; i < 9000 && !rules.Over && !t.Retry; i++)
-            {
-                float eeg, emg;
-                demo.Step(0.01f);
-                demo.Signals(rules, out eeg, out emg);
-                rules.Step(0.01f, eeg, emg);
-            }
-            Assert.IsTrue(rules.Over || t.Retry, "песочница завершилась исходом");
-            Assert.AreNotEqual(t.Done, t.Retry, "ровно один исход: засчитано или повтор");
-        }
-
-        // ---------- сосредоточение ----------
-
-        [Test]
-        public void FocusNeedsHalfSecondHeldWithoutBreak()
-        {
-            var t = Begin(TutorialStep.Focus);
-            for (int i = 0; i < 4; i++) t.ObserveConcentration(0.7f, 0.1f);       // 0,4 с
-            Assert.IsFalse(t.Done);
-            t.ObserveConcentration(0.5f, 0.1f);                                    // упала ниже 0,6: отсчёт заново
-            Assert.AreEqual(0f, t.FocusProgress);
-            for (int i = 0; i < 4; i++) t.ObserveConcentration(0.7f, 0.1f);
-            Assert.IsFalse(t.Done, "после сброса снова нужно полсекунды");
-            t.ObserveConcentration(0.6f, 0.1f);
-            Assert.IsTrue(t.Done);
+            var weak = Play(TutorialStep.Goal, 0f, 0.1f);
+            Assert.IsFalse(weak.Done);
+            Assert.IsTrue(weak.Retry, "мячи песочницы кончились");
         }
 
         [Test]
-        public void FocusIgnoresConcentrationInOtherSteps()
+        public void AFinishedSandboxAsksForARetryUnlessTheStepIsDone()
         {
-            var t = Begin(TutorialStep.Shot);
-            for (int i = 0; i < 20; i++) t.ObserveConcentration(1f, 0.1f);
-            Assert.IsFalse(t.Done);
-        }
-
-        // ---------- удар по мишени и ворота ----------
-
-        [Test]
-        public void ShotIsCountedByKickEventOnTheTarget()
-        {
-            var t = Begin(TutorialStep.Shot);
-            t.ObserveEvent(Event(FootballEventKind.ElementStarted, FootballElement.Kick));
-            Assert.IsFalse(t.Done);
-            t.ObserveEvent(Event(FootballEventKind.Kick, FootballElement.Pass));
-            Assert.IsFalse(t.Done, "удар в ворота не засчитывает шаг мишени");
-            t.ObserveEvent(Event(FootballEventKind.Kick, FootballElement.Kick));
-            Assert.IsTrue(t.Done);
+            var tutorial = At(TutorialStep.Steer);
+            tutorial.ObserveEvent(Event(FootballEventKind.ElementFinished));
+            Assert.IsTrue(tutorial.Retry);
+            var done = At(TutorialStep.Strike);
+            done.ObserveEvent(Event(FootballEventKind.Goal, 1));
+            done.MarkRetry();
+            Assert.IsFalse(done.Retry);
         }
 
         [Test]
-        public void GateIsCountedByKickEventOnThePass()
+        public void SandboxesAreShortAndDoNotChangeTheRealSettings()
         {
-            var t = Begin(TutorialStep.Gate);
-            t.ObserveEvent(Event(FootballEventKind.ElementStarted, FootballElement.Pass));
-            Assert.IsFalse(t.Done);
-            t.ObserveEvent(Event(FootballEventKind.Kick, FootballElement.Pass));
-            Assert.IsTrue(t.Done);
-        }
-
-        // ---------- два самостоятельных удара ----------
-
-        [Test]
-        public void HitsCheckpointIsTwoHitsOutOfFiveKicks()
-        {
-            Assert.AreEqual(2, TutorialHits.Needed);
-            Assert.AreEqual(5, TutorialHits.MaxAttempts);
-            var hits = new TutorialHits();
-            hits.Register(1);
-            Assert.IsFalse(hits.Passed);
-            hits.Register(2);
-            Assert.IsTrue(hits.Passed, "два попадания засчитывают шаг");
-            Assert.AreEqual(2, hits.Hits);
+            var t = new FootballTuning();
+            Assert.AreEqual(0, FootballTutorial.Sandbox(t, TutorialStep.Steer).ConeY.Length);
+            Assert.AreEqual(1, FootballTutorial.Sandbox(t, TutorialStep.Cone).ConeY.Length);
+            Assert.IsFalse(FootballTutorial.Sandbox(t, TutorialStep.Strike).KeeperEnabled);
+            Assert.IsTrue(FootballTutorial.Sandbox(t, TutorialStep.Goal).KeeperEnabled);
+            Assert.AreEqual(1, FootballTutorial.Sandbox(t, TutorialStep.Strike).Balls);
+            Assert.AreEqual(FootballTutorial.GoalStepBalls, FootballTutorial.Sandbox(t, TutorialStep.Goal).Balls);
+            Assert.AreEqual(5, t.ConeY.Length);
+            Assert.AreEqual(3, t.Balls);
+            Assert.IsTrue(t.KeeperEnabled);
         }
 
         [Test]
-        public void AMissTakesAnAttemptButIsNotAHit()
+        public void TheSteeringTrackOutlastsTheStep()
         {
-            var hits = new TutorialHits();
-            hits.Register(0);
-            Assert.AreEqual(0, hits.Hits);
-            Assert.AreEqual(1, hits.Used, "промах занимает точку попытки");
-            Assert.AreEqual(0, hits.ResultOf(0));
-            Assert.AreEqual(-1, hits.ResultOf(1), "следующий удар ещё не сделан");
+            var t = new FootballTuning();
+            Assert.Greater(t.FreeTrackLength / t.ForwardSpeed, NeurotlonTutorial.StepSeconds);
         }
 
         [Test]
-        public void FiveKicksWithoutTwoHitsExhaustTheCounter()
+        public void HintsNameTheSensorsAndNoBodyParts()
         {
-            var hits = new TutorialHits();
-            hits.Register(2);
-            for (int i = 0; i < 4; i++) hits.Register(0);
-            Assert.AreEqual(5, hits.Used);
-            Assert.IsTrue(hits.Exhausted);
-            Assert.IsFalse(hits.Passed);
-            hits.Register(2);
-            Assert.AreEqual(1, hits.Hits, "после пятого удара новые не учитываются");
+            string two = FootballTutorial.TextFor(TutorialStep.Steer, SensorMode.Two);
+            StringAssert.Contains(NeurotlonTexts.Sensor1Left, two);
+            StringAssert.Contains(NeurotlonTexts.Sensor2Right, two);
+            StringAssert.StartsWith(NeurotlonTexts.Tense, FootballTutorial.TextFor(TutorialStep.Steer, SensorMode.One));
+            StringAssert.StartsWith(NeurotlonTexts.TenseSharply, FootballTutorial.TextFor(TutorialStep.Strike, SensorMode.One));
+            foreach (var mode in new[] { SensorMode.One, SensorMode.Two })
+                foreach (var step in FootballTutorial.Steps)
+                {
+                    string text = FootballTutorial.TextFor(step, mode).ToLowerInvariant();
+                    StringAssert.DoesNotContain("рук", text);
+                    StringAssert.DoesNotContain("ног", text);
+                    Assert.LessOrEqual(text.Split('\n').Length, 2);
+                }
         }
 
         [Test]
-        public void TheSecondHitOnTheFifthKickStillPasses()
-        {
-            var hits = new TutorialHits();
-            for (int i = 0; i < 4; i++) hits.Register(0);
-            hits.Register(1);
-            Assert.IsFalse(hits.Passed);
-            Assert.IsFalse(hits.Exhausted == false && hits.Used < 5, "четыре промаха и одно попадание: пять ударов");
-            var ok = new TutorialHits();
-            ok.Register(0);
-            ok.Register(0);
-            ok.Register(0);
-            ok.Register(2);
-            ok.Register(2);
-            Assert.IsTrue(ok.Passed, "второе попадание на пятом ударе засчитывает шаг");
-            Assert.IsFalse(ok.Exhausted);
-        }
-
-        [Test]
-        public void DotsKeepTheirOwnPoints()
-        {
-            var hits = new TutorialHits();
-            hits.Register(1);
-            hits.Register(0);
-            hits.Register(2);
-            Assert.AreEqual(1, hits.ResultOf(0));
-            Assert.AreEqual(0, hits.ResultOf(1));
-            Assert.AreEqual(2, hits.ResultOf(2));
-            Assert.AreEqual(-1, hits.ResultOf(3));
-        }
-
-        [Test]
-        public void HitsCounterResetsClean()
-        {
-            var hits = new TutorialHits();
-            hits.Register(2);
-            hits.Register(0);
-            hits.Reset();
-            Assert.AreEqual(0, hits.Hits);
-            Assert.AreEqual(0, hits.Used);
-            Assert.IsFalse(hits.Passed);
-            Assert.AreEqual(-1, hits.ResultOf(0));
-        }
-
-        [Test]
-        public void HitsStepIsDoneByTwoLandedHitsOnTheTarget()
-        {
-            var t = Begin(TutorialStep.Hits);
-            t.ObserveEvent(Landed(0));
-            t.ObserveEvent(Landed(1));
-            Assert.IsFalse(t.Done);
-            Assert.AreEqual(1, t.Hits.Hits);
-            t.ObserveEvent(Event(FootballEventKind.Landed, FootballElement.Pass, 2));
-            Assert.AreEqual(1, t.Hits.Hits, "посадка мяча в воротах не считается ударом в мишень");
-            t.ObserveEvent(Landed(2));
-            Assert.IsTrue(t.Done);
-            Assert.IsFalse(t.Retry);
-        }
-
-        [Test]
-        public void HitsStepRestartsAtOnceAfterFiveKicksWithoutTwoHits()
-        {
-            var t = Begin(TutorialStep.Hits);
-            t.ObserveEvent(Landed(2));
-            for (int i = 0; i < 4; i++) t.ObserveEvent(Landed(0));
-            Assert.IsTrue(t.Retry, "пять ударов, а попаданий меньше двух: новая попытка");
-            Assert.IsFalse(t.Done);
-        }
-
-        [Test]
-        public void BeginOnANewTryClearsHitsAndOutcome()
-        {
-            var t = Begin(TutorialStep.Hits);
-            t.ObserveEvent(Landed(2));
-            t.ObserveEvent(Landed(1));
-            Assert.IsTrue(t.Done);
-            t.Begin(TutorialStep.Hits);
-            Assert.IsFalse(t.Retry);
-            Assert.IsFalse(t.Done);
-            Assert.AreEqual(0, t.Hits.Hits);
-            Assert.AreEqual(0, t.Hits.Used);
-            t.ObserveEvent(Landed(2));
-            Assert.AreEqual(1, t.Hits.Hits);
-        }
-
-        [Test]
-        public void HitsAreNotCountedInOtherSteps()
-        {
-            var t = Begin(TutorialStep.Shot);
-            t.ObserveEvent(Landed(2));
-            Assert.AreEqual(0, t.Hits.Hits);
-        }
-
-        [Test]
-        public void RealTargetSandboxWithDemoPlayerPassesTheHitsStep()
-        {
-            var tuning = new FootballTuning().CopyForTutorial(FootballTutorial.SandboxCones, FootballTutorial.AttemptsFor(TutorialStep.Hits));
-            var t = Begin(TutorialStep.Hits);
-            var rules = new FootballRules(tuning, () => 0.3f, new[] { 3 });
-            var demo = new FootballDemo(true, tuning);
-            rules.Raised += t.ObserveEvent;
-            for (float time = 0f; !rules.Over && !t.Done && time < 120f; time += 0.01f)
-            {
-                float eeg, emg;
-                demo.Step(0.01f);
-                demo.Signals(rules, out eeg, out emg);
-                rules.Step(0.01f, eeg, emg);
-            }
-            Assert.IsTrue(t.Done, "автоигрок попадает в мишень дважды");
-            Assert.GreaterOrEqual(t.Hits.Hits, 2);
-        }
-
-        // ---------- торможение ----------
-
-        [Test]
-        public void SlowCountsBelowHalfOfTheStartSpeed()
-        {
-            var t = Begin(TutorialStep.Slow);
-            t.ObserveStopSpeed(Tuning.StopStartSpeed, false);
-            t.ObserveStopSpeed(Tuning.StopStartSpeed * 0.5f, false);
-            Assert.IsFalse(t.Done, "ровно половина ещё не ниже половины");
-            t.ObserveStopSpeed(Tuning.StopStartSpeed * 0.5f - 0.01f, false);
-            Assert.IsTrue(t.Done);
-        }
-
-        [Test]
-        public void SlowIsNotCountedWhenTheNetStoppedTheBall()
-        {
-            var t = Begin(TutorialStep.Slow);
-            t.ObserveStopSpeed(0f, true);
-            Assert.IsFalse(t.Done, "мяч встал в сетке, а не от торможения");
-        }
-
-        [Test]
-        public void SlowIsIgnoredInOtherSteps()
-        {
-            var t = Begin(TutorialStep.StopZone);
-            t.ObserveStopSpeed(0.1f, false);
-            Assert.IsFalse(t.Done);
-        }
-
-        [Test]
-        public void RealStopSandboxWithBrakeSlowsTheBallAndWithoutBrakeDoesNot()
-        {
-            var braked = Begin(TutorialStep.Slow);
-            RunStop(braked, 0.30f);
-            Assert.IsTrue(braked.Done, "напряжённая мышца тормозит мяч");
-            var idle = Begin(TutorialStep.Slow);
-            RunStop(idle, 0f);
-            Assert.IsFalse(idle.Done, "без торможения мяч доезжает до сетки на высокой скорости");
-        }
-
-        static void RunStop(FootballTutorial t, float emg)
-        {
-            var rules = new FootballRules(Tuning.CopyForTutorial(FootballTutorial.SandboxCones, 1), () => 0.5f, new[] { 2 });
-            rules.Raised += t.ObserveEvent;
-            for (int i = 0; i < 9000 && !rules.Over && !t.Done; i++)
-            {
-                rules.Step(0.01f, 0.5f, emg);
-                var stop = rules.Current as StopElement;
-                if (stop != null) t.ObserveStopSpeed(stop.Speed, stop.HitNet);
-            }
-        }
-
-        // ---------- остановка в зоне ----------
-
-        [Test]
-        public void StopZoneIsDoneOnlyWhenTheBallStopsInsideTheYellowSquare()
-        {
-            var t = Begin(TutorialStep.StopZone);
-            t.ObserveEvent(Event(FootballEventKind.Landed, FootballElement.Stop, 0));
-            Assert.IsFalse(t.Done, "посадка мяча сама по себе не конец элемента");
-            t.ObserveEvent(Event(FootballEventKind.ElementFinished, FootballElement.Snake, 2));
-            Assert.IsFalse(t.Done);
-            t.ObserveEvent(Event(FootballEventKind.ElementFinished, FootballElement.Stop, 2));
-            Assert.IsTrue(t.Done, "внутри жёлтого квадрата: два очка");
-            Assert.IsFalse(t.Retry);
-        }
-
-        [Test]
-        public void StopZoneNearTheSquareDoesNotCount()
-        {
-            var t = Begin(TutorialStep.StopZone);
-            t.ObserveEvent(Event(FootballEventKind.ElementFinished, FootballElement.Stop, 1));
-            Assert.IsFalse(t.Done, "рядом с квадратом (1 очко) не засчитывается");
-            Assert.IsTrue(t.Retry, "новая попытка сразу");
-        }
-
-        [Test]
-        public void StopZoneRestartsAtOnceWhenTheBallMissedTheZone()
-        {
-            var t = Begin(TutorialStep.StopZone);
-            t.ObserveEvent(Event(FootballEventKind.ElementFinished, FootballElement.Stop, 0));
-            Assert.IsTrue(t.Retry);
-            Assert.IsFalse(t.Done);
-        }
-
-        [Test]
-        public void RealStopSandboxIsCountedOnlyWhenTheBallStopsInTheZone()
-        {
-            var good = Begin(TutorialStep.StopZone);
-            var goodRules = new FootballRules(Tuning.CopyForTutorial(FootballTutorial.SandboxCones, 1), () => 0.5f, new[] { 2 });
-            goodRules.Raised += good.ObserveEvent;
-            for (int i = 0; i < 9000 && !goodRules.Over; i++) goodRules.Step(0.01f, 0.5f, 0.30f);
-            Assert.IsTrue(good.Done, "с подходящим торможением мяч встаёт в зоне");
-
-            var bad = Begin(TutorialStep.StopZone);
-            var badRules = new FootballRules(Tuning.CopyForTutorial(FootballTutorial.SandboxCones, 1), () => 0.5f, new[] { 2 });
-            badRules.Raised += bad.ObserveEvent;
-            for (int i = 0; i < 9000 && !badRules.Over; i++) badRules.Step(0.01f, 0.5f, 0f);              // без торможения мяч уходит в сетку
-            Assert.IsTrue(bad.Retry);
-            Assert.IsFalse(bad.Done);
-        }
-
-        // ---------- повтор ----------
-
-        [Test]
-        public void MarkRetryDoesNotUndoADoneStep()
-        {
-            var t = Begin(TutorialStep.Gate);
-            t.ObserveEvent(Event(FootballEventKind.Kick, FootballElement.Pass));
-            t.MarkRetry();
-            Assert.IsTrue(t.Done);
-            Assert.IsFalse(t.Retry);
-        }
-
-        [Test]
-        public void MarkRetryRestartsAnUnfinishedStepAndBeginClearsIt()
-        {
-            var t = Begin(TutorialStep.Slow);
-            t.MarkRetry();
-            Assert.IsTrue(t.Retry);
-            t.Begin(TutorialStep.Slow);
-            Assert.IsFalse(t.Retry);
-        }
-
-        // ---------- подпись очков ----------
-
-        [Test]
-        public void ScoreGrowsLeftAndNeverReachesTheTimer()
+        public void TheScoreLabelGrowsLeftAndStaysClearOfTheTimer()
         {
             var top = new Rect(130f, 20f, 1180f, 88f);
             const float s = 1f;

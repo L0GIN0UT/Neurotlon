@@ -22,14 +22,14 @@ namespace Neurotlon.Games.Pong
         readonly bool[] awaitingLaunch = new bool[2];   // после подачи следующий PaddleHit этой стороны — это сама подача
         bool pointScored;
 
-        // Тексты подсказок по одному на шаг; targetScore — до скольки очков идёт матч.
-        public static string[] Texts(int targetScore)
+        // Тексты подсказок по одному на шаг; setPoints и sets — формат матча.
+        public static string[] Texts(int setPoints, int sets)
         {
             return new[]
             {
-                "Сила мышцы с датчиком двигает вашу ракетку: слабее в одну сторону, сильнее в другую",
+                "Мышца с датчиком двигает вашу ракетку: расслабление ведёт влево, напряжение вправо",
                 "Отбейте мяч ракеткой: встаньте на его пути",
-                "Кто пропустит мяч, отдаёт очко сопернику. Играем до " + targetScore + " очков",
+                "Кто пропустит мяч, отдаёт очко сопернику. Играем " + PongTexts.MatchFormat(setPoints, sets),
             };
         }
 

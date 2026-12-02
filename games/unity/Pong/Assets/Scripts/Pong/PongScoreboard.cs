@@ -4,7 +4,7 @@ using UnityEngine.UI;
 namespace Neurotlon.Games.Pong
 {
     // Табло со счётом на стене арены. Собирается из UI в мировых координатах при старте:
-    // имена игроков, счёт, время, подпись про золотой мяч. Шрифт встроенный (Liberation Sans, есть кириллица).
+    // имена игроков, счёт, подпись (сет, решающий мяч) и подсказка (счёт по сетам, подача). Шрифт встроенный (Liberation Sans, есть кириллица).
     public sealed class PongScoreboard : MonoBehaviour
     {
         static readonly Color PanelColor = new Color(0.03f, 0.05f, 0.10f, 1f);
@@ -34,12 +34,12 @@ namespace Neurotlon.Games.Pong
             Build(rect);
         }
 
-        public void Show(string left, string right, int scoreLeft, int scoreRight, string captionText, string hintText)
+        public void Show(string left, string right, string scoreLeft, string scoreRight, string captionText, string hintText)
         {
             leftName.text = left;
             rightName.text = right;
-            leftScore.text = scoreLeft.ToString();
-            rightScore.text = scoreRight.ToString();
+            leftScore.text = scoreLeft;
+            rightScore.text = scoreRight;
             caption.text = captionText;
             hint.text = hintText;
         }
@@ -58,7 +58,7 @@ namespace Neurotlon.Games.Pong
             // цифры счёта поменьше и с воздухом вокруг, чтобы не сливались с именем и линией под ним
             leftScore = Label(root, "СчётСлева", 0.08f, 0.08f, 0.33f, 0.60f, 120, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
             rightScore = Label(root, "СчётСправа", 0.67f, 0.08f, 0.92f, 0.60f, 120, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
-            // центр: режим игры («ДО 11», «ЗОЛОТОЙ МЯЧ»…) и подсказка (чья подача)
+            // центр: режим игры («ДО 5», «СЕТ 2», «РЕШАЮЩИЙ МЯЧ»…) и подсказка (счёт по сетам, чья подача)
             caption = Label(root, "Надпись", 0.37f, 0.42f, 0.63f, 0.97f, 72, TextAnchor.MiddleCenter, Cyan, FontStyle.Bold);
             hint = Label(root, "Подсказка", 0.37f, 0.05f, 0.63f, 0.42f, 40, TextAnchor.MiddleCenter, new Color(0.72f, 0.78f, 0.88f), FontStyle.Normal);
         }

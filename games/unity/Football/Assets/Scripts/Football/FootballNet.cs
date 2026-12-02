@@ -15,7 +15,6 @@ namespace Neurotlon.Games.Football
         const int PinHops = 6;                     // на скольких шагах сетки от края она набирает полную подвижность
 
         [SerializeField] MeshFilter filter;
-        [SerializeField] bool bottomEdgeFree;      // нижний край не пристёгнут (занавес с грузом): мяч у земли прогибает его свободно
 
         Mesh mesh;
         Vector3[] baseVertices;
@@ -45,22 +44,12 @@ namespace Neurotlon.Games.Football
             filter.sharedMesh = mesh;
             baseVertices = mesh.vertices;
             vertices = new Vector3[baseVertices.Length];
-            free = ComputeFreedom(mesh.triangles, baseVertices, bottomEdgeFree);
-        }
-
-        public static float[] ComputeFreedom(int[] triangles, int vertexCount)
-        {
-            return ComputeFreedom(triangles, new Vector3[vertexCount], false);
+            free = ComputeFreedom(mesh.triangles, baseVertices.Length);
         }
 
         // Подвижность вершин по числу шагов сетки до ближайшего пристёгнутого края (края — рёбра, которые есть только в одном треугольнике).
-        // Если bottomEdgeFree, нижний край (вершины на высоте самой низкой точки) не считается пристёгнутым.
-        public static float[] ComputeFreedom(int[] triangles, Vector3[] positions, bool bottomEdgeFree)
+        public static float[] ComputeFreedom(int[] triangles, int vertexCount)
         {
-            int vertexCount = positions.Length;
-            float lowest = float.MaxValue;
-            foreach (var v in positions) lowest = Mathf.Min(lowest, v.y);
-
             var neighbours = new List<int>[vertexCount];
             for (int i = 0; i < vertexCount; i++) neighbours[i] = new List<int>();
             var edgeUse = new Dictionary<long, int>();
@@ -84,7 +73,6 @@ namespace Neurotlon.Games.Football
             {
                 if (pair.Value != 1) continue;
                 int a = (int)(pair.Key >> 32), b = (int)(pair.Key & 0xffffffff);
-                if (bottomEdgeFree && positions[a].y < lowest + 0.02f && positions[b].y < lowest + 0.02f) continue;     // ребро нижнего края свободно
                 if (hops[a] != 0) { hops[a] = 0; queue.Enqueue(a); }
                 if (hops[b] != 0) { hops[b] = 0; queue.Enqueue(b); }
             }

@@ -2,117 +2,104 @@ using System;
 
 namespace Neurotlon.Games.Football
 {
-    // Полоса из четырёх элементов по очереди: змейка → передача в ворота → остановка в зоне → удар в мишень.
-    // Очки: за каждый элемент 0…2, плюс до 2 за среднюю точность, итог не больше MaxPoints (по умолчанию 10).
+    // Футбол: змейка, потом ворота. Очки: балл за конус (S) и балл за гол (G); результат S + G, не больше MaxPoints.
+    // Общий лимит duration_s считает игра (кит): элемент длится не дольше своего лимита и не дольше общего остатка.
     public sealed class FootballRules
     {
-        public const int ElementCount = 4;
         readonly FootballTuning t;
-        readonly Func<float> random01;
-        readonly int[] order;                               // какие элементы идут и в каком порядке (индексы 0…3)
+        readonly ISteering steering;
+        readonly FootballElement[] order;                // песочницам обучения нужен один элемент
         readonly IElement[] elements;
-        readonly int[] results;
         int index;
         public event Action<FootballEvent> Raised;
 
-        public FootballRules(FootballTuning tuning, Func<float> random01) : this(tuning, random01, new[] { 0, 1, 2, 3 })
+        // Порядок элементов: змейка, потом ворота. element == "gates" (служебный параметр показа): сначала ворота.
+        public static FootballElement[] Order(string element)
+        {
+            return element == "gates"
+                ? new[] { FootballElement.Gates, FootballElement.Snake }
+                : new[] { FootballElement.Snake, FootballElement.Gates };
+        }
+
+        public FootballRules(FootballTuning tuning, ISteering steering)
+            : this(tuning, steering, Order(null))
         {
         }
 
-        // order: элементы по очереди (0 змейка, 1 передача, 2 остановка, 3 удар). Короткий порядок нужен песочницам обучения.
-        public FootballRules(FootballTuning tuning, Func<float> random01, int[] order)
+        public FootballRules(FootballTuning tuning, ISteering steering, FootballElement[] order)
         {
             t = tuning;
-            this.random01 = random01;
+            this.steering = steering;
             this.order = order;
             elements = new IElement[order.Length];
-            results = new int[order.Length];
-            for (int i = 0; i < results.Length; i++) results[i] = -1;
             Begin(0);
         }
-
-        public int Count { get { return order.Length; } }
 
         public FootballTuning Tuning { get { return t; } }
         public int CurrentIndex { get { return index; } }
         public bool Over { get; private set; }
-        public IElement Current { get { return elements[Math.Min(index, order.Length - 1)]; } }
-        public int PointsOf(int i) { return results[i]; }
+        public IElement Current { get { return elements[index]; } }
 
-        // Очки за элементы без бонуса.
-        public int ElementPoints
+        public int SnakePoints { get { return PointsOf(FootballElement.Snake); } }        // S
+        public int GatePoints { get { return PointsOf(FootballElement.Gates); } }         // G
+
+        public int MaxPoints { get; set; }                                                // 0: лимита нет
+
+        public int Score
         {
             get
             {
-                int sum = 0;
-                for (int i = 0; i < order.Length; i++) if (results[i] > 0) sum += results[i];
-                return sum;
+                int sum = SnakePoints + GatePoints;
+                return MaxPoints > 0 ? Math.Min(MaxPoints, sum) : sum;
             }
         }
 
-        // Бонус за точность: 0…2 по среднему по выполненным элементам, считается, когда игра окончена.
-        public int AccuracyBonus
+        // Запись результата с баллами элементов. Сумма components всегда равна points: если Score срезан лимитом MaxPoints,
+        // лишнее снимается сначала с ворот, потом со змейки.
+        public ResultEntryData ResultFor(string participantCode)
         {
-            get
-            {
-                if (!Over) return 0;
-                float sum = 0f;
-                for (int i = 0; i < order.Length; i++) sum += elements[i].Accuracy;
-                return (int)Math.Round(2.0 * sum / order.Length, MidpointRounding.AwayFromZero);
-            }
+            var entry = NeurotlonResult.Completed(participantCode, Score);
+            int snake = Math.Min(SnakePoints, entry.points);
+            entry.components = new ResultComponents { snake = snake, goal = entry.points - snake };
+            return entry;
         }
 
-        public int Score { get { return Math.Min(MaxPoints, ElementPoints + AccuracyBonus); } }
-        public int MaxPoints { get; set; } = 10;
+        // Сколько осталось элементу с учётом общего остатка времени игры.
+        public float ElementTimeLeft(float totalLeft)
+        {
+            return Math.Max(0f, Math.Min(Current.TimeLeft, totalLeft));
+        }
 
-        public void Step(float dt, float? eeg, float? emg)
+        public void Step(float dt, Muscles muscles, float? strike)
         {
             if (Over) return;
             var e = elements[index];
-            e.Step(dt, eeg, emg);
-            if (e.Finished)
+            e.Step(dt, muscles, strike);
+            if (!e.Finished) return;
+            if (index + 1 >= order.Length)
             {
-                results[index] = e.Points;
-                if (index + 1 >= order.Length)
-                {
-                    Over = true;
-                    Raise(new FootballEvent(FootballEventKind.GameOver, e.Kind, Score));
-                }
-                else
-                {
-                    Begin(index + 1);
-                }
+                Over = true;
+                Raise(new FootballEvent(FootballEventKind.GameOver, e.Kind, Score));
             }
+            else Begin(index + 1);
         }
 
-        // Для показа вариантов: пока идёт змейка, можно переключить способ ведения и начать её заново.
-        public bool SwitchDribble(DribbleMode mode)
+        int PointsOf(FootballElement kind)
         {
-            if (Over || index != 0) return false;
-            t.Dribble = mode;
-            Begin(0);
-            return true;
+            int sum = 0;
+            foreach (var e in elements) if (e != null && e.Kind == kind) sum += e.Points;
+            return sum;
         }
 
         void Begin(int i)
         {
             index = i;
             IElement e;
-            switch (order[i])
-            {
-                case 0: e = new SnakeElement(t); break;
-                case 1: e = new PassElement(t, random01); break;
-                case 2: e = new StopElement(t); break;
-                default: e = new KickElement(t, random01); break;
-            }
-            e.Raised += OnElementEvent;
+            if (order[i] == FootballElement.Snake) e = new SnakeElement(t, steering);
+            else e = new GatesElement(t);
+            e.Raised += Raise;
             elements[i] = e;
             Raise(new FootballEvent(FootballEventKind.ElementStarted, e.Kind, 0));
-        }
-
-        void OnElementEvent(FootballEvent e)
-        {
-            Raise(e);
         }
 
         void Raise(FootballEvent e)

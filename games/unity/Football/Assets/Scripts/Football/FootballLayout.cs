@@ -10,16 +10,9 @@ namespace Neurotlon.Games.Football
         public const float FieldDepth = 30f;
 
         public static readonly Vector3 SnakeBall = new Vector3(0f, 0f, -10f);       // старт змейки (конусы по X = 0)
-        public static readonly Vector3 PassBall = new Vector3(6f, 0f, 2f);          // мяч для передачи
+        public static readonly Vector3 GateBall = new Vector3(6f, 0f, 2f);          // отметка удара по воротам
         public static readonly Vector3 GoalMouth = new Vector3(9.5f, 0f, 2f);       // проём ворот (смотрят в −X)
-        public const float GoalCentreHeight = 0.7f;
-        public static readonly Vector3 StopBall = new Vector3(-2f, 0f, 4.5f);       // мяч катится в −X
-        public static readonly Vector3 ZoneCentre = new Vector3(-8f, 0f, 4.5f);     // центр жёлтой зоны
-        public const float StopNetDistance = 9.0f;                                   // сетка за зоной: от места удара вдоль качения мяча, м
-        public static Vector3 StopNet { get { return new Vector3(StopBall.x - StopNetDistance, 0f, StopBall.z); } }     // середина сетки, мяч катится в −X
-        public const float ZoneSize = 2.6f;
-        public static readonly Vector3 KickBall = new Vector3(0f, 0f, 8f);          // мяч для удара в мишень
-        public static readonly Vector3 TargetBase = new Vector3(0f, 0f, 12.5f);     // стойка мишени (лицо смотрит в −Z)
+        public const float GoalLineGap = 0.13f;                                     // докуда доходит центр мяча в полёте: чуть перед проёмом
         public const float BallRadius = 0.11f;
         public const float GrassSurface = 0.025f;                                   // верх травы: конусы и другие тела ложатся на эту высоту, а не тонут в траве
     }

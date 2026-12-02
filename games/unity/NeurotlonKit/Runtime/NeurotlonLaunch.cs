@@ -76,7 +76,75 @@ namespace Neurotlon
         public bool Fullscreen { get { return Data.fullscreen; } }
         public bool IsPong { get { return Data.discipline == NeurotlonProtocol.DisciplinePong; } }
         public bool IsFootball { get { return Data.discipline == NeurotlonProtocol.DisciplineFootball; } }
-        public string[] Signals { get { return NeurotlonProtocol.SignalsFor(Data.discipline); } }
+
+        // Сигналы моста, которыми игра пользуется: по ним идут все проверки кита (подключение, калибровка, потеря датчика).
+        // Берутся из launch.signals, без поля действует набор дисциплины. Футбол управляется только мышцами: два датчика
+        // (emg_left, emg_right) или один (emg), eeg из старого набора не нужен. rules.single_sensor на это не влияет:
+        // signals главнее, а без emg_left и emg_right датчик и так один.
+        public string[] Signals
+        {
+            get
+            {
+                if (!IsFootball) return NeurotlonProtocol.SignalsFor(Data.discipline);
+                bool two = Data.signals != null && Array.IndexOf(Data.signals, NeurotlonProtocol.SignalEmgLeft) >= 0;
+                return two
+                    ? new[] { NeurotlonProtocol.SignalEmgLeft, NeurotlonProtocol.SignalEmgRight }
+                    : new[] { NeurotlonProtocol.SignalEmg };
+            }
+        }
+
+        // Настройки правил из launch.rules; нет поля, 0 или значение вне границ: значение по умолчанию.
+        public int PongPointsToWin
+        {
+            get
+            {
+                return Odd(Rules.points_to_win, NeurotlonProtocol.PongPointsToWinMin, NeurotlonProtocol.PongPointsToWinMax,
+                    NeurotlonProtocol.PongPointsToWinDefault);
+            }
+        }
+
+        public int PongSets
+        {
+            get { return Odd(Rules.sets, NeurotlonProtocol.PongSetsMin, NeurotlonProtocol.PongSetsMax, NeurotlonProtocol.PongSetsDefault); }
+        }
+
+        // Передана ли хоть одна настройка матча понга (тогда служебные параметры запуска не действуют).
+        public bool HasPongRules { get { return Rules.points_to_win != 0 || Rules.sets != 0; } }
+
+        public int DartsThrows
+        {
+            get { return InRange(Rules.throws, NeurotlonProtocol.DartsThrowsMin, NeurotlonProtocol.DartsThrowsMax, NeurotlonProtocol.DartsThrowsDefault); }
+        }
+
+        public int FootballGoalBalls
+        {
+            get
+            {
+                return InRange(Rules.goal_balls, NeurotlonProtocol.FootballGoalBallsMin, NeurotlonProtocol.FootballGoalBallsMax,
+                    NeurotlonProtocol.FootballGoalBallsDefault);
+            }
+        }
+
+        public int FootballElementLimitSeconds
+        {
+            get
+            {
+                return InRange(Rules.element_limit_s, NeurotlonProtocol.FootballElementLimitMinSeconds,
+                    NeurotlonProtocol.FootballElementLimitMaxSeconds, NeurotlonProtocol.FootballElementLimitDefaultSeconds);
+            }
+        }
+
+        LaunchRules Rules { get { return Data.rules ?? new LaunchRules(); } }
+
+        static int InRange(int value, int min, int max, int fallback)
+        {
+            return value >= min && value <= max ? value : fallback;
+        }
+
+        static int Odd(int value, int min, int max, int fallback)
+        {
+            return value % 2 == 1 ? InRange(value, min, max, fallback) : fallback;
+        }
 
         // Участник стороны (понг): "left" или "right".
         public LaunchParticipant BySide(string side)
@@ -173,7 +241,31 @@ namespace Neurotlon
                 throw new NeurotlonLaunchException("bridge.host / bridge.port заданы неверно");
             if (string.IsNullOrEmpty(d.result_path))
                 throw new NeurotlonLaunchException("нет result_path");
+            ValidateSignals(d);
             ValidateParticipants(d);
+        }
+
+        // Допустимые наборы launch.signals (порядок не важен); пустой список JsonUtility означает «поля нет».
+        static void ValidateSignals(LaunchFile d)
+        {
+            if (d.signals == null || d.signals.Length == 0) return;
+            bool football = d.discipline == NeurotlonProtocol.DisciplineFootball;
+            bool allowed = SameSet(d.signals, NeurotlonProtocol.SignalsFor(d.discipline))
+                || (football && SameSet(d.signals, new[] { NeurotlonProtocol.SignalEmgLeft, NeurotlonProtocol.SignalEmgRight }))
+                || (football && SameSet(d.signals, new[] { NeurotlonProtocol.SignalEmg }));
+            if (!allowed)
+                throw new NeurotlonLaunchException(d.discipline + ": недопустимый набор signals: " + string.Join(", ", d.signals));
+        }
+
+        // expected без повторов: равная длина и все элементы на месте значат тот же набор.
+        static bool SameSet(string[] actual, string[] expected)
+        {
+            if (actual.Length != expected.Length) return false;
+            foreach (var name in expected)
+            {
+                if (Array.IndexOf(actual, name) < 0) return false;
+            }
+            return true;
         }
 
         static void ValidateParticipants(LaunchFile d)

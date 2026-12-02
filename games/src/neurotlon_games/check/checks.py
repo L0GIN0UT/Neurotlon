@@ -9,9 +9,9 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,18 +33,35 @@ from neurotlon_launcher.game import (
     Finished,
     GameOutcome,
     GameRequest,
+    GameRunner,
     Player,
     SubprocessGameRunner,
+    launch_document,
     session_dir,
 )
 
 from ..sdk.app import TIME_SCALE_ENV
+from ..sdk.launch import RULE_FIELDS, LaunchRules, default_section_limit
+from ..sdk.result import goal_problem
 from .harness import CheckBridge, CheckBridgeError
 
 Status = Literal["PASS", "FAIL", "WARN", "SKIP"]
 POLL_S = 0.05
 TEST_PLAYERS = (Player("NT03", "Тест Один"), Player("NT14", "Тест Два"))
 BURST_DISCIPLINES = frozenset({"darts", "football"})  # игры, где бросок и удар запускает burst
+# `launch.signals` по умолчанию: футбол проверяется в основном режиме с двумя датчиками
+DEFAULT_SIGNALS: dict[str, tuple[str, ...]] = {
+    "darts": ("eeg", "emg"),
+    "football": ("emg_left", "emg_right"),
+    "pong": ("emg_left", "emg_right"),
+}
+# дартс целится в случайную точку: при малом числе бросков все могут честно пройти мимо колец;
+# начиная с этого числа ноль очков считается отсутствием реакции на burst
+DARTS_STRICT_THROWS = 8
+TRIAL_ARG = "--trial-seconds"
+# карточка подсказки обучения в Unity-играх ждёт Enter; без человека она закрывается сама
+TUTORIAL_ARG = "--tutorial-read-seconds"
+TUTORIAL_READ_S = 3.0
 BURST_SETTLE_S = 3.5  # запас от первого чтения игрой: отсчёт «3-2-1» и начало игры
 PLAY_TAIL_S = 3.0  # после конца зачётной части: экран «Игра окончена» и выход
 ABORT_SETTLE_S = 3.0  # потерю датчиков имитируем, когда игра уже читала мост столько секунд
@@ -88,7 +105,7 @@ class Options:
     discipline: str
     command: tuple[str, ...]
     duration_s: int = 10
-    max_points: int | None = None
+    max_points: int | None = None  # None: лимит по правилам (дартс 2*throws, футбол 5+goal_balls)
     grace_s: float = 420.0
     bridge_speed: float = 10.0
     time_scale: float = 1.0
@@ -97,6 +114,49 @@ class Options:
     keep_dir: Path | None = None
     uncalibrated_test: bool = True
     uncalibrated_wait_s: float = UNCALIBRATED_WAIT_S
+    signals: tuple[str, ...] | None = None  # `launch.signals`; None: DEFAULT_SIGNALS
+    rules: Mapping[str, int | bool] = field(default_factory=dict)  # `launch.rules`
+    trial_seconds: float | None = None  # дописать к команде `--trial-seconds` (Unity-игры)
+    tutorial_read_s: float = TUTORIAL_READ_S  # `--tutorial-read-seconds`; 0: не дописывать
+
+    @property
+    def launch_signals(self) -> tuple[str, ...]:
+        return self.signals or DEFAULT_SIGNALS[self.discipline]
+
+    @property
+    def launch_extra(self) -> dict[str, Any]:
+        """Поля `launch.json`, которые лаунчер пока не передаёт."""
+        extra: dict[str, Any] = {"signals": list(self.launch_signals)}
+        if self.rules:
+            extra["rules"] = dict(self.rules)
+        return extra
+
+    @property
+    def launch_rules(self) -> LaunchRules:
+        """Настройки с умолчаниями; ключи уже проверены `launch_problem`."""
+        return LaunchRules(**self.rules)  # type: ignore[arg-type]
+
+    @property
+    def section_limit(self) -> int | None:
+        """`max_points` для `launch.json`; у понга нет."""
+        return self.max_points or default_section_limit(self.discipline, self.launch_rules)
+
+
+def _request(opts: Options) -> GameRequest:
+    players = TEST_PLAYERS[: 2 if opts.discipline == "pong" else 1]
+    return GameRequest(uuid.uuid4(), opts.discipline, opts.duration_s, players, opts.section_limit)
+
+
+def launch_problem(opts: Options) -> str | None:
+    """Проверить `signals` и `rules` по схеме `Launch` до запуска игры."""
+    unknown = sorted(set(opts.rules) - set(RULE_FIELDS[opts.discipline]))
+    if unknown:
+        known = ", ".join(RULE_FIELDS[opts.discipline])
+        return f"{opts.discipline}: нет настроек {', '.join(unknown)} (есть: {known})"
+    # лимит по умолчанию считается из rules, поэтому здесь без него: сначала проверяются сами rules
+    request = replace(_request(replace(opts, rules={})), max_points=opts.max_points)
+    document = launch_document(request, Path("result.json"), "127.0.0.1", 1)
+    return schema_problem("Launch", {**document, **opts.launch_extra})
 
 
 def resolve_command(command: Sequence[str]) -> tuple[str, ...]:
@@ -129,32 +189,65 @@ def _env(name: str, value: str | None) -> Iterator[None]:
             os.environ[name] = old
 
 
+def _inject(path: Path, extra: Mapping[str, Any]) -> Callable[[], bool]:
+    """`SubprocessGameRunner` зовёт `bridge_ready` между записью `launch.json` и запуском игры:
+    здесь дописываются поля, которых лаунчер ещё не передаёт."""
+
+    def ready() -> bool:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**document, **extra}, ensure_ascii=False), encoding="utf-8")
+        return True
+
+    return ready
+
+
+def _runner(
+    opts: Options,
+    command: tuple[str, ...],
+    data_dir: Path,
+    bridge: CheckBridge,
+    request: GameRequest,
+) -> SubprocessGameRunner:
+    if opts.trial_seconds is not None:
+        command = (*command, TRIAL_ARG, f"{opts.trial_seconds:g}")
+    if opts.tutorial_read_s > 0:
+        command = (*command, TUTORIAL_ARG, f"{opts.tutorial_read_s:g}")
+    launch_path = session_dir(data_dir, request.session_id) / "launch.json"
+    return SubprocessGameRunner(
+        command,
+        None,
+        data_dir,
+        bridge.host,
+        bridge.port,
+        fullscreen=False,
+        grace_s=opts.grace_s,
+        bridge_ready=_inject(launch_path, opts.launch_extra),
+    )
+
+
 def run_check(opts: Options) -> Report:
     report = Report()
     command = resolve_command(opts.command)
     if not executable_exists(command):
         report.add("FAIL", "запуск", f"команда не найдена: {command[0] if command else '(пусто)'}")
         return report
-    players = TEST_PLAYERS[: 2 if opts.discipline == "pong" else 1]
-    request = GameRequest(uuid.uuid4(), opts.discipline, opts.duration_s, players, opts.max_points)
+    problem = launch_problem(opts)
+    if problem:
+        report.add("FAIL", "launch.json", problem)
+        return report
+    request = _request(opts)
     scale = None if opts.time_scale == 1.0 else f"{opts.time_scale:g}"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         data_dir = opts.keep_dir or Path(tmp)
         try:
             # мост сам калибрует сигналы до запуска игры, как лаунчер на стенде
             with (
-                CheckBridge(opts.discipline, opts.bridge_speed) as bridge,
+                CheckBridge(
+                    opts.discipline, opts.bridge_speed, signals=opts.launch_signals
+                ) as bridge,
                 _env(TIME_SCALE_ENV, scale),
             ):
-                runner = SubprocessGameRunner(
-                    command,
-                    None,
-                    data_dir,
-                    bridge.host,
-                    bridge.port,
-                    fullscreen=False,
-                    grace_s=opts.grace_s,
-                )
+                runner = _runner(opts, command, data_dir, bridge, request)
                 started = time.monotonic()
                 runner.start(request)
                 outcome, abort_sent = _wait(runner, bridge, opts)
@@ -201,10 +294,10 @@ def _abort_due(bridge: CheckBridge, now: float) -> bool:
     return first is not None and now - first >= ABORT_SETTLE_S
 
 
-def _wait(
-    runner: SubprocessGameRunner, bridge: CheckBridge, opts: Options
-) -> tuple[GameOutcome, bool]:
+def _wait(runner: GameRunner, bridge: CheckBridge, opts: Options) -> tuple[GameOutcome, bool]:
     abort_at: float | None = None
+    # свой срок проверки для зависшей игры: от лаунчера не зависит (понг он может ждать часами)
+    deadline = time.monotonic() + opts.duration_s + opts.grace_s
     abort_wait = opts.abort_wait_s or (LOST_ABORT_S / opts.time_scale + 15.0)
     try:
         while True:
@@ -212,6 +305,9 @@ def _wait(
             if outcome is not None:
                 return outcome, abort_at is not None
             now = time.monotonic()
+            if now > deadline:
+                runner.stop()
+                return Crashed(DETAIL_TIMEOUT), abort_at is not None
             if opts.abort_test and abort_at is None and _abort_due(bridge, now):
                 bridge.stop_serving()
                 abort_at = now
@@ -348,19 +444,22 @@ def _check_result(
         report.add("FAIL", "статус", f"игра сама записала aborted: {data['reason']}")
         return
     report.add("PASS", "статус", "finished")
-    _check_entries(report, opts, request, data["entries"])
+    if _check_entries(report, opts, request, data["entries"]):
+        _check_details(report, opts, data["entries"])
     _check_burst(report, opts, bursts, data["entries"])
 
 
 def _check_entries(
     report: Report, opts: Options, request: GameRequest, raw: list[dict[str, Any]]
-) -> None:
+) -> bool:
     entries = [RawEntry(e) for e in raw]
     problem = raw_entries_problem(raw, [p.code for p in request.players])
     if problem is None and opts.discipline != "pong":
         problem = entries_problem(opts.discipline, entries)
     if problem is None:
         problem = entry_details_problem(opts.discipline, raw)
+    if problem is None:
+        problem = goal_problem(opts.launch_rules, raw)
     if problem is None:
         problem = points_limit_problem(
             opts.discipline,
@@ -369,7 +468,7 @@ def _check_entries(
         )
     if problem:
         report.add("FAIL", "записи", problem)
-        return
+        return False
     report.add("PASS", "записи", "участники те же, points и wins по правилам сервера")
     if opts.discipline == "pong":
         winner = pong_winner_problem(entries)
@@ -377,28 +476,76 @@ def _check_entries(
             report.add("FAIL", "победитель", winner)
         else:
             report.add("PASS", "победитель", "ровно один")
+    return True
+
+
+def _check_details(report: Report, opts: Options, raw: list[dict[str, Any]]) -> None:
+    """Футбол `components`, понг `sets`. Сумму, зеркальность и `wins` уже проверили `записи`;
+    здесь: записаны ли подробности и согласуются ли они с `launch.rules`."""
+    name = {"football": "components", "pong": "sets"}.get(opts.discipline)
+    done = [e for e in raw if e["outcome"] == "completed"]
+    if name is None or not done:
+        return
+    if any(name not in e for e in done):
+        report.add("SKIP", name, "не записаны (по контракту необязательны), проверять нечего")
+        return
+    rules = opts.launch_rules
+    if opts.discipline == "football":
+        parts = done[0][name]
+        text = f"змейка {parts['snake']}, ворота {parts['goal']}, сумма равна points"
+        report.add("PASS", name, f"{text}, ворот не больше goal_balls={rules.goal_balls}")
+        return
+    sets = done[0][name]
+    score = ", ".join(f"{own}:{other}" for own, other in sets)
+    text = f"{score}; points равны сумме"
+    if len(done) < len(raw):
+        report.add("PASS", name, f"{text}; соперник не завершил: неполные сеты допустимы")
+        return
+    text += ", зеркальны, wins у выигравшего"
+    if len(sets) > rules.sets or any(max(row) != rules.points_to_win for row in sets):
+        expected = f"sets={rules.sets}, points_to_win={rules.points_to_win}"
+        report.add("WARN", name, f"{text}; не похоже на формат {expected}")
+    else:
+        report.add("PASS", name, text)
 
 
 def _check_burst(report: Report, opts: Options, bursts: int, raw: list[dict[str, Any]]) -> None:
     """Дартс и футбол запускают бросок и удар по `burst`: во время игры мост присылает события,
-    а игра, которая на них не реагирует, не наберёт ни одного очка. Это косвенный признак: игра
-    ничего не отвечает мосту, виден только результат."""
+    а игра, которая на них не реагирует, не наберёт очков. Это косвенный признак: игра ничего не
+    отвечает мосту, виден только результат."""
     if opts.discipline not in BURST_DISCIPLINES:
         return
     name = "burst"
     if bursts == 0:
         report.add("SKIP", name, "за время игры мост не прислал ни одного события burst")
         return
-    points = sum(e["points"] for e in raw if e["outcome"] == "completed")
+    done = [e for e in raw if e["outcome"] == "completed"]
+    points = sum(e["points"] for e in done)
+    sent = f"мост прислал {bursts} событий burst"
     if points > 0:
-        report.add("PASS", name, f"мост прислал {bursts} событий, игра набрала очки ({points})")
-    else:
+        goals = [e["components"]["goal"] for e in done if "components" in e]
+        if goals and not any(goals):
+            report.add(
+                "WARN",
+                name,
+                f"{sent}, очки только за змейку (ворота 0): манекен мог отбить все удары, "
+                "но проверьте, что удар по burst срабатывает",
+            )
+        else:
+            report.add("PASS", name, f"{sent}, игра набрала очки ({points})")
+        return
+    throws = opts.launch_rules.throws
+    if opts.discipline == "darts" and done and throws < DARTS_STRICT_THROWS:
         report.add(
-            "FAIL",
+            "WARN",
             name,
-            f"мост прислал {bursts} событий burst, а игра не набрала очков: "
-            "нет реакции на резкое сокращение мышцы",
+            f"{sent}, игра доиграла с 0 очков: прицел случаен, бросков {throws}, все могли "
+            f"пройти мимо; строгая проверка реакции: --rules throws={DARTS_STRICT_THROWS + 2}",
         )
+        return
+    report.add(
+        "FAIL", name, f"{sent}, а игра не набрала очков: нет реакции на резкое сокращение мышцы"
+    )
 
 
 def _check_uncalibrated(
@@ -410,26 +557,14 @@ def _check_uncalibrated(
 ) -> None:
     """Игра на реальных датчиках без калибровки не должна играть: `aborted` с понятной причиной."""
     name = "без калибровки"
-    request = GameRequest(
-        uuid.uuid4(),
-        opts.discipline,
-        opts.duration_s,
-        TEST_PLAYERS[: 2 if opts.discipline == "pong" else 1],
-        opts.max_points,
-    )
+    request = _request(opts)
     with (
-        CheckBridge(opts.discipline, opts.bridge_speed, calibrate=False) as bridge,
+        CheckBridge(
+            opts.discipline, opts.bridge_speed, signals=opts.launch_signals, calibrate=False
+        ) as bridge,
         _env(TIME_SCALE_ENV, scale),
     ):
-        runner = SubprocessGameRunner(
-            command,
-            None,
-            data_dir,
-            bridge.host,
-            bridge.port,
-            fullscreen=False,
-            grace_s=opts.grace_s,
-        )
+        runner = _runner(opts, command, data_dir, bridge, request)
         runner.start(request)
         outcome = _wait_for_exit(runner, opts.uncalibrated_wait_s)
     if isinstance(outcome, Aborted):

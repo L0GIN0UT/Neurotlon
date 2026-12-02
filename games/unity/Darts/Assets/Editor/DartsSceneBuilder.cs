@@ -16,8 +16,11 @@ namespace Neurotlon.Games.Darts.Editor
         const string SceneDir = "Assets/Scenes/";
 
         // Положение в сцене: игрок в начале координат смотрит вдоль +Z; арена та же, что в понге.
-        static readonly Vector3 EyePosition = new Vector3(0f, 1.66f, -0.25f);
+        static readonly Vector3 EyePosition = new Vector3(0f, 1.74f, -0.30f);
         static readonly Vector3 BoardCenter = new Vector3(0f, 1.70f, 1.50f);
+        // оперение: синий ракетки понга (Pong/Assets/Art/TableTennis/Materials/Rubber_Blue)
+        static readonly Color FlightBlue = new Color(0.248f, 0.506f, 0.906f, 1f);
+        static readonly Color FlightWhite = new Color(0.88f, 0.90f, 0.94f, 1f);     // полоса и кромка: ниже порога свечения
 
         [MenuItem("Neurotlon/Build Darts Scene")]
         public static void Build()
@@ -43,13 +46,13 @@ namespace Neurotlon.Games.Darts.Editor
 
         static void ImportTextures()
         {
-            var sisal = (TextureImporter)AssetImporter.GetAtPath(ArtDir + "sisal.png");
-            if (sisal != null)
+            var face = (TextureImporter)AssetImporter.GetAtPath(ArtDir + "face.png");
+            if (face != null)
             {
-                sisal.wrapMode = TextureWrapMode.Repeat;
-                sisal.mipmapEnabled = true;
-                sisal.anisoLevel = 8;
-                sisal.SaveAndReimport();
+                face.wrapMode = TextureWrapMode.Clamp;
+                face.mipmapEnabled = true;
+                face.anisoLevel = 8;
+                face.SaveAndReimport();
             }
             var wood = (TextureImporter)AssetImporter.GetAtPath(ArtDir + "wood.png");
             if (wood != null)
@@ -59,13 +62,6 @@ namespace Neurotlon.Games.Darts.Editor
                 wood.anisoLevel = 8;
                 wood.SaveAndReimport();
             }
-            var normal = (TextureImporter)AssetImporter.GetAtPath(ArtDir + "sisal_normal.png");
-            if (normal != null)
-            {
-                normal.textureType = TextureImporterType.NormalMap;
-                normal.wrapMode = TextureWrapMode.Repeat;
-                normal.SaveAndReimport();
-            }
         }
 
         struct MatDef
@@ -73,14 +69,12 @@ namespace Neurotlon.Games.Darts.Editor
             public Color Color;
             public float Smoothness;
             public float Metallic;
-            public bool Sisal;
 
-            public MatDef(Color color, float smoothness, float metallic, bool sisal)
+            public MatDef(Color color, float smoothness, float metallic)
             {
                 Color = color;
                 Smoothness = smoothness;
                 Metallic = metallic;
-                Sisal = sisal;
             }
         }
 
@@ -94,26 +88,17 @@ namespace Neurotlon.Games.Darts.Editor
         {
             var defs = new Dictionary<string, MatDef>
             {
-                { "DB_Black", new MatDef(Lin(0.025f, 0.025f, 0.028f), 0.10f, 0f, true) },
-                { "DB_Cream", new MatDef(Lin(0.86f, 0.78f, 0.58f), 0.10f, 0f, true) },
-                { "DB_Red", new MatDef(Lin(0.70f, 0.04f, 0.05f), 0.15f, 0f, true) },
-                { "DB_Green", new MatDef(Lin(0.03f, 0.40f, 0.15f), 0.15f, 0f, true) },
-                { "DB_Surround", new MatDef(Lin(0.02f, 0.02f, 0.022f), 0.15f, 0f, true) },
-                { "DB_Wire", new MatDef(Lin(0.72f, 0.73f, 0.76f), 0.75f, 0.9f, false) },
-                { "DB_Body", new MatDef(Lin(0.16f, 0.10f, 0.05f), 0.2f, 0f, false) },
-                { "DB_Number", new MatDef(Lin(0.92f, 0.92f, 0.90f), 0.45f, 0f, false) },
-                { "DB_CatchRing", new MatDef(Lin(0.035f, 0.035f, 0.04f), 0.3f, 0f, false) },
-                { "DT_Tungsten", new MatDef(Lin(0.42f, 0.43f, 0.47f), 0.75f, 0.95f, false) },
-                { "DT_Brass", new MatDef(Lin(0.80f, 0.56f, 0.16f), 0.7f, 0.95f, false) },
-                { "DT_Steel", new MatDef(Lin(0.78f, 0.79f, 0.83f), 0.8f, 0.95f, false) },
-                { "DT_Shaft", new MatDef(Lin(0.05f, 0.05f, 0.06f), 0.5f, 0f, false) },
-                { "DT_FlightRed", new MatDef(Lin(0.78f, 0.04f, 0.05f), 0.45f, 0f, false) },
-                { "DT_FlightWhite", new MatDef(Lin(0.93f, 0.93f, 0.95f), 0.45f, 0f, false) },
-                { "DT_FlightDark", new MatDef(Lin(0.05f, 0.05f, 0.07f), 0.45f, 0f, false) },
+                { "DB_Body", new MatDef(Lin(0.16f, 0.10f, 0.05f), 0.2f, 0f) },
+                { "DB_CatchRing", new MatDef(Lin(0.035f, 0.035f, 0.04f), 0.3f, 0f) },
+                { "DT_Tungsten", new MatDef(Lin(0.42f, 0.43f, 0.47f), 0.75f, 0.95f) },
+                { "DT_Brass", new MatDef(Lin(0.80f, 0.56f, 0.16f), 0.7f, 0.95f) },
+                { "DT_Steel", new MatDef(Lin(0.78f, 0.79f, 0.83f), 0.8f, 0.95f) },
+                { "DT_Shaft", new MatDef(Lin(0.05f, 0.05f, 0.06f), 0.5f, 0f) },
+                { "DT_FlightBlue", new MatDef(FlightBlue, 0.45f, 0f) },
+                { "DT_FlightWhite", new MatDef(Lin(0.93f, 0.93f, 0.95f), 0.45f, 0f) },
+                { "DT_FlightDark", new MatDef(Lin(0.05f, 0.05f, 0.07f), 0.45f, 0f) },
             };
             if (!AssetDatabase.IsValidFolder(ArtDir + "Materials")) AssetDatabase.CreateFolder("Assets/Art/Darts", "Materials");
-            var sisalTex = AssetDatabase.LoadAssetAtPath<Texture2D>(ArtDir + "sisal.png");
-            var sisalNormal = AssetDatabase.LoadAssetAtPath<Texture2D>(ArtDir + "sisal_normal.png");
             var result = new Dictionary<string, Material>();
             foreach (var kv in defs)
             {
@@ -124,17 +109,13 @@ namespace Neurotlon.Games.Darts.Editor
                 m.SetColor("_BaseColor", kv.Value.Color);
                 m.SetFloat("_Smoothness", kv.Value.Smoothness);
                 m.SetFloat("_Metallic", kv.Value.Metallic);
-                if (kv.Value.Sisal)
-                {
-                    m.SetTexture("_BaseMap", sisalTex);
-                    m.SetTextureScale("_BaseMap", Vector2.one);
-                    m.SetTexture("_BumpMap", sisalNormal);
-                    m.SetFloat("_BumpScale", 0.45f);
-                    m.EnableKeyword("_NORMALMAP");
-                }
                 if (isNew) AssetDatabase.CreateAsset(m, path); else EditorUtility.SetDirty(m);
                 result[kv.Key] = m;
             }
+            result["DB_Face"] = FaceMaterial();
+            // оперение без освещения: под прожектором не выцветает в белое, в руке не темнеет
+            Unlit(result["DT_FlightBlue"], FlightBlue);
+            Unlit(result["DT_FlightWhite"], FlightWhite);
             // материал прицела: светящийся, без освещения, с прозрачностью (вершинный цвет задаёт игра)
             string reticlePath = ArtDir + "Materials/Reticle.mat";
             var reticle = AssetDatabase.LoadAssetAtPath<Material>(reticlePath);
@@ -166,6 +147,31 @@ namespace Neurotlon.Games.Darts.Editor
             return result;
         }
 
+        static void Unlit(Material m, Color color)
+        {
+            m.shader = Shader.Find("Universal Render Pipeline/Unlit");
+            m.SetColor("_BaseColor", color);
+            EditorUtility.SetDirty(m);
+        }
+
+        // Лицо мишени по зонам очков (ArtSource/Darts/make_face.py). Без освещения: прожекторы не выбеливают зоны,
+        // белые цифры остаются белыми, а цвета те же, что у квадратиков бросков.
+        static Material FaceMaterial()
+        {
+            string path = ArtDir + "Materials/DB_Face.mat";
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m == null)
+            {
+                m = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                AssetDatabase.CreateAsset(m, path);
+            }
+            m.shader = Shader.Find("Universal Render Pipeline/Unlit");
+            m.SetColor("_BaseColor", Color.white);
+            m.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(ArtDir + "face.png"));
+            EditorUtility.SetDirty(m);
+            return m;
+        }
+
         static void ImportModels(Dictionary<string, Material> mats)
         {
             foreach (string model in new[] { "Dartboard", "Dart" })
@@ -174,6 +180,8 @@ namespace Neurotlon.Games.Darts.Editor
                 var importer = (ModelImporter)AssetImporter.GetAtPath(path);
                 if (importer == null) continue;
                 importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+                foreach (var id in new List<AssetImporter.SourceAssetIdentifier>(importer.GetExternalObjectMap().Keys))
+                    importer.RemoveRemap(id);                        // замены прежней модели (другие материалы) не остаются в .meta
                 importer.SaveAndReimport();
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 var names = new HashSet<string>();
@@ -270,7 +278,8 @@ namespace Neurotlon.Games.Darts.Editor
             var cam = go.AddComponent<Camera>();
             go.AddComponent<AudioListener>();
             go.transform.position = EyePosition;
-            go.transform.LookAt(BoardCenter + new Vector3(0f, -0.04f, 0f));
+            // взгляд горизонтальный, чуть выше центра: окружность прицела помещается между плашкой пробы и шкалами
+            go.transform.LookAt(BoardCenter + new Vector3(0f, 0.04f, 0f));
             cam.fieldOfView = 40f;
             cam.nearClipPlane = 0.05f;
             cam.farClipPlane = 80f;
