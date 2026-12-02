@@ -90,7 +90,7 @@ def test_cycle_without_segments_uses_the_default_rhythm() -> None:
         await conn.send(type="calibrate", signal="emg", step="cycle")
         running = await conn.until(lambda m: m["type"] == "calibration")
         assert running["status"] == "running"
-        assert running["phase"] == "tense"
+        assert running["phase"] == "relax"
 
     assert scenario(body).calls == [("emg", "cycle", None, None)]
 

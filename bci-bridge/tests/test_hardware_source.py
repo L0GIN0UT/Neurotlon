@@ -556,8 +556,8 @@ def test_cycle_uses_default_rhythm_when_not_given() -> None:
     rig.run(0.5, {"emg_left": BURST})
     status = rig.src.calibration_status("emg_left")
     assert status is not None
-    assert (status.segment, status.phase) == (1, "tense")
-    assert status.phase_left_s == pytest.approx(FAST_EMG.cycle_tense_s - 0.5, abs=0.1)
+    assert (status.segment, status.phase) == (1, "relax")
+    assert status.phase_left_s == pytest.approx(FAST_EMG.cycle_relax_s - 0.5, abs=0.1)
     rig.src.close()
 
 

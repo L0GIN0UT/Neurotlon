@@ -89,12 +89,12 @@ def test_rhythm_from_config_is_used() -> None:
     rig.feed(1.0, STRONG_SIGMA)
     status = rig.proc.calibration_status()
     assert status is not None
-    assert (status.segment, status.phase) == (1, "tense")
-    assert status.phase_left_s == pytest.approx(1.0, abs=0.1)
-    rig.feed(1.5, REST_SIGMA)
+    assert (status.segment, status.phase) == (1, "relax")
+    assert status.phase_left_s == pytest.approx(2.0, abs=0.1)
+    rig.feed(2.5, STRONG_SIGMA)
     status = rig.proc.calibration_status()
     assert status is not None
-    assert (status.segment, status.phase) == (2, "relax")
+    assert (status.segment, status.phase) == (2, "tense")
 
 
 def test_status_reports_segment_phase_and_time_left() -> None:
@@ -339,3 +339,16 @@ def test_config_rhythm_must_fit_protocol_limits(over: dict[str, float]) -> None:
 def test_config_rhythm_at_protocol_limits_is_accepted() -> None:
     EmgConfig(cycle_tense_s=2.0, cycle_relax_s=2.0, cycle_repeats=4)
     EmgConfig(cycle_tense_s=7.5, cycle_relax_s=7.5, cycle_repeats=4)
+
+
+@pytest.mark.parametrize("transition", [0.0, 1.5, 1.9])
+def test_default_rhythm_starts_with_relaxation_and_calibrates(transition: float) -> None:
+    """5/5/5/5, расслабление первым: переходы отсекаются, покой и максимум на месте."""
+    rig = Rig(config(transition_s=transition))
+    rig.proc.start_calibration("cycle", rig.t)
+    for sigma in (REST_SIGMA, STRONG_SIGMA, REST_SIGMA, STRONG_SIGMA):
+        rig.feed(5.0, sigma)
+    rig.feed(0.1, REST_SIGMA)
+    assert rig.status() == ("done", None)
+    assert rig.proc.rest == pytest.approx(0.93 * REST_SIGMA, rel=0.2)
+    assert rig.proc.peak == pytest.approx(0.93 * STRONG_SIGMA, rel=0.2)
