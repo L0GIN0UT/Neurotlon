@@ -21,10 +21,17 @@ from neurotlon_launcher.bridge_link import (
     StrikeRecord,
     follow_progress,
 )
+from neurotlon_launcher.calibration import PlanStep, station_plan
+from neurotlon_launcher.disciplines import signals_for
 from neurotlon_launcher.game import GameOutcome, GameRequest
 from neurotlon_launcher.outbox import ActiveSession, OutboxItem
 
 _T = TypeVar("_T")
+
+
+def default_plan(discipline: str) -> tuple[PlanStep, ...]:
+    """Шаги стенда дисциплины с сигналами по умолчанию."""
+    return station_plan(discipline, signals_for(discipline))
 
 
 def eligibility(

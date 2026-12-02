@@ -21,7 +21,8 @@ from neurotlon_launcher.bridge_link import (
     parse_progress,
     parse_sample,
 )
-from neurotlon_launcher.calibration import Calibrate, CalibrationRun, Reset, plan_for
+from neurotlon_launcher.calibration import Calibrate, CalibrationRun, Reset
+from neurotlon_launcher.testing import default_plan
 
 TIMEOUT_S = 5.0
 
@@ -331,7 +332,9 @@ def test_names_used_by_the_launcher_exist_in_the_bridge_schema() -> None:
     schema = json.loads((shared_dir() / "bridge-protocol.schema.json").read_text(encoding="utf-8"))
     defs = schema["$defs"]
     assert set(FINAL_STEPS) <= set(defs["CalibrationStep"]["enum"])
-    plan = [step for discipline in ("darts", "pong") for step in plan_for(discipline)]
+    plan = [
+        step for discipline in ("darts", "football", "pong") for step in default_plan(discipline)
+    ]
     assert {step.kind for step in plan} <= set(defs["CalibrationStep"]["enum"])
     assert {s for step in plan for s in step.signals} <= set(defs["SignalName"]["enum"])
     assert "calibration_state" in defs["Feature"]["enum"]
@@ -361,7 +364,7 @@ def test_link_runs_calibration_against_the_real_bridge(real_bridge: BridgeServer
         assert set(view.states.values()) == {"emulated"} and view.emulated
         assert view.hello is not None and "calibration_state" in view.hello.features
         assert view.calibrated == frozenset()  # эмулятору калибровка не нужна
-        run = CalibrationRun(plan_for("darts"), fresh=True)
+        run = CalibrationRun(default_plan("darts"), fresh=True)
         now = 0.0
         deadline = time.monotonic() + TIMEOUT_S
         while not run.view(connection.view()).ready and time.monotonic() < deadline:

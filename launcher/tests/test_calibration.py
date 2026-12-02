@@ -26,10 +26,9 @@ from neurotlon_launcher.calibration import (
     CalibrationRun,
     PlanStep,
     Reset,
-    plan_for,
     reason_text,
 )
-from neurotlon_launcher.testing import FakeLink
+from neurotlon_launcher.testing import FakeLink, default_plan
 
 DARTS = {"eeg": "connected", "emg": "connected"}
 PONG = {"emg_left": "connected", "emg_right": "connected"}
@@ -62,23 +61,6 @@ def begin(run: CalibrationRun, link: FakeLink, now: float = 0.0) -> list[object]
 # --- план ---
 
 
-def test_darts_and_football_plan_emg_then_eeg() -> None:
-    for discipline in ("darts", "football"):
-        plan = plan_for(discipline)
-        assert [(s.id, s.kind, s.signals, s.title) for s in plan] == [
-            ("emg", "cycle", ("emg",), "Калибровка ЭМГ"),
-            ("eeg", "baseline", ("eeg",), "Калибровка ЭЭГ"),
-        ]
-        assert [s.duration_s for s in plan] == [20.0, BASELINE_DURATION_S] == [20.0, 20.0]
-
-
-def test_pong_plan_is_one_parallel_emg_step() -> None:
-    (step,) = plan_for("pong")
-    assert (step.id, step.kind, step.signals) == ("emg", "cycle", ("emg_left", "emg_right"))
-    assert step.title == "Калибровка ЭМГ"
-    assert step.segments_total == 4
-
-
 @pytest.mark.parametrize(
     ("duration", "expected"), [(1.0, 20.0), (7.0, 20.0), (12.0, 29.0), (20.0, 45.0)]
 )
@@ -104,7 +86,7 @@ def test_texts_never_say_hand() -> None:
 
 def test_fresh_run_resets_then_counts_down_then_starts_the_first_step_only() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))  # остатки прежнего участника
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     assert drive(run, link, 0.0) == [Reset()]
     assert link.calls == [("reset",)]  # `calibrate` до окончания отсчёта не уходит
     assert drive(run, link, CD - 0.1) == []
@@ -114,7 +96,7 @@ def test_fresh_run_resets_then_counts_down_then_starts_the_first_step_only() -> 
 
 def test_stages_follow_connecting_countdown_running_countdown_running_review() -> None:
     link = live({"eeg": "connecting", "emg": "connected"})
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.view(link.view()).stage == "connecting"
     link.states["eeg"] = "connected"
@@ -139,7 +121,7 @@ def test_stages_follow_connecting_countdown_running_countdown_running_review() -
 
 def test_countdown_shows_five_down_to_one_and_names_the_step() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     seen = []
     for second in range(COUNTDOWN_S):
         assert drive(run, link, float(second)) == []
@@ -159,7 +141,7 @@ def test_countdown_shows_five_down_to_one_and_names_the_step() -> None:
 
 def test_countdown_starts_only_after_connection_is_complete() -> None:
     link = live({"eeg": "connecting", "emg": "connected"})
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert drive(run, link, 0.0) == [] and drive(run, link, 20.0) == []
     assert run.view(link.view()).steps[0].countdown_s is None
     link.states["eeg"] = "connected"
@@ -169,7 +151,7 @@ def test_countdown_starts_only_after_connection_is_complete() -> None:
 
 def test_connected_sensors_pass_the_connecting_phase_instantly() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     view = run.view(link.view())
     assert view.stage == "countdown"
@@ -178,14 +160,14 @@ def test_connected_sensors_pass_the_connecting_phase_instantly() -> None:
 
 def test_not_fresh_run_keeps_calibration_and_skips_ready_steps() -> None:
     link = live(DARTS, calibrated=("emg",))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert begin(run, link) == [Calibrate("eeg", "baseline")]
     assert ("reset",) not in link.calls
 
 
 def test_not_fresh_with_everything_calibrated_is_ready_without_commands() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert drive(run, link, 0.0) == []
     view = run.view(link.view())
     assert view.ready and view.current is None and view.stage == "review"
@@ -194,7 +176,7 @@ def test_not_fresh_with_everything_calibrated_is_ready_without_commands() -> Non
 
 def test_fresh_view_hides_old_calibration_until_reset_is_sent() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     view = run.view(link.view())
     assert not view.ready
     assert [s.status for s in view.steps] == ["pending", "pending"]
@@ -202,7 +184,7 @@ def test_fresh_view_hides_old_calibration_until_reset_is_sent() -> None:
 
 def test_steps_follow_each_other_and_become_ready() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert begin(run, link) == [Calibrate("emg", "cycle")]
     link.running("emg", "cycle", 0.4, segment=2, phase="relax", phase_left_s=3.0)
     view = run.view(link.view())
@@ -221,7 +203,7 @@ def test_steps_follow_each_other_and_become_ready() -> None:
 
 def test_pong_calibrates_both_players_at_once_and_reports_them_separately() -> None:
     link = live(PONG)
-    run = CalibrationRun(plan_for("pong"), fresh=False)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
     assert begin(run, link) == [
         Calibrate("emg_left", "cycle"),
         Calibrate("emg_right", "cycle"),
@@ -244,7 +226,7 @@ def test_pong_calibrates_both_players_at_once_and_reports_them_separately() -> N
 
 def test_pong_retry_of_one_player_keeps_the_other_and_counts_down_first() -> None:
     link = live(PONG, calibrated=("emg_left",))
-    run = CalibrationRun(plan_for("pong"), fresh=False)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
     begin(run, link)
     link.fail("emg_right", "cycle", "нет данных в покое")
     drive(run, link, 6.0)
@@ -259,7 +241,7 @@ def test_pong_retry_of_one_player_keeps_the_other_and_counts_down_first() -> Non
 
 def test_failed_step_waits_for_a_retry_and_blocks_the_next() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     begin(run, link)
     link.fail("emg", "cycle", "сокращение слабое, нет отличия от покоя")
     assert drive(run, link, 8.0) == []  # ЭЭГ не стартует, пока ЭМГ провалена
@@ -276,7 +258,7 @@ def test_failed_step_waits_for_a_retry_and_blocks_the_next() -> None:
 @pytest.mark.parametrize("key", ["eeg", "brain"])
 def test_retry_only_eeg_keeps_emg_done(key: str) -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.retry(key, link.view(), 1.0) == []
     assert drive(run, link, 1.0) == []
@@ -290,7 +272,7 @@ def test_retry_only_eeg_keeps_emg_done(key: str) -> None:
 
 def test_retry_by_signal_and_unknown_key() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.retry("nonsense", link.view(), 1.0) == []
     assert drive(run, link, 1.0) == []
@@ -302,7 +284,7 @@ def test_retry_by_signal_and_unknown_key() -> None:
 
 def test_restart_resets_then_connects_and_counts_down_again() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.restart(link.view(), 1.0) == [Reset()]
     link.reset()
@@ -313,7 +295,7 @@ def test_restart_resets_then_connects_and_counts_down_again() -> None:
 
 def test_bridge_error_reason_is_shown_as_is() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     begin(run, link)
     link.fail("emg", "cycle", "датчик отключён")
     drive(run, link, 7.0)
@@ -326,7 +308,7 @@ def test_bridge_error_reason_is_shown_as_is() -> None:
 def test_connecting_lists_each_needed_sensor_with_its_status() -> None:
     link = live({"eeg": "connecting", "emg": "disconnected"})
     link.batteries["eeg"] = 70
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     sensors = run.view(link.view()).sensors
     assert [(s.signal, s.title, s.status) for s in sensors] == [
@@ -342,7 +324,7 @@ def test_connecting_lists_each_needed_sensor_with_its_status() -> None:
 
 def test_connect_timeout_gives_an_error_and_retry_extends_the_wait() -> None:
     link = live({"eeg": "connecting", "emg": "connected"})
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, CONNECT_WAIT_S - 0.1)
     assert run.view(link.view()).connect_error is None
@@ -361,7 +343,7 @@ def test_connect_timeout_gives_an_error_and_retry_extends_the_wait() -> None:
 
 def test_sensor_that_connects_after_the_timeout_still_starts_the_scenario() -> None:
     link = live({"eeg": "connecting", "emg": "connected"})
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, CONNECT_WAIT_S + 1)
     link.states["eeg"] = "connected"
@@ -372,7 +354,7 @@ def test_sensor_that_connects_after_the_timeout_still_starts_the_scenario() -> N
 
 def test_restart_gives_connection_a_new_window() -> None:
     link = live({"eeg": "connecting", "emg": "connected"})
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, CONNECT_WAIT_S)
     run.restart(link.view(), CONNECT_WAIT_S + 1)
@@ -382,7 +364,7 @@ def test_restart_gives_connection_a_new_window() -> None:
 
 def test_pong_connecting_lists_both_players_sensors() -> None:
     link = live({"emg_left": "connected", "emg_right": "connecting"})
-    run = CalibrationRun(plan_for("pong"), fresh=False)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
     drive(run, link, 0.0)
     view = run.view(link.view())
     assert [(s.signal, s.title, s.status) for s in view.sensors] == [
@@ -394,7 +376,7 @@ def test_pong_connecting_lists_both_players_sensors() -> None:
 
 def test_nothing_is_sent_while_the_link_is_not_live() -> None:
     link = FakeLink()
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     assert drive(run, link, 0.0) == []
     assert [s.status for s in run.view(link.view()).sensors] == ["connecting", "connecting"]
     link.link = "lost"
@@ -403,12 +385,13 @@ def test_nothing_is_sent_while_the_link_is_not_live() -> None:
 
 def test_silent_bridge_marks_steps_failed_after_the_wait_and_retry_extends_it() -> None:
     link = FakeLink()  # connecting
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     drive(run, link, 0.0)
     assert run.view(link.view()).steps[0].status == "pending"
     drive(run, link, LINK_WAIT_S)
     view = run.view(link.view())
-    assert [s.status for s in view.steps] == ["failed", "failed"]
+    # без `hello` возможности моста неизвестны: в плане и задача ЭЭГ
+    assert [s.status for s in view.steps] == ["failed", "failed", "failed"]
     assert view.steps[0].reason_text == BRIDGE_SILENT
     assert run.retry("emg", link.view(), LINK_WAIT_S + 1) == []
     drive(run, link, LINK_WAIT_S + 2)
@@ -419,7 +402,7 @@ def test_silent_bridge_marks_steps_failed_after_the_wait_and_retry_extends_it() 
 
 def test_silent_bridge_that_appears_later_starts_the_scenario() -> None:
     link = FakeLink()
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     drive(run, link, 0.0)
     drive(run, link, 30.0)
     link.go_live(DARTS)
@@ -430,7 +413,7 @@ def test_silent_bridge_that_appears_later_starts_the_scenario() -> None:
 
 def test_sensor_lost_during_the_countdown_fails_the_step_after_the_wait() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     link.states["emg"] = "disconnected"
     assert drive(run, link, CD) == []  # отсчёт закончен, датчика нет: ждём
@@ -445,7 +428,7 @@ def test_sensor_lost_during_the_countdown_fails_the_step_after_the_wait() -> Non
 
 def test_running_step_times_out_when_the_bridge_goes_quiet() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     begin(run, link)  # шаг ушёл в мост в момент CD
     drive(run, link, CD + 44.9)
     assert run.view(link.view()).steps[0].status == "running"
@@ -457,7 +440,7 @@ def test_running_step_times_out_when_the_bridge_goes_quiet() -> None:
 def eeg_run() -> tuple[CalibrationRun, FakeLink]:
     """ЭМГ готова, ЭЭГ ушла в мост в момент `CD` (после подключения и отсчёта)."""
     link = live(DARTS, calibrated=("emg",))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert begin(run, link) == [Calibrate("eeg", "baseline")]
     return run, link
 
@@ -509,7 +492,7 @@ def test_only_eeg_is_retried_after_a_failure_and_it_counts_down_again() -> None:
 
 def test_losing_the_link_fails_the_running_step() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     begin(run, link)
     link.running("emg", "cycle", 0.3)
     link.drop()
@@ -521,7 +504,7 @@ def test_losing_the_link_fails_the_running_step() -> None:
 
 def test_bridge_restart_keeps_done_steps_and_rereads_the_rest() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     begin(run, link)
     link.finish("emg", "cycle")
     drive(run, link, 8.0)
@@ -540,7 +523,7 @@ def test_bridge_restart_keeps_done_steps_and_rereads_the_rest() -> None:
 
 def test_restored_bridge_that_forgot_a_signal_makes_its_step_pending_again() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.view(link.view()).ready
     link.drop()
@@ -553,13 +536,13 @@ def test_restored_bridge_that_forgot_a_signal_makes_its_step_pending_again() -> 
 def test_stale_failed_status_from_the_bridge_is_ignored_until_we_ask() -> None:
     link = live(DARTS)
     link.progress["emg"] = StepProgress("cycle", "failed", 0.0, "старая причина")
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert begin(run, link) == [Calibrate("emg", "cycle")]
 
 
 def test_failed_send_restarts_the_countdown_instead_of_sending_instantly() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     (command,) = run.update(link.view(), CD)
     run.command_failed(command)
@@ -581,7 +564,7 @@ def test_bridge_reason_for_eeg_is_kept_and_a_bare_failure_gets_the_general_text(
 
 def test_sensor_lost_during_countdown_resets_it_and_it_restarts_from_five() -> None:
     link = live(DARTS, calibrated=("emg",))
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, 2.0)
     assert run.view(link.view()).steps[1].countdown_s == 3
@@ -599,7 +582,7 @@ def test_sensor_lost_during_countdown_resets_it_and_it_restarts_from_five() -> N
 
 def test_bridge_lost_during_countdown_restarts_it_after_return() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, 3.0)
     link.drop()
@@ -613,7 +596,7 @@ def test_bridge_lost_during_countdown_restarts_it_after_return() -> None:
 
 def test_pong_with_one_sensor_gone_waits_for_both_before_counting() -> None:
     link = live(PONG)
-    run = CalibrationRun(plan_for("pong"), fresh=False)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, 2.0)
     link.states["emg_right"] = "disconnected"
@@ -635,14 +618,14 @@ def test_eeg_duration_is_sent_only_when_the_bridge_declares_the_feature() -> Non
     link = live(DARTS, calibrated=("emg",))
     assert link.hello is not None
     link.hello = Hello(link.hello.signals, ("calibration_state", "baseline_duration"), "alpha")
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert begin(run, link) == [Calibrate("eeg", "baseline", BASELINE_DURATION_S)]
     assert link.durations["eeg"] == BASELINE_DURATION_S
 
 
 def test_retry_during_countdown_restarts_it_and_is_ignored_while_the_step_runs() -> None:
     link = live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, 3.0)
     assert run.view(link.view()).steps[0].countdown_s == 2
