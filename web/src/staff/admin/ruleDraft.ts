@@ -28,7 +28,6 @@ export const NUMBER_RULES: Record<Discipline, NumberSpec[]> = {
 
 export interface RuleDraft {
   numbers: Partial<Record<NumberRule, string>>
-  singleSensor: boolean
 }
 
 function current(discipline: DisciplineSettings): Rules {
@@ -41,7 +40,6 @@ export function ruleDraft(discipline: DisciplineSettings): RuleDraft {
     numbers: Object.fromEntries(
       NUMBER_RULES[discipline.code].map((spec) => [spec.id, String(rules[spec.id])]),
     ),
-    singleSensor: rules.single_sensor ?? false,
   }
 }
 
@@ -63,9 +61,6 @@ export function changedRules(discipline: DisciplineSettings, draft: RuleDraft): 
   for (const spec of NUMBER_RULES[discipline.code]) {
     const value = Number(draft.numbers[spec.id])
     if (value !== rules[spec.id]) changes[spec.id] = value
-  }
-  if (discipline.code === 'football' && draft.singleSensor !== rules.single_sensor) {
-    changes.single_sensor = draft.singleSensor
   }
   return Object.keys(changes).length > 0 ? changes : null
 }

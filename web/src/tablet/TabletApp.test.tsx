@@ -378,7 +378,7 @@ describe('football flow', () => {
         section: 'physical',
         duration_s: 180,
         max_points: 10,
-        rules: { goal_balls: 5, element_limit_s: 90, single_sensor: false },
+        rules: { goal_balls: 5, element_limit_s: 90 },
       }),
     )
     await toEntry(server)
@@ -738,7 +738,7 @@ describe('settings changed in the admin', () => {
       section: 'physical',
       duration_s: 180,
       max_points: 5 + goal_balls,
-      rules: { goal_balls, element_limit_s: 90, single_sensor: false },
+      rules: { goal_balls, element_limit_s: 90 },
     })
 
   test('a new record reads the config again without a reload', async () => {

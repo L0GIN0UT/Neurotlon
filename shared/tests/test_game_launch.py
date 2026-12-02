@@ -261,6 +261,10 @@ def test_new_shapes_match_station_api(name: str) -> None:
         # настройки в API строгие, launch.json терпит будущие поля
         assert api.pop("additionalProperties") is False
         assert "additionalProperties" not in launch
+    if name == "FootballRules":
+        # режим с одним датчиком задаётся на стенде: его пишет лаунчер, сервер не хранит
+        assert launch["properties"].pop("single_sensor")["type"] == "boolean"
+        assert "single_sensor" not in api["properties"]
     assert api == launch
 
 

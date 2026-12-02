@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from neurotlon_server.models import AuditLog, Participant, SectionResult, Team
+from neurotlon_server.models import AuditLog, Discipline, Participant, SectionResult, Team
 from neurotlon_server.results import ResultSubmission, payload_hash
 from neurotlon_server.rules import RULE_MODELS
 
@@ -388,7 +388,7 @@ def test_conflicts_show_details(
 
 DEFAULT_RULES: dict[str, dict[str, Any]] = {
     "darts": {"throws": 3},
-    "football": {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False},
+    "football": {"goal_balls": 3, "element_limit_s": 90},
     "pong": {"points_to_win": 5, "sets": 1},
 }
 
@@ -428,7 +428,7 @@ def test_rule_defaults_and_bounds_match_openapi() -> None:
     [
         ("pong", {"points_to_win": 7, "sets": 3}),
         ("darts", {"throws": 5}),
-        ("football", {"goal_balls": 4, "element_limit_s": 60, "single_sensor": True}),
+        ("football", {"goal_balls": 4, "element_limit_s": 60}),
     ],
 )
 def test_rules_are_saved_audited_and_served(
@@ -472,7 +472,7 @@ def test_partial_rules_keep_the_other_fields(app: FastAPI, db: Session) -> None:
         ("darts", {"throws": True}),
         ("darts", {"throws": None}),
         ("football", {"element_limit_s": 29}),
-        ("football", {"single_sensor": 1}),
+        ("football", {"single_sensor": True}),  # set on the stand only
         ("football", {"goal_balls": 11}),
         ("football", {}),
     ],
@@ -693,3 +693,24 @@ def test_unknown_setting_is_not_echoed(app: FastAPI, db: Session, body: dict[str
     assert (response.status_code, response.json()["code"]) == (422, "invalid_request")
     assert "unknown field" in response.text
     assert "secret_key" not in response.text
+
+
+def test_a_stored_single_sensor_is_ignored(app: FastAPI, client: TestClient, db: Session) -> None:
+    """The mode moved to the stand settings; a value saved before must not break anything."""
+    row = db.get(Discipline, "football")
+    assert row is not None
+    row.rules = {"goal_balls": 4, "element_limit_s": 60, "single_sensor": True}
+    db.commit()
+    expected = {"goal_balls": 4, "element_limit_s": 60}
+    admin = admin_client(app, db)
+    assert settings(admin)["football"]["rules"] == expected
+    _, headers = make_station(db, "s", "football")
+    config = client.get(f"{API}/me/config", headers=headers).json()
+    validate("DisciplineConfig", config)
+    assert config["rules"] == expected
+    saved = admin.patch(f"{API}/disciplines/football", json={"rules": {"goal_balls": 5}})
+    assert saved.status_code == 200, saved.text
+    db.expire_all()
+    stored = db.get(Discipline, "football")
+    assert stored is not None
+    assert stored.rules == {"goal_balls": 5, "element_limit_s": 60}

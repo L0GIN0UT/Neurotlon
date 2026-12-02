@@ -13,7 +13,6 @@ export interface DartsRules {
 export interface FootballRules {
   goal_balls: number
   element_limit_s: number
-  single_sensor: boolean
 }
 
 /** Настройки одной дисциплины: сервер присылает только поля своей. */
@@ -22,7 +21,7 @@ export type Rules = Partial<PongRules & DartsRules & FootballRules>
 export const DEFAULT_RULES = {
   pong: { points_to_win: 5, sets: 1 },
   darts: { throws: 3 },
-  football: { goal_balls: 3, element_limit_s: 90, single_sensor: false },
+  football: { goal_balls: 3, element_limit_s: 90 },
 } satisfies { pong: PongRules; darts: DartsRules; football: FootballRules }
 
 /** Конусов в змейке. */

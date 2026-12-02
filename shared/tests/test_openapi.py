@@ -126,7 +126,7 @@ def config(discipline: str, **fields: Any) -> dict[str, Any]:
     [
         ("pong", {"points_to_win": 7, "sets": 3}),
         ("darts", {"throws": 3}),
-        ("football", {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False}),
+        ("football", {"goal_balls": 3, "element_limit_s": 90}),
     ],
 )
 def test_rules_in_settings_and_config(

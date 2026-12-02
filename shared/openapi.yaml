@@ -1166,10 +1166,6 @@ components:
           maximum: 300
           default: 90
           description: Время на один элемент (змейка, ворота).
-        single_sensor:
-          type: boolean
-          default: false
-          description: Запасной режим с одним датчиком `emg`.
 
     DisciplineConfig:
       type: object

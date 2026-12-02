@@ -35,19 +35,6 @@ export function RuleFields({ code, draft, onChange }: Props) {
           </span>
         </label>
       ))}
-      {code === 'football' && (
-        <label className="field">
-          <span>
-            <input
-              type="checkbox"
-              checked={draft.singleSensor}
-              onChange={(e) => onChange({ ...draft, singleSensor: e.target.checked })}
-            />{' '}
-            Один датчик
-          </span>
-          <small className="field-hint">Запасной режим BCI-футбола</small>
-        </label>
-      )}
     </div>
   )
 }
