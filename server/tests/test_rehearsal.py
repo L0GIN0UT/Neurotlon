@@ -187,14 +187,27 @@ def test_generated_points_are_reproducible() -> None:
     assert [one._points("bci") for _ in range(20)] == [two._points("bci") for _ in range(20)]
 
 
-def test_pong_entries_have_one_winner_and_table_tennis_points() -> None:
+def test_pong_entries_have_one_winner_and_a_set_to_five() -> None:
     rehearsal = make_rehearsal()
     rehearsal.pong_winner[("NT01", "NT02")] = "NT02"
     for section in ("bci", "physical"):
         entries = rehearsal._entries("pong", section, ("NT01", "NT02"))
         by_code = {e["participant_code"]: e for e in entries}
-        assert by_code["NT02"]["wins"] == 1 and by_code["NT02"]["points"] == 11
-        assert by_code["NT01"]["wins"] == 0 and 0 <= by_code["NT01"]["points"] <= 9
+        assert by_code["NT02"]["wins"] == 1 and by_code["NT02"]["points"] == 5
+        lost = by_code["NT01"]["points"]
+        assert by_code["NT01"]["wins"] == 0 and 0 <= lost <= 4
+        assert by_code["NT01"]["sets"] == [[lost, 5]]
+        assert by_code["NT02"]["sets"] == [[5, lost]]
+
+
+def test_football_entries_are_split_into_snake_and_goal() -> None:
+    rehearsal = make_rehearsal()
+    rehearsal.max_points = 8
+    for _ in range(200):
+        (entry,) = rehearsal._entries("football", "bci", ("NT01",))
+        parts = entry["components"]
+        assert 0 <= parts["snake"] <= 5 and 0 <= parts["goal"] <= 3
+        assert parts["snake"] + parts["goal"] == entry["points"]
 
 
 def test_other_points_stay_in_range_and_differ() -> None:

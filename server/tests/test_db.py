@@ -120,27 +120,94 @@ def test_disciplines_seeded(url: str) -> None:
     with engine.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT code, name, modalities, game_duration_s, physical_duration_s "
-                "FROM discipline ORDER BY code"
+                "SELECT code, name, modalities, game_duration_s, physical_duration_s, "
+                "max_section_points, rules FROM discipline ORDER BY code"
             )
         ).all()
-    assert [(r[0], r[1], r[2]) for r in rows] == [
-        ("darts", "Дартс", '["eeg", "emg"]'),
-        ("football", "Футбол", '["eeg", "emg"]'),
-        ("pong", "Понг", '["emg"]'),
+        audited = conn.execute(text("SELECT COUNT(*) FROM audit_log")).scalar()
+    assert [tuple(r) for r in rows] == [
+        ("darts", "Дартс", '["eeg", "emg"]', 120, 120, 180, None),
+        ("football", "Футбол", '["eeg", "emg"]', 180, 180, 8, None),
+        ("pong", "Понг", '["emg"]', 120, 300, 10, None),
     ]
-    assert all((r[3], r[4]) == (120, 300) for r in rows)
+    assert audited == 0  # a fresh installation has nothing to report
+    engine.dispose()
 
 
-def test_max_section_points_defaults_to_10_and_is_bounded(url: str) -> None:
+def test_max_section_points_is_bounded(url: str) -> None:
     command.upgrade(_alembic_config(url), "head")
     engine = create_engine_from_settings(Settings(database_url=url))
-    with engine.connect() as conn:
-        limits = conn.execute(text("SELECT max_section_points FROM discipline")).scalars().all()
-    assert limits == [10, 10, 10]
     for bad in (0, 1001):
         with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.execute(text("UPDATE discipline SET max_section_points = :v"), {"v": bad})
+    engine.dispose()
+
+
+def _settings(engine: Engine) -> dict[str, tuple[int, int, int]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT code, game_duration_s, physical_duration_s, max_section_points "
+                "FROM discipline"
+            )
+        ).all()
+    return {r[0]: (r[1], r[2], r[3]) for r in rows}
+
+
+def test_rules_migration_keeps_data_and_owner_settings(url: str) -> None:
+    config = _alembic_config(url)
+    command.upgrade(config, "0011")
+    engine = create_engine_from_settings(Settings(database_url=url))
+    _insert(engine, "user", login="adm", password_hash="h", role="admin")
+    _participant(engine, "NT01")
+    _insert(engine, "section_result", **_result(discipline="football", points=9))
+    # the owner chose these two values; the rest are untouched seeds
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE discipline SET max_section_points = 40 WHERE code = 'darts'"))
+    _insert(
+        engine,
+        "audit_log",
+        at=NOW,
+        action="discipline.update",
+        object_type="discipline",
+        object_id="football",
+        user_id=1,
+        before='{"physical_duration_s": 200}',
+        after='{"physical_duration_s": 300}',
+    )
+    before = _settings(engine)
+    command.upgrade(config, "head")
+    migrated = {"darts": (120, 120, 40), "football": (180, 300, 8), "pong": (120, 300, 10)}
+    assert _settings(engine) == migrated
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT session_id, points, components, sets FROM section_result")
+        ).one()
+        changed = conn.execute(
+            text(
+                "SELECT object_id, before, after FROM audit_log "
+                "WHERE action = 'discipline.defaults_migrated' ORDER BY object_id"
+            )
+        ).all()
+    assert tuple(row) == ("s1", 9, None, None)
+    assert [tuple(r) for r in changed] == [
+        ("darts", '{"physical_duration_s": 300}', '{"physical_duration_s": 120}'),
+        (
+            "football",
+            '{"game_duration_s": 120, "max_section_points": 10}',
+            '{"game_duration_s": 180, "max_section_points": 8}',
+        ),
+    ]
+    with engine.begin() as conn:
+        conn.execute(text("""UPDATE section_result SET components = '{"snake": 5, "goal": 3}'"""))
+    command.downgrade(config, "0011")
+    assert _settings(engine) == before
+    assert "components" not in {c["name"] for c in inspect(engine).get_columns("section_result")}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT points FROM section_result")).scalar() == 9
+    command.upgrade(config, "head")
+    assert _settings(engine) == migrated
+    engine.dispose()
 
 
 def test_audit_log_is_append_only(engine: Engine) -> None:
@@ -366,7 +433,11 @@ def test_migration_turns_judges_into_admins(url: str) -> None:
     command.upgrade(config, "head")
     with engine.connect() as conn:
         rows = conn.execute(text('SELECT login, role, discipline FROM "user" ORDER BY id')).all()
-        audit_users = conn.execute(text("SELECT user_id FROM audit_log")).scalars().all()
+        audit_users = (
+            conn.execute(text("SELECT user_id FROM audit_log WHERE object_type <> 'discipline'"))
+            .scalars()
+            .all()
+        )
     assert [tuple(r) for r in rows] == [
         ("judy", "admin", None),
         ("vol", "volunteer", "darts"),
@@ -389,7 +460,9 @@ def test_migration_turns_judges_into_admins(url: str) -> None:
     command.upgrade(config, "head")
     with engine.connect() as conn:
         roles = conn.execute(text('SELECT role FROM "user" ORDER BY id')).scalars().all()
-        audit_rows = conn.execute(text("SELECT COUNT(*) FROM audit_log")).scalar()
+        audit_rows = conn.execute(
+            text("SELECT COUNT(*) FROM audit_log WHERE object_type <> 'discipline'")
+        ).scalar()
     assert roles == ["admin", "volunteer", "superuser"]
     assert audit_rows == 2
     engine.dispose()

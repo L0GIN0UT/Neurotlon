@@ -78,6 +78,8 @@ class Discipline(Base):
     win_points: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     # Upper bound of `points` for darts and football; pong scores by wins instead.
     max_section_points: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    # Rule settings (`rules.py`); null: the defaults.
+    rules: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Team(Base):
@@ -226,6 +228,9 @@ class SectionResult(Base):
     outcome: Mapped[str] = mapped_column(String)
     points: Mapped[int | None] = mapped_column(Integer)
     wins: Mapped[int | None]
+    # Football: {"snake": n, "goal": n}; pong: [[own, opponent], ...] by sets.
+    components: Mapped[dict[str, int] | None] = mapped_column(JSON(none_as_null=True))
+    sets: Mapped[list[list[int]] | None] = mapped_column(JSON(none_as_null=True))
     reason: Mapped[str | None] = mapped_column(String)
     comment: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String, default="entered", server_default="entered")

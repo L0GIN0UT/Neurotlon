@@ -38,6 +38,7 @@ from neurotlon_server.results import (
     session_participant_codes,
     submit_result,
 )
+from neurotlon_server.rules import effective_rules
 
 router = APIRouter(prefix="/api/v1", tags=["station"])
 
@@ -47,6 +48,7 @@ class ConfigOut(BaseModel):
     section: SectionName
     duration_s: int
     max_points: int | None
+    rules: dict[str, int | bool]
 
 
 class TeamOut(BaseModel):
@@ -120,6 +122,7 @@ def get_config(db: Db, caller: Anyone) -> ConfigOut:
             "section": caller.section,
             "duration_s": duration,
             "max_points": None if caller.discipline == "pong" else discipline.max_section_points,
+            "rules": effective_rules(caller.discipline, discipline.rules),
         }
     )
 

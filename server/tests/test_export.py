@@ -51,11 +51,17 @@ def test_export_headers_and_sheets(app: FastAPI, db: Session, played: None) -> N
     assert book["Итоги"][0] == [
         "Место",
         "Команда",
-        "Итого",
-        "Дартс",
-        "Футбол",
-        "Понг",
+        "Очки за дисциплины",
+        "Дартс: сумма очков",
+        "Футбол: K",
+        "Футбол: змейка S",
+        "Футбол: ворота G",
+        "Понг: матчи",
+        "Очко: дартс",
+        "Очко: футбол",
+        "Очко: понг",
         "Секций пройдено",
+        "Футбол без разбивки",
     ]
     assert book["Участники"][0] == [
         "Команда",
@@ -81,10 +87,18 @@ def test_export_matches_the_scoreboard(
     summary = book["Итоги"][1:]
     assert len(summary) == len(board) == 2
     for row, team in zip(summary, board, strict=True):
-        assert row[:3] == [team["rank"], team["name"], team["total"]]
-        assert row[3:6] == [team["by_discipline"][d] for d in ("darts", "football", "pong")]
-        assert row[6] == team["sections_passed"]
-    assert summary[0][:3] == [1, "Alpha", 4]
+        values, football = team["by_discipline"], team["football"]
+        assert row[:3] == [team["rank"], team["name"], team["score"]]
+        assert row[3:8] == [
+            values["darts"],
+            values["football"],
+            football["snake"],
+            football["goal"],
+            values["pong"],
+        ]
+        assert row[8:11] == [team["discipline_points"][d] for d in ("darts", "football", "pong")]
+        assert row[11] == team["sections_passed"]
+    assert summary[0][:4] == [1, "Alpha", 1, 4]
     member = book["Участники"][1]
     assert member[:3] == ["Alpha", "Name 1", 4]  # label and darts BCI points
     assert member[3:8] == [None, None, None, None, None]  # nothing entered there

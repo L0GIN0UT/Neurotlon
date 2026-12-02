@@ -5,7 +5,7 @@ from neurotlon_server.scoring import (
     PlaceholderScoring,
     ResultIn,
     TeamIn,
-    duel_score,
+    pong_matches,
     score_participants,
     score_teams,
     top_players,
@@ -25,9 +25,20 @@ def res(
     status: str = "confirmed",
     voided: bool = False,
     session: str = "",
+    components: tuple[int, int] | None = None,
 ) -> ResultIn:
     return ResultIn(
-        id, participant, discipline, section, outcome, points, wins, status, voided, session
+        id,
+        participant,
+        discipline,
+        section,
+        outcome,
+        points,
+        wins,
+        status,
+        voided,
+        session,
+        components,
     )
 
 
@@ -106,56 +117,44 @@ def _teams(*numbers: int) -> list[TeamIn]:
 def _rank(
     results: list[ResultIn], teams: list[TeamIn], people: list[ParticipantIn]
 ) -> list[tuple[int, int]]:
-    return [(t.number, s.rank) for t, s in score_teams(results, people, teams, DISCIPLINES, FAKE)]
+    return [(t.number, s.rank) for t, s in score_teams(results, people, teams, DISCIPLINES)]
 
 
-def test_team_sums_and_per_discipline() -> None:
+def test_team_values_per_discipline() -> None:
     people = [person(1, 1), person(2, 1), person(3, None)]
     results = [
         res(1, 1, points=10),
         res(2, 2, points=5),
-        res(3, 2, "football", points=2),
+        res(3, 2, "football", points=8, components=(5, 3)),
         res(4, 3, points=100),
     ]
-    ((_, team),) = score_teams(results, people, _teams(1), DISCIPLINES, FAKE)
-    assert team.total == 17
+    ((_, team),) = score_teams(results, people, _teams(1), DISCIPLINES)
     assert team.by_discipline == {"darts": 15, "football": 2, "pong": 0}
-    assert len(team.members) == 2
+    assert (team.snake, team.goal, team.football_legacy) == (5, 3, 0)
+    assert team.discipline_points == {"darts": 1, "football": 1, "pong": 0}
+    assert (team.score, team.sections_passed, len(team.members)) == (2, 3, 2)
 
 
-def test_ranking_by_total_first() -> None:
+def test_ranking_by_discipline_points_not_by_sum_of_points() -> None:
     people = [person(1, 1), person(2, 2)]
-    results = [res(1, 1, points=5), res(2, 2, points=9)]
-    assert _rank(results, _teams(1, 2), people) == [(2, 1), (1, 2)]
-
-
-def test_tie_break_sections_passed_then_bci_then_physical() -> None:
-    people = [person(1, 1), person(2, 2)]
-    # equal total 10: team 2 passed more sections
-    results = [res(1, 1, points=10), res(2, 2, points=10), res(3, 2, section="physical", points=0)]
-    assert _rank(results, _teams(1, 2), people) == [(2, 1), (1, 2)]
-    # equal total and sections: more BCI points wins
     results = [
-        res(1, 1, points=4),
-        res(2, 1, section="physical", points=6),
-        res(3, 2, points=6),
-        res(4, 2, section="physical", points=4),
-    ]
-    assert _rank(results, _teams(1, 2), people) == [(2, 1), (1, 2)]
-    # equal total, sections and BCI: more physical points wins
-    results = [
-        res(1, 1, points=5),
-        res(2, 1, section="physical", points=1),
-        res(3, 2, points=5),
-        res(4, 2, section="physical", points=3),
+        res(1, 1, points=500),  # a big darts lead is still one point
+        res(2, 2, points=1),
+        res(3, 2, "football", points=8, components=(5, 3)),
+        pong(4, 2, 1, "m"),
+        pong(5, 1, 0, "m"),
     ]
     assert _rank(results, _teams(1, 2), people) == [(2, 1), (1, 2)]
 
 
-def test_fully_equal_teams_share_rank() -> None:
-    people = [person(1, 1), person(2, 2), person(3, 3)]
-    results = [res(1, 1, points=5), res(2, 2, points=5), res(3, 3, points=1)]
-    assert _rank(results, _teams(1, 2, 3), people) == [(1, 1), (2, 1), (3, 3)]
+def test_equal_discipline_points_share_rank() -> None:
+    people = [person(1, 1), person(2, 2)]
+    results = [
+        res(1, 1, points=9),
+        res(2, 2, points=3),
+        res(3, 2, "football", points=8, components=(5, 3)),
+    ]
+    assert _rank(results, _teams(1, 2), people) == [(1, 1), (2, 1)]
 
 
 def test_finished_needs_all_members_with_all_sections() -> None:
@@ -167,21 +166,16 @@ def test_finished_needs_all_members_with_all_sections() -> None:
         )
     ]
     results.append(res(100, 3))
-    out = {
-        t.number: s.finished
-        for t, s in score_teams(results, people, _teams(1, 2), DISCIPLINES, FAKE)
-    }
+    out = {t.number: s.finished for t, s in score_teams(results, people, _teams(1, 2), DISCIPLINES)}
     assert out == {1: True, 2: False}
     results[0] = res(0, 1, outcome="not_completed", points=None)
-    out = {
-        t.number: s.finished for t, s in score_teams(results, people, _teams(1), DISCIPLINES, FAKE)
-    }
+    out = {t.number: s.finished for t, s in score_teams(results, people, _teams(1), DISCIPLINES)}
     assert out == {1: False}
 
 
 def test_team_without_members_is_not_finished() -> None:
-    ((_, team),) = score_teams([], [], _teams(1), DISCIPLINES, FAKE)
-    assert (team.finished, team.total) == (False, 0)
+    ((_, team),) = score_teams([], [], _teams(1), DISCIPLINES)
+    assert (team.finished, team.score) == (False, 0)
 
 
 def pong(id: int, participant: int, wins: int, session: str, **extra: object) -> ResultIn:
@@ -191,7 +185,7 @@ def pong(id: int, participant: int, wins: int, session: str, **extra: object) ->
 DUEL_PEOPLE = [person(1, 1), person(2, 2), person(3, 1), person(4, 2)]
 
 
-def test_duel_score_counts_pong_match_wins_per_team() -> None:
+def test_pong_matches_counts_pong_match_wins_per_team() -> None:
     results = [
         pong(1, 1, 1, "s1"),
         pong(2, 2, 0, "s1"),
@@ -200,15 +194,15 @@ def test_duel_score_counts_pong_match_wins_per_team() -> None:
         pong(5, 3, 1, "s3"),
         pong(6, 4, 0, "s3"),
     ]
-    assert duel_score(results, DUEL_PEOPLE) == {1: 2, 2: 1}
+    assert pong_matches(results, DUEL_PEOPLE) == {1: 2, 2: 1}
 
 
-def test_duel_score_ignores_points_and_other_disciplines() -> None:
+def test_pong_matches_ignores_points_and_other_disciplines() -> None:
     results = [res(1, 1, "darts", points=99), res(2, 2, "football", points=50)]
-    assert duel_score(results, DUEL_PEOPLE) == {1: 0, 2: 0}
+    assert pong_matches(results, DUEL_PEOPLE) == {}
 
 
-def test_duel_score_skips_voided_entered_and_unfinished() -> None:
+def test_pong_matches_skips_voided_entered_and_unfinished() -> None:
     results = [
         pong(1, 1, 1, "v", voided=True),
         pong(2, 2, 0, "v"),
@@ -216,18 +210,18 @@ def test_duel_score_skips_voided_entered_and_unfinished() -> None:
         pong(4, 2, 0, "e"),
         pong(5, 3, 1, "half"),  # the opponent's result has not arrived
     ]
-    assert duel_score(results, DUEL_PEOPLE) == {1: 0, 2: 0}
+    assert pong_matches(results, DUEL_PEOPLE) == {}
 
 
-def test_duel_score_skips_not_completed_match() -> None:
+def test_pong_matches_skips_not_completed_match() -> None:
     results = [
         pong(1, 1, 1, "n"),
         res(2, 2, "pong", outcome="not_completed", points=None, session="n"),
     ]
-    assert duel_score(results, DUEL_PEOPLE) == {1: 0, 2: 0}
+    assert pong_matches(results, DUEL_PEOPLE) == {}
 
 
-def test_duel_score_excludes_matches_in_conflict() -> None:
+def test_pong_matches_excludes_matches_in_conflict() -> None:
     results = [
         pong(1, 1, 1, "c1"),
         pong(2, 2, 0, "c1"),
@@ -236,12 +230,12 @@ def test_duel_score_excludes_matches_in_conflict() -> None:
         pong(5, 3, 1, "ok"),
         pong(6, 4, 0, "ok2", section="physical"),  # other section, other session: half a match
     ]
-    assert duel_score(results, DUEL_PEOPLE) == {1: 0, 2: 0}
+    assert pong_matches(results, DUEL_PEOPLE) == {}
 
 
-def test_duel_score_rejects_two_winners_and_unknown_teams() -> None:
+def test_pong_matches_rejects_two_winners_and_unknown_teams() -> None:
     results = [pong(1, 1, 1, "x"), pong(2, 2, 1, "x"), pong(3, 5, 1, "y"), pong(4, 2, 0, "y")]
-    assert duel_score(results, [*DUEL_PEOPLE, person(5, None)]) == {1: 0, 2: 0}
+    assert pong_matches(results, [*DUEL_PEOPLE, person(5, None)]) == {}
 
 
 def _top(results: list[ResultIn], numbers: dict[int, int], limit: int = 5, d: str = "darts"):  # type: ignore[no-untyped-def]
@@ -299,7 +293,7 @@ def test_top_players_empty_when_nobody_scored() -> None:
     assert _top([], {1: 1, 2: 2}) == []
 
 
-def test_duel_score_skips_same_team_and_teamless_matches() -> None:
+def test_pong_matches_skips_same_team_and_teamless_matches() -> None:
     results = [
         pong(1, 1, 1, "same"),  # players 1 and 3 are both on team 1
         pong(2, 3, 0, "same"),
@@ -309,4 +303,4 @@ def test_duel_score_skips_same_team_and_teamless_matches() -> None:
         pong(6, 2, 0, "free2"),
     ]
     people = [*DUEL_PEOPLE, person(5, None)]
-    assert duel_score(results, people) == {1: 0, 2: 0}
+    assert pong_matches(results, people) == {}

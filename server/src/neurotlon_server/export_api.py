@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from neurotlon_server.auth import Db, require_role
 from neurotlon_server.models import User
 from neurotlon_server.scoreboard_api import load_inputs
-from neurotlon_server.scoring import SECTIONS, SectionScoring, score_teams
+from neurotlon_server.scoring import DISCIPLINES, SECTIONS, SectionScoring, score_teams
 
 router = APIRouter(prefix="/api/v1", tags=["export"])
 
@@ -22,6 +22,21 @@ Exporter = Annotated[User, Depends(require_role("superuser", "admin"))]
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DISCIPLINE_TITLES = {"darts": "Дартс", "football": "Футбол", "pong": "Понг"}
 SECTION_TITLES = {"bci": "BCI", "physical": "физическая"}
+SUMMARY_HEADER: list[str | int | None] = [
+    "Место",
+    "Команда",
+    "Очки за дисциплины",
+    "Дартс: сумма очков",
+    "Футбол: K",
+    "Футбол: змейка S",
+    "Футбол: ворота G",
+    "Понг: матчи",
+    "Очко: дартс",
+    "Очко: футбол",
+    "Очко: понг",
+    "Секций пройдено",
+    "Футбол без разбивки",
+]
 
 
 def _write(sheet: Worksheet, row: list[str | int | None], bold: bool = False) -> None:
@@ -36,29 +51,29 @@ def _write(sheet: Worksheet, row: list[str | int | None], bold: bool = False) ->
 def build_workbook(db: Session, scoring: SectionScoring) -> Workbook:
     results, people, teams, disciplines = load_inputs(db)
     labels = {p.id: p.display_name or p.code for p in people}
-    codes = [
-        d.code for d in sorted(disciplines, key=lambda d: list(DISCIPLINE_TITLES).index(d.code))
-    ]
+    codes = [d.code for d in sorted(disciplines, key=lambda d: DISCIPLINES.index(d.code))]
     ranked = score_teams(results, people, teams, disciplines, scoring)
 
     workbook = Workbook()
     summary = workbook.active
     assert summary is not None
     summary.title = "Итоги"
-    _write(
-        summary,
-        ["Место", "Команда", "Итого", *[DISCIPLINE_TITLES[c] for c in codes], "Секций пройдено"],
-        bold=True,
-    )
+    _write(summary, SUMMARY_HEADER, bold=True)
     for team, score in ranked:
         _write(
             summary,
             [
                 score.rank,
                 team.name,
-                score.total,
-                *[score.by_discipline.get(c, 0) for c in codes],
+                score.score,
+                score.by_discipline["darts"],
+                score.by_discipline["football"],
+                score.snake,
+                score.goal,
+                score.by_discipline["pong"],
+                *[score.discipline_points[c] for c in DISCIPLINES],
                 score.sections_passed,
+                score.football_legacy,
             ],
         )
 

@@ -295,7 +295,7 @@ def test_corrected_result_changes_the_scoreboard(
     admin = staff(app, db, "admin")
     row = row_of(db, "NT01", "darts")
     admin.patch(f"{API}/results/{row.id}", json=FIX)
-    assert client.get(f"{API}/scoreboard").json()["teams"][0]["total"] == 5
+    assert client.get(f"{API}/scoreboard").json()["teams"][0]["by_discipline"]["darts"] == 5
 
 
 def test_station_replay_does_not_undo_a_correction(
@@ -341,7 +341,8 @@ def test_locked_rows_still_count_on_the_scoreboard(
     app: FastAPI, client: TestClient, db: Session, seeded: Seeded
 ) -> None:
     staff(app, db, "admin").post(f"{API}/results/lock")
-    assert client.get(f"{API}/scoreboard").json()["teams"][0]["total"] == 4
+    team = client.get(f"{API}/scoreboard").json()["teams"][0]
+    assert (team["by_discipline"]["darts"], team["score"]) == (4, 1)
 
 
 SESSION_DUP = "5d2f6a10-9b3c-4e1d-a7c8-0e4b1f2a3c6d"

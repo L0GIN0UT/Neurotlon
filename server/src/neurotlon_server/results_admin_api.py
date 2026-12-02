@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 
+from neurotlon_contracts.contract import entry_details_problem
 from neurotlon_server.audit import write_audit
 from neurotlon_server.auth import Db, require_role
 from neurotlon_server.codes import normalize_code
@@ -15,11 +16,22 @@ from neurotlon_server.errors import ProblemError, conflict, not_found
 from neurotlon_server.models import (
     CorrectionRequest,
     Discipline,
+    GameSession,
     Participant,
     SectionResult,
     User,
 )
-from neurotlon_server.results import DisciplineName, Reason, SectionName, points_over_limit
+from neurotlon_server.results import (
+    DETAIL_FIELDS,
+    Components,
+    DisciplineName,
+    Reason,
+    SectionName,
+    Sets,
+    goal_over_limit,
+    points_over_limit,
+    sets_wins_problem,
+)
 from neurotlon_server.scoring import COUNTED_STATUSES
 
 router = APIRouter(prefix="/api/v1/results", tags=["results"])
@@ -28,7 +40,7 @@ Staff = Annotated[User, Depends(require_role("admin", "superuser"))]
 
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
-_AUDITED = ("points", "wins", "outcome", "reason", "comment")
+_AUDITED = ("points", "wins", "components", "sets", "outcome", "reason", "comment")
 
 
 class ResultOut(BaseModel):
@@ -40,6 +52,8 @@ class ResultOut(BaseModel):
     outcome: str
     points: int | None
     wins: int | None
+    components: dict[str, int] | None
+    sets: list[list[int]] | None
     reason: str | None
     comment: str | None
     status: str
@@ -47,6 +61,8 @@ class ResultOut(BaseModel):
     finished_at: datetime
     version: int
     voided: bool
+    # Found when the result was received (the same codes as in the receipt).
+    warnings: list[str]
 
 
 class ResultPage(BaseModel):
@@ -59,6 +75,8 @@ class ResultPatch(BaseModel):
 
     points: int | None = Field(default=None, ge=0, le=1000)
     wins: int | None = Field(default=None, ge=0, le=1)
+    components: Components | None = None
+    sets: Sets | None = None
     outcome: Literal["completed", "not_completed"] | None = None
     reason: Reason | None = None
     comment: str | None = Field(default=None, max_length=200)
@@ -67,8 +85,10 @@ class ResultPatch(BaseModel):
     ]
 
 
-def _out(row: SectionResult, code: str) -> ResultOut:
+def _out(row: SectionResult, code: str, session: GameSession | None) -> ResultOut:
+    found = (session.warnings or []) if session else []
     return ResultOut(
+        warnings=[w["code"] for w in found if w["participant_code"] == code],
         id=row.id,
         session_id=row.session_id,
         participant_code=code,
@@ -77,6 +97,8 @@ def _out(row: SectionResult, code: str) -> ResultOut:
         outcome=row.outcome,
         points=row.points,
         wins=row.wins,
+        components=row.components,
+        sets=row.sets,
         reason=row.reason,
         comment=row.comment,
         status=row.status,
@@ -95,6 +117,34 @@ def _invalid(detail: str) -> ProblemError:
     return ProblemError(422, "invalid_entries", "Invalid entries", detail)
 
 
+def _sets_winner(sets: list[list[int]]) -> int:
+    """1 when the own side took more sets, else 0; a drawn match is refused."""
+    won, lost = sum(a > b for a, b in sets), sum(b > a for a, b in sets)
+    if won == lost:
+        raise _invalid("a match must have a winner: the sets are drawn")
+    return int(won > lost)
+
+
+def _derive_from_details(discipline: str, changes: dict[str, Any], new: dict[str, Any]) -> None:
+    """New details define the points (and the winner of pong sets); given values must agree."""
+    for name in DETAIL_FIELDS:
+        if name not in changes:
+            continue
+        if changes[name] is None:
+            raise _invalid(f"{name} must not be null")
+        if name == "components":
+            total = sum(changes[name].values())
+        else:
+            total = sum(own for own, _ in changes[name])
+        if "points" not in changes:
+            new["points"] = total
+    if discipline == "pong" and "sets" in changes:
+        winner = _sets_winner(changes["sets"])
+        if "wins" in changes and changes["wins"] != winner:
+            raise _invalid("wins do not match the sets")
+        new["wins"] = winner
+
+
 def _apply(db: Db, row: SectionResult, patch: ResultPatch) -> dict[str, Any]:
     """New field values for the row, validated by the same rules as a submission."""
     changes = patch.model_dump(exclude_unset=True, exclude={"change_reason"})
@@ -107,7 +157,7 @@ def _apply(db: Db, row: SectionResult, patch: ResultPatch) -> dict[str, Any]:
     if outcome != row.outcome:
         # Switching the outcome resets the fields that belong to the other one.
         if outcome == "not_completed":
-            new["points"] = new["wins"] = None
+            new["points"] = new["wins"] = new["components"] = new["sets"] = None
         else:
             new["reason"] = None
     new.update(changes)
@@ -115,23 +165,58 @@ def _apply(db: Db, row: SectionResult, patch: ResultPatch) -> dict[str, Any]:
     if new["comment"] == "":
         new["comment"] = None
     if outcome == "completed":
+        _derive_from_details(row.discipline, changes, new)
         if new["points"] is None or new["reason"] is not None:
             raise _invalid("completed needs points and no reason")
-    elif new["reason"] is None or new["points"] is not None or new["wins"] is not None:
-        raise _invalid("not_completed needs reason and no points or wins")
+    elif new["reason"] is None or any(
+        new[name] is not None for name in ("points", "wins", *DETAIL_FIELDS)
+    ):
+        raise _invalid("not_completed needs reason and no points, wins or details")
     if row.discipline != "pong" and new["wins"] is not None:
         raise _invalid("wins are only for pong")
-    if "points" in changes:  # fixing other fields must not trip over a lowered limit
-        discipline = db.get(Discipline, row.discipline)
-        assert discipline is not None
+    if outcome == "completed" and new["sets"] is not None and row.discipline == "pong":
+        mismatch = sets_wins_problem(new["wins"], new["sets"])
+        if mismatch:
+            raise _invalid(mismatch)
+    entry = {"participant_code": "player", **{k: v for k, v in new.items() if v is not None}}
+    # one entry only: the match of two players is checked in `_pong_siblings`
+    problem = entry_details_problem(row.discipline, [entry])
+    if problem:
+        raise _invalid(problem)
+    discipline = db.get(Discipline, row.discipline)
+    assert discipline is not None
+    # fixing other fields must not trip over a lowered limit
+    if outcome == "completed" and {"points", *DETAIL_FIELDS} & set(changes):
         message = points_over_limit(row.discipline, new["points"], discipline.max_section_points)
+        if not message and "components" in changes:
+            message = goal_over_limit(discipline, new["components"]["goal"])
         if message:
             raise _invalid(message)
     return new
 
 
-def _pong_siblings(db: Db, row: SectionResult, new: dict[str, Any]) -> list[SectionResult]:
-    """Match-level rules; returns the other rows that must get wins=0 in the same edit."""
+Sibling = tuple[SectionResult, dict[str, Any]]
+
+
+def _mirrored_siblings(
+    others: list[SectionResult], new: dict[str, Any], changes: set[str]
+) -> list[Sibling]:
+    """A match with sets: the opponent's sets, points and wins follow the edited row."""
+    if "sets" not in changes and new["wins"] != _sets_winner(new["sets"]):
+        raise _invalid("the winner of a match with sets changes only together with the sets")
+    mirrored = [[theirs, mine] for mine, theirs in new["sets"]]
+    values = {
+        "sets": mirrored,
+        "points": sum(own for own, _ in mirrored),
+        "wins": 1 - new["wins"],
+    }
+    return [(o, values) for o in others if any(getattr(o, k) != v for k, v in values.items())]
+
+
+def _pong_siblings(
+    db: Db, row: SectionResult, new: dict[str, Any], changes: set[str]
+) -> list[Sibling]:
+    """Match-level rules; returns the other rows that must change in the same edit."""
     if row.discipline != "pong":
         return []
     others = list(
@@ -144,15 +229,28 @@ def _pong_siblings(db: Db, row: SectionResult, new: dict[str, Any]) -> list[Sect
         )
     )
     completed = new["outcome"] == "completed"
-    if completed and row.wins == 1 and new["wins"] != 1:
-        raise _invalid("the winner cannot be removed: set wins=1 on the other player")
-    promoted = new["wins"] == 1 and row.wins != 1
-    changed = [o for o in others if promoted and o.outcome == "completed" and o.wins != 0]
-    if completed and others and all(o.outcome == "completed" for o in others):
-        wins = (new["wins"] or 0) + sum(0 if o in changed else (o.wins or 0) for o in others)
-        if wins != 1 or new["wins"] is None:
-            raise _invalid("both players completed: exactly one must have wins=1")
-    for other in changed:
+    both = completed and bool(others) and all(o.outcome == "completed" for o in others)
+    if completed and "sets" in changes and not both:
+        return []  # the winner came from the sets and there is no finished opponent to follow
+    if both and new["sets"] is not None:
+        changed = _mirrored_siblings(others, new, changes)
+    else:
+        if both and any(o.sets is not None for o in others):
+            raise _invalid("this match is recorded by sets: sets are required")
+        if completed and row.wins == 1 and new["wins"] != 1:
+            raise _invalid("the winner cannot be removed: set wins=1 on the other player")
+        promoted = new["wins"] == 1 and row.wins != 1
+        changed = [
+            (o, {"wins": 0})
+            for o in others
+            if promoted and o.outcome == "completed" and o.wins != 0
+        ]
+        if both:
+            demoted = {o.id for o, _ in changed}
+            wins = (new["wins"] or 0) + sum(0 if o.id in demoted else (o.wins or 0) for o in others)
+            if wins != 1 or new["wins"] is None:
+                raise _invalid("both players completed: exactly one must have wins=1")
+    for other, _ in changed:
         if other.status not in ("confirmed", "locked"):
             raise conflict("The other player's result is not confirmed")
     return changed
@@ -187,8 +285,14 @@ def list_results(
     if session_id:
         query = query.where(SectionResult.session_id == session_id)
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
-    rows = db.execute(query.limit(limit).offset(offset))
-    return ResultPage(total=total, items=[_out(row, code) for row, code in rows])
+    rows = db.execute(query.limit(limit).offset(offset)).all()
+    ids = {row.session_id for row, _ in rows}
+    sessions = {
+        s.session_id: s
+        for s in db.scalars(select(GameSession).where(GameSession.session_id.in_(ids)))
+    }
+    items = [_out(row, code, sessions.get(row.session_id)) for row, code in rows]
+    return ResultPage(total=total, items=items)
 
 
 class LockRequest(BaseModel):
@@ -267,10 +371,12 @@ def lock_results(
     return {"locked": locked}
 
 
-def _demote_sibling(db: Db, other: SectionResult, user: User, change_reason: str) -> None:
-    """The other pong player becomes the loser (wins=0) in the same transaction."""
+def _update_sibling(db: Db, sibling: Sibling, user: User, change_reason: str) -> None:
+    """The other pong player follows the correction in the same transaction."""
+    other, values = sibling
     version = other.version
     before = _snapshot(other) | {"version": version}
+    after = _snapshot(other) | values | {"version": version + 1}
     done = db.execute(
         update(SectionResult)
         .where(
@@ -279,7 +385,7 @@ def _demote_sibling(db: Db, other: SectionResult, user: User, change_reason: str
             SectionResult.status == other.status,
             SectionResult.voided_at.is_(None),
         )
-        .values(wins=0, version=version + 1)
+        .values(**values, version=version + 1)
     )
     assert isinstance(done, CursorResult)
     if done.rowcount != 1:
@@ -293,7 +399,7 @@ def _demote_sibling(db: Db, other: SectionResult, user: User, change_reason: str
         object_id=other.id,
         user_id=user.id,
         before=before,
-        after=_snapshot(other) | {"wins": 0, "version": version + 1, "participant_code": code},
+        after=after | {"participant_code": code},
         reason=change_reason,
     )
 
@@ -308,7 +414,7 @@ def patch_result(result_id: int, body: ResultPatch, db: Db, user: Staff) -> Resu
     if row.status not in ("confirmed", "locked"):
         raise conflict("Only confirmed or locked results can be corrected")
     new = _apply(db, row, body)
-    siblings = _pong_siblings(db, row, new)
+    siblings = _pong_siblings(db, row, new, body.model_fields_set)
     before = _snapshot(row) | {"version": row.version}
     version, status = row.version, row.status
     # Guarded update: of two parallel corrections (or a lock in between) only one wins.
@@ -328,8 +434,8 @@ def patch_result(result_id: int, body: ResultPatch, db: Db, user: Staff) -> Resu
         raise conflict("Result changed concurrently, reload and try again")
     code = db.scalar(select(Participant.code).where(Participant.id == row.participant_id))
     assert code is not None
-    for other in siblings:
-        _demote_sibling(db, other, user, body.change_reason)
+    for sibling in siblings:
+        _update_sibling(db, sibling, user, body.change_reason)
     write_audit(
         db,
         action="result.correct",
@@ -342,4 +448,4 @@ def patch_result(result_id: int, body: ResultPatch, db: Db, user: Staff) -> Resu
     )
     db.commit()
     db.refresh(row)
-    return _out(row, code)
+    return _out(row, code, db.get(GameSession, row.session_id))

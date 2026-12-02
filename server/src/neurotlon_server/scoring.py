@@ -1,4 +1,9 @@
-"""Pure scoring: totals and ranking are always computed from section results (decision 13)."""
+"""Pure scoring: totals and ranking are always computed from section results (decision 13).
+
+Team score by `docs/rules.md`: in every discipline the physical and the BCI part are added up,
+the winner takes 1 point, a draw gives 1 point to both. Personal totals are a separate sum of
+section points.
+"""
 
 from collections import defaultdict
 from collections.abc import Iterable
@@ -7,6 +12,7 @@ from typing import Protocol
 
 COUNTED_STATUSES = frozenset({"confirmed", "locked"})
 SECTIONS = ("bci", "physical")
+DISCIPLINES = ("darts", "football", "pong")
 
 
 @dataclass(frozen=True)
@@ -21,6 +27,7 @@ class ResultIn:
     status: str
     voided: bool = False
     session_id: str = ""
+    components: tuple[int, int] | None = None  # football: (snake, goal)
 
 
 @dataclass(frozen=True)
@@ -76,11 +83,13 @@ class TopEntry:
 class TeamScore:
     team_id: int
     rank: int
-    total: int
+    score: int  # discipline points, 0..3
     sections_passed: int
-    bci_points: int
-    physical_points: int
-    by_discipline: dict[str, int]
+    by_discipline: dict[str, int]  # the team's value: darts sum, football K, pong matches
+    discipline_points: dict[str, int]
+    snake: int
+    goal: int
+    football_legacy: int  # counted football results without components: not in K
     finished: bool
     members: list[ParticipantScore]
 
@@ -94,34 +103,104 @@ def group_live(results: Iterable[ResultIn]) -> dict[tuple[int, str, str], list[R
     return groups
 
 
-def duel_score(
+def pong_matches(
     results: Iterable[ResultIn], participants: Iterable[ParticipantIn]
 ) -> dict[int, int]:
-    """Pong matches won per team id (1 match = 1 point for the winner's team).
+    """Pong matches won per team id, both parts together.
 
     A match is one pong session: two counted results, both completed, exactly one with wins=1.
     A session where either player's section is in a conflict, or whose rows are voided or not
-    yet confirmed, is not a match yet. Independent of the points scoring.
+    yet confirmed, is not a match yet. Only teams that have a match are listed.
     """
     team_of = {p.id: p.team_id for p in participants}
     sessions: dict[str, list[ResultIn]] = defaultdict(list)
     for rows in group_live(results).values():
         if len(rows) == 1 and rows[0].discipline == "pong":
             sessions[rows[0].session_id].append(rows[0])
-    score: dict[int, int] = {team_id: 0 for team_id in team_of.values() if team_id is not None}
+    won: dict[int, int] = {}
     for rows in sessions.values():
         if len(rows) != 2 or any(r.outcome != "completed" for r in rows):
             continue
         winners = [r for r in rows if r.wins == 1]
         if len(winners) != 1 or sum(r.wins or 0 for r in rows) != 1:
             continue
-        teams = {team_of.get(r.participant_id) for r in rows}
-        if len(teams) != 2 or None in teams:  # same team or a player without a team: no match
+        teams = [team_of.get(r.participant_id) for r in rows]
+        if len(set(teams)) != 2 or None in teams:  # same team or a player without one
             continue
-        team_id = team_of[winners[0].participant_id]
-        if team_id is not None:
-            score[team_id] += 1
-    return score
+        for row, team_id in zip(rows, teams, strict=True):
+            assert team_id is not None
+            won[team_id] = won.get(team_id, 0) + (row.wins or 0)
+    return won
+
+
+def football_k(snake: int, goal: int) -> int:
+    """floor(snake / 5 + goal / 3) in whole numbers."""
+    return (3 * snake + 5 * goal) // 15
+
+
+@dataclass(frozen=True)
+class Tally:
+    """One team in one discipline."""
+
+    value: int = 0  # darts: sum of points; football: K; pong: matches won
+    points: int = 0  # discipline point: 0 or 1
+    snake: int = 0
+    goal: int = 0
+    legacy: int = 0
+
+
+def discipline_tallies(
+    results: Iterable[ResultIn], participants: Iterable[ParticipantIn], team_ids: Iterable[int]
+) -> dict[str, dict[int, Tally]]:
+    """Value and point of every team in every discipline.
+
+    A discipline without a single counted result that enters a team value gives no point.
+    """
+    rows = list(results)
+    people = list(participants)
+    teams = list(team_ids)
+    team_of = {p.id: p.team_id for p in people}
+    darts: dict[int, int] = {}
+    snake: dict[int, int] = defaultdict(int)
+    goal: dict[int, int] = defaultdict(int)
+    legacy: dict[int, int] = defaultdict(int)
+    football: set[int] = set()  # teams with at least one result that enters K
+    for group in group_live(rows).values():
+        if len(group) != 1 or group[0].outcome != "completed":
+            continue
+        row = group[0]
+        team_id = team_of.get(row.participant_id)
+        if team_id not in teams:
+            continue
+        assert team_id is not None
+        if row.discipline == "darts":
+            darts[team_id] = darts.get(team_id, 0) + (row.points or 0)
+        elif row.discipline == "football":
+            if row.components is None:
+                legacy[team_id] += 1
+                continue
+            football.add(team_id)
+            snake[team_id] += row.components[0]
+            goal[team_id] += row.components[1]
+    values: dict[str, dict[int, int]] = {
+        "darts": darts,
+        "football": {t: football_k(snake[t], goal[t]) for t in football},
+        "pong": pong_matches(rows, people),
+    }
+    tallies: dict[str, dict[int, Tally]] = {}
+    for code in DISCIPLINES:
+        found = values[code]
+        best = max((found.get(t, 0) for t in teams), default=0) if found else None
+        tallies[code] = {}
+        for team_id in teams:
+            value = found.get(team_id, 0)
+            tally = Tally(value=value, points=int(value == best))
+            if code == "football":
+                tally = replace(
+                    tally, snake=snake[team_id], goal=goal[team_id], legacy=legacy[team_id]
+                )
+            tallies[code][team_id] = tally
+    return tallies
 
 
 TOP_LIMIT = 5
@@ -242,50 +321,50 @@ def score_participants(
     return scores
 
 
-def _sort_key(team: TeamScore) -> tuple[int, int, int, int]:
-    return (team.total, team.sections_passed, team.bci_points, team.physical_points)
-
-
 def score_teams(
     results: Iterable[ResultIn],
     participants: Iterable[ParticipantIn],
     teams: Iterable[TeamIn],
     disciplines: Iterable[DisciplineIn],
-    scoring: SectionScoring,
+    scoring: SectionScoring | None = None,
 ) -> list[tuple[TeamIn, TeamScore]]:
-    """Teams in rank order (ties share a rank, then by team number)."""
+    """Teams by discipline points (equal points share a rank, then by team number).
+
+    `scoring` is only used for the personal totals of the members.
+    """
+    rows = list(results)
     people = list(participants)
     discipline_list = list(disciplines)
-    scores = score_participants(results, people, discipline_list, scoring)
+    team_list = list(teams)
+    scores = score_participants(rows, people, discipline_list, scoring or PlaceholderScoring())
     sections_needed = len(discipline_list) * len(SECTIONS)
     members: dict[int, list[ParticipantScore]] = defaultdict(list)
     for person in sorted(people, key=lambda p: p.code):
         if person.team_id is not None:
             members[person.team_id].append(scores[person.id])
+    tallies = discipline_tallies(rows, people, [t.id for t in team_list])
 
     unranked: list[tuple[TeamIn, TeamScore]] = []
-    for team in teams:
+    for team in team_list:
         group = members.get(team.id, [])
-        by_discipline: dict[str, int] = {d.code: 0 for d in discipline_list}
-        for member in group:
-            for code, points in member.by_discipline.items():
-                by_discipline[code] = by_discipline.get(code, 0) + points
+        own = {code: tallies[code][team.id] for code in DISCIPLINES}
         score = TeamScore(
             team_id=team.id,
             rank=0,
-            total=sum(m.total for m in group),
+            score=sum(t.points for t in own.values()),
             sections_passed=sum(m.sections_passed for m in group),
-            bci_points=sum(m.bci_points for m in group),
-            physical_points=sum(m.physical_points for m in group),
-            by_discipline=by_discipline,
+            by_discipline={code: t.value for code, t in own.items()},
+            discipline_points={code: t.points for code, t in own.items()},
+            snake=own["football"].snake,
+            goal=own["football"].goal,
+            football_legacy=own["football"].legacy,
             finished=bool(group) and all(m.sections_passed == sections_needed for m in group),
             members=group,
         )
         unranked.append((team, score))
 
-    keys = [_sort_key(score) for _, score in unranked]
     ranked = [
-        (team, replace(score, rank=1 + sum(1 for key in keys if key > _sort_key(score))))
+        (team, replace(score, rank=1 + sum(1 for _, o in unranked if o.score > score.score)))
         for team, score in unranked
     ]
     ranked.sort(key=lambda item: (item[1].rank, item[0].number))

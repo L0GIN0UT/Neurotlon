@@ -14,6 +14,9 @@ uv run alembic -c server/alembic.ini upgrade head
 
 Откатить всё: `uv run alembic -c server/alembic.ini downgrade base`.
 
+Перед откатом миграции 0012 сделайте копию базы: `downgrade` удаляет колонки `components`, `sets`
+и настройки правил вместе с данными.
+
 Первая миграция создаёт таблицы, триггеры «журнал аудита только на добавление» и три дисциплины
 (длительности 120 и 300 с — временные значения, меняются в админке).
 
@@ -82,7 +85,7 @@ uv run neurotlon-server create-superuser --login root
 секция `bci`) или волонтёр (cookie, секция `physical`); остальные роли получают `403 forbidden`,
 чужая дисциплина или секция — `403 wrong_discipline`.
 
-- `GET /api/v1/me/config` — дисциплина, секция, время сессии.
+- `GET /api/v1/me/config` — дисциплина, секция, время сессии, лимит секции и настройки правил `rules`.
 - `GET /api/v1/participants/{code}/eligibility` — данные для окна «Это я» и список проблем.
 - `POST /api/v1/sessions` — открыть сессию (только станция); повтор безопасен.
 - `POST /api/v1/results` — результат сессии; идемпотентно по `session_id` (тот же хеш тела — `200`
@@ -95,12 +98,14 @@ uv run neurotlon-server create-superuser --login root
 
 - `GET /api/v1/scoreboard` и `GET /api/v1/scoreboard/stream` (SSE, событие `scoreboard` при изменении,
   `: ping` раз в 15 с) — без входа, для экрана в зале; категории и резерва там нет.
-- Итоги считает `scoring.py` из результатов при каждом запросе; правило очков секции —
-  заглушка `PlaceholderScoring` (подключается в `app.py`). Понг: победы × `discipline.win_points`.
+- Итоги считает `scoring.py` из результатов при каждом запросе. Командный счёт по `docs/rules.md`:
+  очко за дисциплину (дартс — сумма очков, футбол — K = floor(S/5 + G/3) по `components`, понг —
+  матчи). Личные очки секции — заглушка `PlaceholderScoring` (подключается в `app.py`; понг:
+  победы × `discipline.win_points`).
 - Два неаннулированных результата на одну секцию — конфликт, секция не засчитывается.
   `GET /api/v1/conflicts` и `POST /api/v1/conflicts/resolve {keep_result_id, reason}` — админ,
   суперпользователь, волонтёр своей дисциплины.
-- `PATCH /api/v1/disciplines/{code}` — `game_duration_s`, `physical_duration_s`, `win_points`, `max_section_points` (лимит `points` для дартса и футбола, по умолчанию 10)
+- `PATCH /api/v1/disciplines/{code}` — `game_duration_s`, `physical_duration_s`, `win_points`, `max_section_points` (лимит `points`, по умолчанию дартс 180, футбол 8), `rules` (можно частично)
   (админ, суперпользователь).
 
 ## Админка, экспорт
@@ -118,7 +123,8 @@ uv run neurotlon-server create-superuser --login root
 - `POST /api/v1/results/lock` (админ, суперпользователь) — подтверждённые результаты → `locked`
   (решение 22). `409`, пока есть неразрешённые конфликты или открытые запросы на исправление
   (поля `conflicts`, `open_corrections`); `{"force": true}` — только админ и суперпользователь, пишется в аудит.
-- `GET /api/v1/export.xlsx` (админ, суперпользователь) — листы «Итоги» и «Участники», считаются
+- `GET /api/v1/export.xlsx` (админ, суперпользователь) — листы «Итоги» (очки за дисциплины и значения
+  команд) и «Участники», считаются
   тем же кодом, что и табло; категории в файле нет.
 
 ## Проверки

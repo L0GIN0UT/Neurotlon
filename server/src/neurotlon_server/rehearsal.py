@@ -40,7 +40,9 @@ SSE_DEADLINE_S = 10.0
 DISCIPLINES = ("darts", "football", "pong")
 SEED = 2027  # fixed: a rehearsal run produces the same points every time
 POINTS_MAX = 10  # about 10 points per discipline for one person at the real event
-PONG_GAME_POINTS = 11  # a table-tennis game is played to 11
+PONG_GAME_POINTS = 5  # points of a set, replaced by the server rules
+GOAL_BALLS = 3  # football shots, replaced by the server rules
+SNAKE_MAX = 5
 API = "/api/v1"
 
 
@@ -255,6 +257,8 @@ class Rehearsal:
         self.xlsx_out = xlsx_out
         self.rng = random.Random(SEED)
         self.max_points = POINTS_MAX  # replaced by the server limit in _setup_event
+        self.set_points = PONG_GAME_POINTS
+        self.goal_balls = GOAL_BALLS
         self.pong_winner: dict[tuple[str, ...], str] = {}  # pair -> code of the match winner
         self.sessions: dict[tuple[str, str, str], str] = {}  # (code, discipline, section) -> id
 
@@ -304,6 +308,9 @@ class Rehearsal:
         rows = _call(admin.get(f"{API}/disciplines"), 200, "disciplines").json()
         limits = [r["max_section_points"] for r in rows if r["code"] != "pong"]
         self.max_points = int(min(limits)) if limits else POINTS_MAX
+        rules = {r["code"]: r["rules"] for r in rows}
+        self.set_points = int(rules["pong"]["points_to_win"])
+        self.goal_balls = int(rules["football"]["goal_balls"])
 
     def _setup_event(self, admin: Http) -> list[tuple[str, str]]:
         self._read_limit(admin)
@@ -369,16 +376,21 @@ class Rehearsal:
     def _entries(
         self, discipline: str, section: str, codes: tuple[str, ...]
     ) -> list[dict[str, Any]]:
-        if discipline != "pong":
+        if discipline == "darts":
             return [self._entry(codes[0], self._points(section))]
-        # One match, one winner: the same in the BCI and the physical section.
+        if discipline == "football":
+            total = min(self._points(section), SNAKE_MAX + self.goal_balls)
+            snake = min(total, SNAKE_MAX)
+            entry = self._entry(codes[0], total)
+            return [dict(entry, components={"snake": snake, "goal": total - snake})]
+        # One match of one set, one winner: the same in the BCI and the physical section.
         winner = self.pong_winner[codes]
+        lost = self.rng.randint(0, self.set_points - 1)
         entries = []
         for code in codes:
-            if code == winner:
-                entries.append(self._entry(code, PONG_GAME_POINTS, wins=1))
-            else:
-                entries.append(self._entry(code, self.rng.randint(0, PONG_GAME_POINTS - 2), 0))
+            mine, theirs = (self.set_points, lost) if code == winner else (lost, self.set_points)
+            entry = self._entry(code, mine, wins=int(code == winner))
+            entries.append(dict(entry, sets=[[mine, theirs]]))
         return entries
 
     def _bci(self, actors: _Actors, discipline: str, codes: tuple[str, ...]) -> dict[str, Any]:
@@ -518,6 +530,14 @@ class Rehearsal:
         board = _call(self.make_http().get(f"{API}/scoreboard"), 200, "scoreboard")
         data = board.json()
         self.report.check("scoreboard has 2 teams", len(data["teams"]) == 2)
+        self.report.check(
+            "team score is the sum of discipline points",
+            all(
+                t["score"] == sum(t["discipline_points"].values()) and 0 <= t["score"] <= 3
+                for t in data["teams"]
+            )
+            and any(t["score"] for t in data["teams"]),
+        )
         self.report.check(
             "both teams passed every section", all(t["finished"] for t in data["teams"])
         )

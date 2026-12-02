@@ -44,6 +44,11 @@ def alpha(client: TestClient) -> dict[str, Any]:
     return team
 
 
+def darts(client: TestClient) -> int:
+    value: int = alpha(client)["by_discipline"]["darts"]
+    return value
+
+
 def result_ids(db: Session) -> list[int]:
     db.expire_all()
     return [r.id for r in db.scalars(select(SectionResult).order_by(SectionResult.id))]
@@ -58,10 +63,10 @@ def test_scoreboard_is_public_and_has_no_category(client: TestClient, db: Sessio
     body = response.json()
     assert [t["number"] for t in body["teams"]] == [1, 2]
     first = body["teams"][0]
-    assert (first["rank"], first["total"], first["sections_passed"]) == (1, 4, 1)
+    assert (first["rank"], first["score"], first["sections_passed"]) == (1, 1, 1)
     assert first["by_discipline"] == {"darts": 4, "football": 0, "pong": 0}
     assert first["finished"] is False
-    assert first["duel_score"] == 0
+    assert first["discipline_points"] == {"darts": 1, "football": 0, "pong": 0}
     assert first["top"]["darts"] == [
         {"rank": 1, "number": 1, "label": "Name 1", "points": 4, "pending": False}
     ]
@@ -77,7 +82,7 @@ def test_scoreboard_is_public_and_has_no_category(client: TestClient, db: Sessio
 def test_conflict_appears_and_counts_nothing(app: FastAPI, client: TestClient, db: Session) -> None:
     two_darts(client, db)
     team = alpha(client)
-    assert team["total"] == 0
+    assert (team["score"], team["by_discipline"]["darts"]) == (0, 0)
     assert team["top"]["darts"][0]["pending"] is True
     make_user(db, "boss", role="admin")
     listing = login_as(app, "boss").get(f"{API}/conflicts")
@@ -93,6 +98,8 @@ def test_conflict_appears_and_counts_nothing(app: FastAPI, client: TestClient, d
         "id",
         "points",
         "wins",
+        "components",
+        "sets",
         "outcome",
         "reason",
         "source",
@@ -118,7 +125,7 @@ def test_admin_resolves_and_scoreboard_counts_kept(
     )
     assert response.status_code == 200
     assert response.json() == {"voided": [first]}
-    assert alpha(client)["total"] == 10
+    assert darts(client) == 10
     assert alpha(client)["top"]["darts"][0]["pending"] is False
     assert admin.get(f"{API}/conflicts").json() == []
     db.expire_all()
@@ -147,7 +154,7 @@ def test_volunteer_resolves_only_own_discipline(
     own = login_as(app, "vd")
     assert len(own.get(f"{API}/conflicts").json()) == 1
     assert own.post(f"{API}/conflicts/resolve", json=body).status_code == 200
-    assert alpha(client)["total"] == 4
+    assert darts(client) == 4
 
 
 def test_resolve_validation(app: FastAPI, client: TestClient, db: Session) -> None:
@@ -185,11 +192,11 @@ def test_pong_win_points_come_from_discipline(
         ],
     }
     assert client.post(f"{API}/results", json=body, headers=headers).status_code == 201
-    assert alpha(client)["total"] == 10
+    assert alpha(client)["top"]["pong"][0]["points"] == 10
     make_user(db, "adm", role="admin")
     patch = login_as(app, "adm").patch(f"{API}/disciplines/pong", json={"win_points": 25})
     assert patch.status_code == 200
-    assert alpha(client)["total"] == 25
+    assert alpha(client)["top"]["pong"][0]["points"] == 25
 
 
 def test_discipline_patch_roles_bounds_and_audit(
@@ -211,7 +218,8 @@ def test_discipline_patch_roles_bounds_and_audit(
         "game_duration_s": 90,
         "physical_duration_s": 200,
         "win_points": 10,
-        "max_section_points": 10,
+        "max_section_points": 180,
+        "rules": {"throws": 3},
     }
     assert admin.patch(url, json={"win_points": 0}).status_code == 200
     for bad in (
@@ -227,7 +235,7 @@ def test_discipline_patch_roles_bounds_and_audit(
         assert admin.patch(url, json=bad).status_code == 422, bad
     assert admin.patch(f"{API}/disciplines/nope", json={"win_points": 1}).status_code == 404
     audit = db.scalars(select(AuditLog).where(AuditLog.action == "discipline.update")).all()
-    assert audit[0].before == {"game_duration_s": 120, "physical_duration_s": 300}
+    assert audit[0].before == {"game_duration_s": 120, "physical_duration_s": 120}
     assert audit[0].after == {"game_duration_s": 90, "physical_duration_s": 200}
     db.expire_all()
     darts = db.get(Discipline, "darts")
@@ -377,17 +385,17 @@ def test_voided_and_entered_rows_are_excluded(
     two_darts(client, db)
     first, second = result_ids(db)
     db.get(SectionResult, first).voided_at = datetime(2027, 1, 1, tzinfo=UTC)  # type: ignore[union-attr]
-    assert alpha(client)["total"] == 0  # still cached: no write through the API yet
+    assert darts(client) == 0  # still cached: no write through the API yet
     app.state.scoreboard.mark_dirty()
-    assert alpha(client)["total"] == 0  # uncommitted change is not visible
+    assert darts(client) == 0  # uncommitted change is not visible
     db.commit()
     app.state.scoreboard.mark_dirty()
-    assert alpha(client)["total"] == 10
+    assert darts(client) == 10
     db.get(SectionResult, second).status = "entered"  # type: ignore[union-attr]
     db.commit()
     app.state.scoreboard.mark_dirty()
     team = alpha(client)
-    assert (team["total"], team["sections_passed"]) == (0, 0)
+    assert (team["by_discipline"]["darts"], team["sections_passed"]) == (0, 0)
     assert team["top"]["darts"] == []
 
 
@@ -433,7 +441,7 @@ def place_pong_players(db: Session) -> None:
     db.commit()
 
 
-def test_duel_score_and_discipline_tops_and_schema(client: TestClient, db: Session) -> None:
+def test_team_score_and_discipline_tops_and_schema(client: TestClient, db: Session) -> None:
     seed_people(db)
     place_pong_players(db)
     _, darts = make_station(db, "d1", "darts")
@@ -447,8 +455,8 @@ def test_duel_score_and_discipline_tops_and_schema(client: TestClient, db: Sessi
     Draft202012Validator(schema).validate(body)
 
     alpha_row, beta_row = body["teams"]
-    assert (alpha_row["duel_score"], beta_row["duel_score"]) == (1, 0)  # NT03 won the match
-    assert alpha_row["by_discipline"]["pong"] == 10  # placeholder: wins * win_points
+    assert (alpha_row["score"], beta_row["score"]) == (2, 0)  # darts, and NT03 won the match
+    assert alpha_row["by_discipline"]["pong"] == 1  # matches won
     assert alpha_row["top"]["pong"] == [
         {"rank": 1, "number": 2, "label": "Name 3", "points": 10, "pending": False}
     ]
@@ -458,13 +466,13 @@ def test_duel_score_and_discipline_tops_and_schema(client: TestClient, db: Sessi
     ]
 
 
-def test_conflicted_pong_match_is_not_counted_in_duel(client: TestClient, db: Session) -> None:
+def test_conflicted_pong_match_is_not_counted(client: TestClient, db: Session) -> None:
     seed_people(db)
     place_pong_players(db)
     _, pong = make_station(db, "p1", "pong")
     client.post(f"{API}/results", json=pong_body(), headers=pong)
     client.post(f"{API}/results", json=pong_body(SESSION_C), headers=pong)  # same players again
     first, second = client.get(f"{API}/scoreboard").json()["teams"]
-    assert (first["duel_score"], second["duel_score"]) == (0, 0)
+    assert (first["score"], second["score"]) == (0, 0)
     assert first["top"]["pong"][0]["pending"] is True
     assert first["top"]["pong"][0]["rank"] is None
