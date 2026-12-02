@@ -12,7 +12,8 @@ export const EXTRAPOLATE_MS = 250
 export const BASELINE_S = 20
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
-/** Сила резкого сокращения (`strike`), с которой бросок или удар считается долетающим. */
+/** Сила резкого сокращения (`strike`), с которой бросок или удар считается долетающим.
+ * Общее с играми число: `StrikeReach` в `shared/game-launch.schema.json` (сверяется тестом). */
 export const STRIKE_REACH = 0.45
 
 const TRACK_ORDER = ['eeg', 'emg', 'emg_left', 'emg_right']
@@ -416,7 +417,9 @@ export class SignalStore {
   }
 
   push(frame: SignalFrame, now: number): void {
-    if (this.lastT !== null && frame.t < this.lastT - REWIND_MS) this.clear()
+    // у кадра из одних событий нет своего времени отсчётов: «назад» по нему не считается
+    const sampled = Object.keys(frame.signals).length > 0
+    if (sampled && this.lastT !== null && frame.t < this.lastT - REWIND_MS) this.clear()
     for (const [name, value] of Object.entries(frame.signals)) {
       let buffer = this.samplesByName.get(name)
       if (!buffer) {
@@ -430,7 +433,7 @@ export class SignalStore {
       this.strikeBuffer.push(strike)
       this.strikeVersion += 1
     }
-    if (Object.keys(frame.signals).length > 0 && (this.lastT === null || frame.t >= this.lastT)) {
+    if (sampled && (this.lastT === null || frame.t >= this.lastT)) {
       this.lastT = frame.t
       this.lastAt = now
     }

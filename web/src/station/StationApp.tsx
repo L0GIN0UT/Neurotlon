@@ -105,9 +105,8 @@ function Connected({ config }: { config: BridgeConfig }) {
     if (!snapshot) return
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.altKey || event.metaKey) return
-      // Enter на сфокусированной второстепенной кнопке нажимает её, а не «Дальше».
+      // Enter на сфокусированной второстепенной кнопке нажимает её, а не главное действие экрана.
       if (
-        snapshot.state.kind === 'calibrating' &&
         event.key === 'Enter' &&
         event.target instanceof HTMLButtonElement &&
         event.target.dataset.primary === undefined

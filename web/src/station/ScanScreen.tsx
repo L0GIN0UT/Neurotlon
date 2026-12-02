@@ -116,7 +116,8 @@ export function ScanScreen({ input, notice, taken, playersNeeded, camera, send }
             </motion.div>
           )}
         </div>
-        <div className="keypad">
+        {/* щелчок мышью не забирает фокус: Enter после него по-прежнему значит «Далее» */}
+        <div className="keypad" onMouseDown={(event) => event.preventDefault()}>
           {DIGITS.map((digit) => (
             <button
               key={digit}

@@ -2,6 +2,7 @@
 // результат, замечания сервера и настройки стенда.
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import launchSchema from '../../../shared/game-launch.schema.json'
 import { checkTips, countdownTitle, parseFrames, SignalStore, STRIKE_REACH, strikeText } from './calibration.ts'
 import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
 import { StationApp } from './StationApp.tsx'
@@ -190,8 +191,17 @@ describe('signal model', () => {
     expect(store.lastStrikes()).toEqual({})
   })
 
-  it('judges the strike against the reach threshold', () => {
-    expect(STRIKE_REACH).toBe(0.45)
+  it('keeps the chart when a frame carries only a strike', () => {
+    const store = new SignalStore()
+    const sample = { t_ms: 500_000, signals: { emg: { v: 0.4, ok: true } } }
+    store.apply({ gen: 1, frames: parseFrames({ samples: [sample] }) }, 0)
+    store.apply({ gen: 1, frames: parseFrames({ samples: [], strikes: [{ signal: 'emg', t_ms: 500_100, force: 0.5 }] }) }, 1)
+    expect(store.samples('emg')).toHaveLength(1)
+    expect(store.lastStrikes()).toEqual({ emg: 0.5 })
+  })
+
+  it('judges the strike against the reach threshold shared with the games', () => {
+    expect(STRIKE_REACH).toBe(launchSchema.$defs.StrikeReach.const)
     expect(strikeText(0.45)).toBe('долетит')
     expect(strikeText(0.449)).toBe('не долетит')
   })
@@ -229,6 +239,31 @@ describe('result and server warnings', () => {
     expect(banner.textContent).toContain('счёт по сетам')
     fireEvent.click(within(banner).getByRole('button', { name: 'Понятно' }))
     expect(sent()).toEqual([{ action: 'dismiss_warnings' }])
+  })
+})
+
+describe('Enter on a secondary button', () => {
+  const press = (name: string) => {
+    const button = screen.getByRole('button', { name })
+    button.focus()
+    // `false`: обработчик станции отменил бы нажатие самой кнопки
+    return fireEvent.keyDown(button, { key: 'Enter' })
+  }
+
+  it.each([
+    ['idle', { kind: 'idle', input: '4', notice: null, taken: [] }],
+    ['problem', { kind: 'problem', reason: 'Игра упала', players: [] }],
+  ] as [string, StateView][])('is left to the button on the %s screen', async (_, state) => {
+    await show(state, 'pong', ['замечание'])
+    await screen.findByTestId('server-warnings')
+    expect(press('Понятно')).toBe(true)
+    expect(sent()).toEqual([])
+  })
+
+  it('keeps the focus away from the keypad after a mouse click', async () => {
+    await show({ kind: 'idle', input: '', notice: null, taken: [] })
+    const digit = await screen.findByRole('button', { name: '7' })
+    expect(fireEvent.mouseDown(digit)).toBe(false)
   })
 })
 
