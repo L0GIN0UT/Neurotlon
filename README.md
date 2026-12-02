@@ -24,6 +24,7 @@ cd web && npm run lint && npm run typecheck && npm test
 ## Документация
 
 - [Архитектура](docs/architecture.md) — схемы зала, сервисов, стенда, процессов, модели данных, статусов и расчёта очков
+- [Правила дисциплин и подсчёт очков](docs/rules.md)
 - [Принятые решения](docs/decisions.md) — отличия от ТЗ и открытые вопросы
 - [Роадмап](docs/roadmap.md) — этапы работ
 - [Как подключить игру](games/README.md) — SDK для pygame-ce, кит для Unity, проверка `neurotlon-game-check`
