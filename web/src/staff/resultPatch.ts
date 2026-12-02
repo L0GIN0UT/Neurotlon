@@ -54,10 +54,17 @@ type Completed = (patch: ResultPatch) => string | null
 
 function pointsFields(row: StoredResult, draft: ResultDraft, maxPoints: number | null): Completed {
   return (patch) => {
-    const limit = pointsLimit(row, maxPoints)
-    const points = whole(draft.points, limit)
-    if (points === null) return `Очки — целое число от 0 до ${limit}`
-    if (draft.outcome !== row.outcome || points !== row.points) patch.points = points
+    // лимит проверяется только у новых значений: старый результат может быть выше него
+    const changed =
+      draft.outcome !== row.outcome ||
+      draft.points.trim() === '' ||
+      Number(draft.points) !== row.points
+    if (changed) {
+      const limit = pointsLimit(row, maxPoints)
+      const points = whole(draft.points, limit)
+      if (points === null) return `Очки — целое число от 0 до ${limit}`
+      patch.points = points
+    }
     // Победителя можно только назначить: второму игроку сервер сам ставит 0.
     if (row.discipline === 'pong' && draft.wins === '1' && (patch.outcome || row.wins !== 1)) {
       patch.wins = 1
@@ -74,6 +81,15 @@ function componentFields(
   goalBalls: number | null,
 ): Completed {
   return (patch) => {
+    const old = row.components
+    const same =
+      draft.outcome === row.outcome &&
+      draft.snake.trim() !== '' &&
+      draft.goal.trim() !== '' &&
+      Number(draft.snake) === old?.snake &&
+      Number(draft.goal) === old.goal
+    // нетронутая разбивка не проверяется по нынешним настройкам
+    if (same) return null
     const goalMax = goalBalls ?? GOAL_MAX
     const snake = whole(draft.snake, SNAKE_MAX)
     const goal = whole(draft.goal, goalMax)
@@ -81,10 +97,7 @@ function componentFields(
     if (goal === null) return `Ворота — целое число от 0 до ${goalMax}`
     const limit = pointsLimit(row, maxPoints)
     if (snake + goal > limit) return `Сумма не больше лимита секции: ${limit}`
-    const old = row.components
-    if (draft.outcome !== row.outcome || old?.snake !== snake || old.goal !== goal) {
-      patch.components = { snake, goal }
-    }
+    patch.components = { snake, goal }
     return null
   }
 }
@@ -146,6 +159,11 @@ export function buildPatch(
   const comment = draft.comment.trim()
   if (comment !== (row.comment ?? '')) patch.comment = comment === '' ? null : comment
   return Object.keys(patch).length > 1 ? { patch } : { error: 'Нет изменений' }
+}
+
+/** При приёме счёт по сетам не совпал с настройками понга. */
+export function setsOffRules(row: StoredResult): boolean {
+  return row.warnings?.includes('sets_off_rules') ?? false
 }
 
 /** Футбольный результат без разбивки: в командное K он не входит. */

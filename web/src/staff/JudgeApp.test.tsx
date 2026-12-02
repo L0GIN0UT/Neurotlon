@@ -581,3 +581,19 @@ describe('командный счёт на странице результато
     expect(await screen.findByRole('heading', { name: 'Поиск и правка результатов' })).toBeDefined()
   })
 })
+
+describe('счёт понга не по настройкам', () => {
+  test('виден в итогах и в правке результата', async () => {
+    const server = createFakeServer('admin', 'boss')
+    server.routes.set('GET /conflicts', () => json([]))
+    server.routes.set('GET /corrections', () => json([]))
+    const row = stored({ discipline: 'pong', points: 11, wins: 1, sets: [[11, 7]], warnings: ['sets_off_rules'] })
+    server.routes.set('GET /results', () => json({ total: 1, items: [row] }))
+    renderJudge(server)
+    await openTab('Итоги')
+    expect(await screen.findByText('Результаты понга, принятые со счётом не по настройкам: 1')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить в поиске' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Найти' }))
+    expect(await screen.findByText(/При приёме счёт по сетам не совпал/)).toBeDefined()
+  })
+})

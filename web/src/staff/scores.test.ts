@@ -72,6 +72,7 @@ describe('футбол в списке участников', () => {
     expect(scoreCell(old, 'NT01', 'football', 'bci', 8)).toMatchObject({
       tone: 'warn',
       title: 'Нет разбивки змейка/ворота: не входит в командное K',
+      note: 'Нет разбивки змейка/ворота: не входит в командное K',
     })
     const split = indexResults([
       result({ discipline: 'football', points: 4, components: { snake: 3, goal: 1 } }),

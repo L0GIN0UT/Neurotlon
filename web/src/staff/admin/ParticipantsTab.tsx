@@ -205,6 +205,7 @@ export function ParticipantsTab({ api }: { api: StaffApi }) {
                         ) : (
                           <span className={cell.tone === 'none' ? 'score' : `chip ${cell.tone}`}>
                             {cell.text}
+                            {cell.note && <span className="sr-only">. {cell.note}</span>}
                           </span>
                         )}
                       </td>

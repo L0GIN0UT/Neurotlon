@@ -162,6 +162,8 @@ export interface StoredResult {
   finished_at: string
   version: number
   voided: boolean
+  /** Предупреждения из квитанции приёма (коды сервера). */
+  warnings?: string[]
 }
 
 export interface ResultPatch {

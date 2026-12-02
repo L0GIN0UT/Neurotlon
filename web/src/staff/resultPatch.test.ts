@@ -216,3 +216,27 @@ describe('понг по сетам', () => {
     ).toBe('NT01 · Футбол · BCI: очки 6 (змейка 4, ворота 2)')
   })
 })
+
+describe('лимиты и неизменённые значения', () => {
+  test('комментарий старого результата выше нового лимита проходит', () => {
+    const darts = row({ points: 400 })
+    expect(buildPatch(darts, { ...draftOf(darts), comment: 'ok', changeReason: 'r' }, 180)).toEqual({
+      patch: { comment: 'ok', change_reason: 'r' },
+    })
+  })
+
+  test('разбивка выше нынешних настроек не мешает править комментарий', () => {
+    const football = row({ discipline: 'football', points: 10, components: { snake: 5, goal: 5 } })
+    const draft = { ...draftOf(football), comment: 'ok', changeReason: 'r' }
+    expect(buildPatch(football, draft, 8, 3)).toEqual({ patch: { comment: 'ok', change_reason: 'r' } })
+    expect(buildPatch(football, { ...draft, snake: '4' }, 8, 3)).toEqual({
+      error: 'Ворота — целое число от 0 до 3',
+    })
+  })
+
+  test('при смене исхода лимит проверяется', () => {
+    const skipped = row({ outcome: 'not_completed', points: null, reason: 'health' })
+    const draft = { ...draftOf(skipped), outcome: 'completed' as const, points: '400', changeReason: 'r' }
+    expect(buildPatch(skipped, draft, 180)).toEqual({ error: 'Очки — целое число от 0 до 180' })
+  })
+})

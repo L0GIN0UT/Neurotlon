@@ -11,6 +11,7 @@ import {
   draftOf,
   lacksComponents,
   pointsLimit,
+  setsOffRules,
 } from '../resultPatch.ts'
 import type { ResultDraft } from '../resultPatch.ts'
 import { ErrorText } from '../ui.tsx'
@@ -203,6 +204,11 @@ export function ResultEditor({ api, row, maxPoints = null, goalBalls = null, onS
         </small>
       </p>
       {blocked && <p className="warning">{blocked}</p>}
+      {!row.voided && setsOffRules(row) && (
+        <p className="warning">
+          При приёме счёт по сетам не совпал с настройками понга: проверьте результат.
+        </p>
+      )}
       {!row.voided && lacksComponents(row) && (
         <p className="warning">
           Нет разбивки на змейку и ворота: результат не входит в командное K. Впишите оба

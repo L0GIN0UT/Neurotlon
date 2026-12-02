@@ -12,6 +12,8 @@ export interface Cell {
   text: string
   /** Пояснение к ячейке (всплывающая подсказка). */
   title?: string
+  /** Пометка текстом для скринридера: цвета и подсказки ему не слышны. */
+  note?: string
   tone: 'none' | 'good' | 'warn'
 }
 
@@ -58,7 +60,8 @@ export function scoreCell(
   }
   const text = limit === undefined ? String(points) : `${points} из ${limit}`
   if (lacksComponents(result)) {
-    return { text, tone: 'warn', title: 'Нет разбивки змейка/ворота: не входит в командное K' }
+    const note = 'Нет разбивки змейка/ворота: не входит в командное K'
+    return { text, tone: 'warn', title: note, note }
   }
   const parts = result.components
   return {

@@ -723,3 +723,45 @@ describe('participant input', () => {
     expect(screen.getByLabelText('ID участника')).toBeDefined()
   })
 })
+
+describe('settings changed in the admin', () => {
+  async function toEntry() {
+    await addParticipant('ID участника', '7')
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
+    await screen.findByRole('heading', { name: 'Ввод результата' })
+  }
+
+  const config = (goal_balls: number) =>
+    json({
+      discipline: 'football',
+      section: 'physical',
+      duration_s: 180,
+      max_points: 5 + goal_balls,
+      rules: { goal_balls, element_limit_s: 90, single_sensor: false },
+    })
+
+  test('a new record reads the config again without a reload', async () => {
+    const server = createServer('football')
+    setEligibility(server)
+    server.routes.set('GET /me/config', () => config(3))
+    renderApp(server)
+    await login()
+    await screen.findByRole('heading', { name: 'Участник' })
+    server.routes.set('GET /me/config', () => config(5))
+    await toEntry()
+    expect(screen.getByLabelText('Ворота (0–5)')).toBeDefined()
+  })
+
+  test('without a connection the last copy is used', async () => {
+    const server = createServer('football')
+    setEligibility(server)
+    server.routes.set('GET /me/config', () => config(4))
+    renderApp(server)
+    await login()
+    await screen.findByRole('heading', { name: 'Участник' })
+    server.routes.set('GET /me/config', () => Promise.reject(new TypeError('Failed to fetch')))
+    await toEntry()
+    expect(screen.getByLabelText('Ворота (0–4)')).toBeDefined()
+  })
+})

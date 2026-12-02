@@ -895,3 +895,13 @@ body:has(.staff) {
   width: 17px;
   height: 17px;
 }
+
+/* Текст только для скринридера. */
+.staff .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

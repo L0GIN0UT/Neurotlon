@@ -39,7 +39,7 @@ describe('табло', () => {
     expect(screen.getByText('Подключаемся к табло…')).toBeDefined()
   })
 
-  test('три зоны: шапка со счётом дуэли и три полосы дисциплин по порядку', () => {
+  test('три зоны: шапка с командным счётом и три полосы дисциплин по порядку', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
 
@@ -65,7 +65,7 @@ describe('табло', () => {
     expect(screen.getByLabelText('Очки команды B').textContent).toBe('1')
   })
 
-  test('названия и счёт дуэли окрашены в цвет команды', () => {
+  test('названия и командный счёт окрашены в цвет команды', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
     const header = screen.getByLabelText('Командный счёт')

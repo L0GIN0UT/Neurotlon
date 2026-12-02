@@ -17,6 +17,9 @@ export type IssueCode =
   | 'no_pair_assigned'
   | 'not_opponents'
 
+/** Предупреждения квитанции приёма: проблемы участника и счёт не по настройкам понга. */
+export type WarningCode = IssueCode | 'sets_off_rules'
+
 export interface DisciplineConfig {
   discipline: Discipline
   section: Section
@@ -58,7 +61,7 @@ export interface ResultSubmission {
 export interface ResultReceipt {
   session_id: string
   results: { id: number; participant_code: string; status: 'entered' | 'confirmed' | 'locked' }[]
-  warnings: { participant_code: string; code: IssueCode }[]
+  warnings: { participant_code: string; code: WarningCode }[]
 }
 
 export function createApi(options: ApiOptions = {}) {

@@ -46,7 +46,7 @@ describe('оверлей OBS', () => {
     expect(FakeEventSource.instances.map((s) => s.url)).toEqual(['/api/v1/scoreboard/stream'])
   })
 
-  test('по умолчанию score: названия, счёт дуэли и суммы по дисциплинам без игроков', () => {
+  test('по умолчанию score: названия, командный счёт и значения по дисциплинам без игроков', () => {
     renderOverlay()
     push(snapshot)
     expect(screen.getByText('Красные')).toBeDefined()

@@ -32,6 +32,7 @@ type Auth =
 type Flow =
   | { step: 'participants' }
   | { step: 'check'; codes: string[] }
+  | { step: 'preparing' }
   | { step: 'entry'; people: Person[]; sessionId: string; draft: EntryDraft }
   | {
       step: 'summary'
@@ -42,6 +43,9 @@ type Flow =
       winner: string | null
     }
   | { step: 'done'; people: Person[]; result: Recorded }
+
+/** Дольше настройки не ждём: на плохой связи запись идёт по сохранённой копии. */
+const CONFIG_TIMEOUT_MS = 3000
 
 interface Props {
   fetchFn?: typeof fetch
@@ -111,6 +115,22 @@ export function TabletApp({ fetchFn, store }: Props) {
     }
   }, [login, queue])
 
+  /** Свежие настройки перед новой записью; без связи остаётся последняя копия. */
+  const refreshConfig = useCallback(async () => {
+    const apply = (config: DisciplineConfig) => {
+      saveCached({ config })
+      setAuth((current) => (current.status === 'ready' ? { ...current, config } : current))
+    }
+    // опоздавший ответ тоже применяется: он пригодится следующей записи
+    const fetched = api.config().then(apply, () => undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CONFIG_TIMEOUT_MS)
+    })
+    await Promise.race([fetched, late])
+    clearTimeout(timer)
+  }, [api])
+
   async function logout() {
     const unsent = snapshot.pending.length + snapshot.failed.length
     if (
@@ -163,7 +183,7 @@ export function TabletApp({ fetchFn, store }: Props) {
               Выйти
             </button>
           </header>
-          <Flow api={api} queue={queue} config={auth.config} />
+          <Flow api={api} queue={queue} config={auth.config} refreshConfig={refreshConfig} />
         </>
       )}
     </main>
@@ -174,17 +194,27 @@ interface FlowProps {
   api: Api
   queue: ReturnType<typeof createOfflineQueue>
   config: DisciplineConfig
+  refreshConfig: () => Promise<void>
 }
 
-function Flow({ api, queue, config }: FlowProps) {
+function Flow({ api, queue, config, refreshConfig }: FlowProps) {
   const [flow, setFlow] = useState<Flow>({ step: 'participants' })
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [retryable, setRetryable] = useState(false)
   const { discipline, section } = config
 
-  function startEntry(people: Person[]) {
-    setFlow({ step: 'entry', people, sessionId: newSessionId(), draft: emptyDraft(people) })
+  async function startEntry(people: Person[]) {
+    const preparing: Flow = { step: 'preparing' }
+    const entry: Flow = {
+      step: 'entry',
+      people,
+      sessionId: newSessionId(),
+      draft: emptyDraft(people),
+    }
+    setFlow(preparing)
+    await refreshConfig()
+    setFlow((current) => (current === preparing ? entry : current))
   }
 
   async function record(
@@ -259,9 +289,11 @@ function Flow({ api, queue, config }: FlowProps) {
           section={section}
           codes={flow.codes}
           onBack={() => setFlow({ step: 'participants' })}
-          onContinue={startEntry}
+          onContinue={(people) => void startEntry(people)}
         />
       )
+    case 'preparing':
+      return <p className="card">Загрузка настроек…</p>
     case 'entry':
       return (
         <EntryStep
@@ -317,7 +349,7 @@ function Flow({ api, queue, config }: FlowProps) {
           api={api}
           result={flow.result}
           onNext={() => setFlow({ step: 'participants' })}
-          onRedo={() => startEntry(flow.people)}
+          onRedo={() => void startEntry(flow.people)}
         />
       )
   }

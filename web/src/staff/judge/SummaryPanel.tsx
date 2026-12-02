@@ -2,7 +2,7 @@ import type { StaffApi } from '../api.ts'
 import { ExportLink } from '../ExportLink.tsx'
 import { useLoader } from '../hooks.ts'
 import { ErrorText } from '../ui.tsx'
-import { lacksComponents } from '../resultPatch.ts'
+import { lacksComponents, setsOffRules } from '../resultPatch.ts'
 import { LockPanel } from './LockPanel.tsx'
 import { TeamScore } from './TeamScore.tsx'
 import './Summary.css'
@@ -22,6 +22,8 @@ interface Totals {
   openCorrections: number
   /** Футбольные результаты без разбивки: в командное K не входят. */
   legacyFootball: number
+  /** Результаты понга, принятые со счётом не по настройкам. */
+  offRules: number
 }
 
 async function loadTotals(api: StaffApi): Promise<Totals> {
@@ -38,6 +40,7 @@ async function loadTotals(api: StaffApi): Promise<Totals> {
     conflicts: conflicts.length,
     openCorrections: corrections.length,
     legacyFootball: active.filter(lacksComponents).length,
+    offRules: active.filter(setsOffRules).length,
   }
 }
 
@@ -180,6 +183,13 @@ export function SummaryPanel({ api, onNavigate }: Props) {
               }
               link={{ label: 'Перейти к правке', onClick: () => onNavigate('search') }}
             />
+            {totals.offRules > 0 && (
+              <CheckItem
+                ok={false}
+                text={`Результаты понга, принятые со счётом не по настройкам: ${totals.offRules}`}
+                link={{ label: 'Проверить в поиске', onClick: () => onNavigate('search') }}
+              />
+            )}
             <CheckItem
               ok={totals.confirmed > 0}
               text={`Есть что фиксировать (подтверждённых результатов: ${totals.confirmed})`}
