@@ -31,15 +31,18 @@ EPS = 1e-9
 
 @dataclass(frozen=True)
 class BurstConfig:
-    """Пороги детектора (`[burst]` в `bridge.toml`). Подбираются на стенде."""
+    """Пороги детектора (`[burst]` в `bridge.toml`). Подбираются на стенде.
 
-    arm_level: float = 0.3
+    Рывком считается сокращение уже от 0,3 личного максимума (доступность для участников с
+    ограниченными возможностями); остальные пороги согласованы с этим."""
+
+    arm_level: float = 0.15
     arm_window_ms: float = 400.0
     rise_window_ms: float = 150.0
-    min_rise: float = 0.4
-    fire_level: float = 0.5
+    min_rise: float = 0.22
+    fire_level: float = 0.3
     confirm_points: int = 3
-    release_level: float = 0.3
+    release_level: float = 0.15
     release_ms: float = 200.0
     min_interval_ms: float = 400.0
     rise_ref: float = 0.8

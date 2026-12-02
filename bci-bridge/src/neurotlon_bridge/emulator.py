@@ -33,7 +33,7 @@ EEG_RATE_PER_S = 0.5
 EMG_RISE_TAU_S = 0.15
 # Среднее и слабое сокращение: суффикс логической клавиши -> уровень. Нарастают быстрее полного,
 # иначе прирост за окно детектора мал и события нет.
-EMG_PARTIAL_LEVELS: tuple[tuple[str, float], ...] = (("_mid", 0.8), ("_weak", 0.62))
+EMG_PARTIAL_LEVELS: tuple[tuple[str, float], ...] = (("_mid", 0.7), ("_weak", 0.38))
 EMG_PARTIAL_RISE_TAU_S = 0.05
 EMG_DECAY_TAU_S = 0.25
 EMG_STEP_S = 0.02  # шаг уровня для детектора резких сокращений, как шаг RMS на железе

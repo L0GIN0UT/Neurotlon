@@ -19,7 +19,7 @@ from neurotlon_bridge.source import BurstEvent, StrikeEvent
 
 STEP_MS = 20.0
 WINDOW_PTS = 15  # 300 мс
-WEAK_SIGMA = 72.0
+WEAK_SIGMA = 43.0
 REST_SIGMA = 3.0
 STRONG_SIGMA = 100.0
 
@@ -138,7 +138,7 @@ def test_strong_and_weak_contractions_differ_in_force(fs: int) -> None:
     )
     assert len(strong) == len(weak) == 1
     assert strong[0].force > 0.9
-    assert 0.5 <= weak[0].force < 0.8
+    assert 0.3 <= weak[0].force < 0.5
 
 
 def test_strike_belongs_to_its_burst_and_comes_300_ms_later() -> None:
@@ -219,7 +219,7 @@ def hold(src: EmulatedSource, clock: FakeClock, keys: set[str], seconds: float) 
 
 
 @pytest.mark.parametrize(
-    ("key", "low", "high"), [("emg", 0.9, 1.0), ("emg_mid", 0.75, 0.81), ("emg_weak", 0.55, 0.63)]
+    ("key", "low", "high"), [("emg", 0.9, 1.0), ("emg_mid", 0.66, 0.71), ("emg_weak", 0.3, 0.39)]
 )
 def test_emulator_gives_forces_of_different_strength(key: str, low: float, high: float) -> None:
     clock = FakeClock()
@@ -268,7 +268,7 @@ def test_scripted_input_gives_weak_and_strong_strikes(
             bursts[name] += len(src.drain_bursts(name))
     for name in muscles:
         assert len(forces[name]) == bursts[name] >= 7
-        assert min(forces[name]) < 0.65 and max(forces[name]) > 0.9
+        assert min(forces[name]) < 0.45 and max(forces[name]) > 0.9
 
 
 # --- мост по сокету ---
@@ -376,3 +376,62 @@ def test_reset_forgets_bursts_waiting_for_a_strike() -> None:
         source.bursts = [BurstEvent(time.monotonic(), 0.5, key=2)]
         (second,) = read_messages(lines, "burst")  # strike прежнего сокращения не пришёл
         assert (first["seq"], second["seq"]) == (1, 2)
+
+
+# --- доступность: рывок от 0,3 личного максимума ---
+
+
+def test_weak_jerk_of_a_third_of_the_maximum_gives_burst_and_strike() -> None:
+    detector = BurstDetector(BurstConfig(), STEP_MS)
+    detector.push([0.02] * 40)
+    hits = detector.push([0.12] + [0.33] * 25 + [0.02] * 30)
+    (strike,) = detector.take_strikes()
+    assert len(hits) == 1
+    assert strike.force == pytest.approx(0.33)
+
+
+def test_jerk_below_the_threshold_gives_nothing() -> None:
+    detector = BurstDetector(BurstConfig(), STEP_MS)
+    detector.push([0.02] * 40)
+    assert detector.push([0.12] + [0.22] * 25 + [0.02] * 30) == []
+    assert detector.take_strikes() == []
+
+
+def test_default_thresholds_are_consistent() -> None:
+    cfg = BurstConfig()
+    assert (cfg.fire_level, cfg.min_rise, cfg.arm_level, cfg.release_level) == (
+        0.3,
+        0.22,
+        0.15,
+        0.15,
+    )
+    assert cfg.arm_level < cfg.fire_level and cfg.release_level < cfg.fire_level
+    assert (cfg.confirm_points, cfg.min_interval_ms) == (3, 400.0)
+
+
+def test_weak_sharp_contraction_on_synthetic_emg() -> None:
+    bursts, strikes = events_of(contraction(36.0))
+    assert len(bursts) == len(strikes) == 1
+    assert strikes[0].force == pytest.approx(0.36, abs=0.06)
+
+
+def test_contraction_far_below_the_threshold_gives_nothing() -> None:
+    assert events_of(contraction(22.0)) == ([], [])
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize(
+    ("fs", "ratio"), [(1000, 2.0), (1000, 2.5), (1000, 35.0), (500, 3.0), (500, 35.0)]
+)
+def test_a_minute_of_rest_noise_after_calibration_gives_no_burst(
+    fs: int, ratio: float, seed: int
+) -> None:
+    """Шум покоя при максимуме в `ratio` раз выше него; 2,0 — предел `calib_min_ratio`.
+    На 500 Гц при отношении около 2 редкие ложные рывки возможны (см. README)."""
+    rig = Rig(fs, seed=seed)
+    rig.calibrate()
+    rest = rig.proc.rest
+    assert rest is not None
+    rig.proc.restore_calibration(rest, ratio * rest)
+    rig.feed(60.0, REST_SIGMA, chunk=fs // 5)
+    assert rig.proc.drain_bursts() == []
