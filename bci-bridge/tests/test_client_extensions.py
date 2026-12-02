@@ -178,3 +178,42 @@ def test_calibrate_sends_segments_and_duration(server: OneShotServer, client: Br
     first, second = (protocol.decode(line) for line in server.received.splitlines())
     assert first == protocol.Calibrate("emg", "cycle", segments=segments)
     assert second == protocol.Calibrate("eeg", "baseline", duration_s=15)
+
+
+def test_client_queues_strikes_separately_from_bursts() -> None:
+    server = OneShotServer()
+    client = BridgeClient(port=server.port, reconnect_s=0.05)
+    try:
+        server.send(HELLO, protocol.Burst("emg", 100, 1), protocol.Strike("emg", 400, 1, 0.6))
+        got: list[protocol.Strike] = []
+
+        def collect() -> bool:
+            got.extend(client.strikes())
+            return bool(got)
+
+        assert wait_for(collect)
+        assert got == [protocol.Strike("emg", 400, 1, 0.6)]
+        assert client.strikes() == []
+        assert client.bursts() == [protocol.Burst("emg", 100, 1)]
+    finally:
+        client.close()
+        server.close()
+
+
+@pytest.mark.parametrize("forget", ["hello", "disconnect"])
+def test_client_forgets_strikes_of_the_old_connection(forget: str) -> None:
+    server = OneShotServer()
+    client = BridgeClient(port=server.port, reconnect_s=0.05)
+    try:
+        server.send(HELLO, protocol.Strike("emg", 1, 1, 0.5))
+        if forget == "hello":
+            server.send(protocol.Hello((("emg", "emulated"),)))
+            assert wait_for(lambda: client.features == ())
+        else:
+            assert wait_for(lambda: len(client.features) > 0)
+            server.drop()
+            assert wait_for(lambda: not client.connected)
+        assert client.strikes() == []
+    finally:
+        client.close()
+        server.close()

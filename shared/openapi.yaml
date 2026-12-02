@@ -29,6 +29,7 @@ paths:
       description: |
         Читается перед каждой сессией и кэшируется на случай потери связи.
         Меняют админ и суперпользователь; новое значение действует со следующей сессии.
+        Поле `rules` сервер пока не отдаёт: действуют значения по умолчанию.
       responses:
         "200":
           description: Настройки
@@ -611,7 +612,9 @@ paths:
     get:
       operationId: listDisciplines
       summary: Настройки дисциплин (админка)
-      description: Админ, суперпользователь. Меняются через `PATCH /disciplines/{code}`.
+      description: |
+        Админ, суперпользователь. Меняются через `PATCH /disciplines/{code}`.
+        Поле `rules` сервер пока не хранит и не принимает.
       security:
         - volunteerSession: []
       responses:
@@ -964,6 +967,58 @@ components:
       enum: [bci, physical]
       description: bci — игра на стенде, physical — физическая секция у волонтёра.
 
+    PongRules:
+      type: object
+      additionalProperties: false
+      properties:
+        points_to_win:
+          type: integer
+          minimum: 3
+          maximum: 21
+          not:
+            multipleOf: 2
+          default: 5
+          description: Очков в сете, нечётное.
+        sets:
+          type: integer
+          minimum: 1
+          maximum: 9
+          not:
+            multipleOf: 2
+          default: 1
+          description: Сетов в матче, нечётное.
+
+    DartsRules:
+      type: object
+      additionalProperties: false
+      properties:
+        throws:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+
+    FootballRules:
+      type: object
+      additionalProperties: false
+      properties:
+        goal_balls:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+          description: Ударов по воротам.
+        element_limit_s:
+          type: integer
+          minimum: 30
+          maximum: 300
+          default: 90
+          description: Время на один элемент (змейка, ворота).
+        single_sensor:
+          type: boolean
+          default: false
+          description: Запасной режим с одним датчиком `emg`.
+
     DisciplineConfig:
       type: object
       required: [discipline, section, duration_s, max_points]
@@ -989,6 +1044,36 @@ components:
             Лимит очков за секцию (`max_section_points` дисциплины), по умолчанию 10.
             Для дартса и футбола `points` не может быть больше (`invalid_entries`).
             Для понга `null`: там `points` — счёт игры, секция считается по победам.
+        rules:
+          type: object
+          description: |
+            Настройки правил дисциплины: `PongRules`, `DartsRules` или `FootballRules`
+            по `discipline`. Нет поля — значения по умолчанию.
+      allOf:
+        - if:
+            properties:
+              discipline:
+                const: pong
+          then:
+            properties:
+              rules:
+                $ref: "#/components/schemas/PongRules"
+        - if:
+            properties:
+              discipline:
+                const: darts
+          then:
+            properties:
+              rules:
+                $ref: "#/components/schemas/DartsRules"
+        - if:
+            properties:
+              discipline:
+                const: football
+          then:
+            properties:
+              rules:
+                $ref: "#/components/schemas/FootballRules"
       examples:
         - discipline: darts
           section: bci
@@ -1285,6 +1370,33 @@ components:
       type: string
       enum: [participant_refused, health, equipment, no_show, other]
 
+    ResultComponents:
+      type: object
+      required: [snake, goal]
+      additionalProperties: false
+      properties:
+        snake:
+          type: integer
+          minimum: 0
+          maximum: 5
+        goal:
+          type: integer
+          minimum: 0
+          maximum: 10
+
+    ResultSets:
+      type: array
+      minItems: 1
+      maxItems: 9
+      items:
+        type: array
+        minItems: 2
+        maxItems: 2
+        items:
+          type: integer
+          minimum: 0
+          maximum: 99
+
     ResultEntry:
       type: object
       required: [participant_code, outcome]
@@ -1310,6 +1422,19 @@ components:
             Победы в сессии, только для понга (для дартса и футбола — `invalid_entries`).
             Если оба игрока завершили, `wins` обязателен у обоих и ровно у одного равен 1.
             Если кто-то не завершил, у него `wins` нет; завершивший может передать `wins: 1`.
+        components:
+          $ref: "#/components/schemas/ResultComponents"
+          description: |
+            Только футбол, необязательно: баллы за змейку и ворота. Их сумма равна `points`.
+            Сервер пока не принимает это поле (`422 invalid_request`).
+        sets:
+          $ref: "#/components/schemas/ResultSets"
+          description: |
+            Только понг, необязательно: по сетам `[свои очки, очки соперника]`.
+            `wins` по-прежнему 0 или 1 (победитель матча). `points` равен сумме своих
+            очков по сетам; у двух завершивших `sets` зеркальны, `wins: 1` у выигравшего
+            больше сетов.
+            Сервер пока не принимает это поле (`422 invalid_request`).
         reason:
           $ref: "#/components/schemas/NotCompletedReason"
         comment:
@@ -1330,6 +1455,8 @@ components:
               anyOf:
                 - required: [points]
                 - required: [wins]
+                - required: [components]
+                - required: [sets]
 
     ResultSubmission:
       type: object
@@ -1485,6 +1612,36 @@ components:
           minimum: 1
           maximum: 1000
           description: Лимит очков за секцию дартса и футбола; понг лимитом не ограничен.
+        rules:
+          type: object
+          description: |
+            Настройки правил дисциплины: `PongRules`, `DartsRules` или `FootballRules`
+            по `code`. Нет поля — значения по умолчанию.
+      allOf:
+        - if:
+            properties:
+              code:
+                const: pong
+          then:
+            properties:
+              rules:
+                $ref: "#/components/schemas/PongRules"
+        - if:
+            properties:
+              code:
+                const: darts
+          then:
+            properties:
+              rules:
+                $ref: "#/components/schemas/DartsRules"
+        - if:
+            properties:
+              code:
+                const: football
+          then:
+            properties:
+              rules:
+                $ref: "#/components/schemas/FootballRules"
 
     StationInfo:
       type: object

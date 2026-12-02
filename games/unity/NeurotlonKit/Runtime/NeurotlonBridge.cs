@@ -80,6 +80,16 @@ namespace Neurotlon
         public float rise;
     }
 
+    [Serializable]
+    public class StrikeMessage
+    {
+        public string type;
+        public string signal;
+        public long t_ms;
+        public int seq;
+        public float force;
+    }
+
     // Последнее значение сигнала. Использовать можно, только если Valid.
     public struct SignalReading
     {

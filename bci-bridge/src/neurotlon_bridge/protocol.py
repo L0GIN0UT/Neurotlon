@@ -29,7 +29,7 @@ from .source import (
 PROTOCOL_VERSION = 1
 
 _SIGNALS = frozenset({"eeg", "emg", "emg_left", "emg_right"})
-_BURST_SIGNALS = frozenset({"emg", "emg_left", "emg_right"})
+_EMG_SIGNALS = frozenset({"emg", "emg_left", "emg_right"})
 _STATES = frozenset(get_args(SensorState))
 _STEPS = frozenset(get_args(CalibrationStep))
 _STATUSES = frozenset(get_args(CalibrationStatus))
@@ -84,6 +84,16 @@ class Burst:
 
 
 @dataclass(frozen=True)
+class Strike:
+    """Сила резкого сокращения; `seq` тот же, что у его `Burst`."""
+
+    signal: str
+    t_ms: int
+    seq: int
+    force: float
+
+
+@dataclass(frozen=True)
 class Calibrate:
     signal: str
     step: CalibrationStep
@@ -96,7 +106,7 @@ class Reset:
     pass
 
 
-Message = Hello | Sample | Sensor | Calibration | Burst | Calibrate | Reset
+Message = Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset
 
 
 def _clamp(value: float) -> float:
@@ -164,6 +174,14 @@ def to_dict(msg: Message) -> dict[str, Any]:
             if msg.rise is not None:
                 burst["rise"] = _clamp(msg.rise)
             return burst
+        case Strike():
+            return {
+                "type": "strike",
+                "signal": msg.signal,
+                "t_ms": msg.t_ms,
+                "seq": msg.seq,
+                "force": _clamp(msg.force),
+            }
         case Calibrate():
             request: dict[str, Any] = {
                 "type": "calibrate",
@@ -189,7 +207,8 @@ def calibrate_problem(msg: Calibrate) -> str | None:
     """Почему запрос не годится (текст для `calibration failed`); None — запрос допустим.
 
     Границы заданы в схеме, но сумму длин сегментов она проверить не может. Поле, не
-    относящееся к шагу (`segments` вне `cycle`, `duration_s` вне `baseline`), игнорируется.
+    относящееся к шагу (`segments` вне `cycle`, `duration_s` вне `baseline` и `focus`),
+    игнорируется.
     """
     if msg.step == "cycle" and msg.segments is not None:
         segments = msg.segments
@@ -202,7 +221,7 @@ def calibrate_problem(msg: Calibrate) -> str | None:
         if {s.phase for s in segments} != _PHASES:
             return "нужен хотя бы один сегмент напряжения и один расслабления"
     if (
-        msg.step == "baseline"
+        msg.step in ("baseline", "focus")
         and msg.duration_s is not None
         and not BASELINE_MIN_S <= msg.duration_s <= BASELINE_MAX_S
     ):
@@ -328,14 +347,26 @@ def _decode_hello(data: dict[str, Any]) -> Hello:
 
 def _decode_burst(data: dict[str, Any]) -> Burst | None:
     signal = data.get("signal")
-    if isinstance(signal, str) and signal not in _BURST_SIGNALS:
+    if isinstance(signal, str) and signal not in _EMG_SIGNALS:
         return None  # сигнал из будущей версии
     rise = _optional_number(data, "rise")
     return Burst(
-        _enum(signal, _BURST_SIGNALS, "signal"),
+        _enum(signal, _EMG_SIGNALS, "signal"),
         int(_number(data.get("t_ms"), "t_ms")),
         int(_number(data.get("seq"), "seq")),
         None if rise is None else _clamp(rise),
+    )
+
+
+def _decode_strike(data: dict[str, Any]) -> Strike | None:
+    signal = data.get("signal")
+    if isinstance(signal, str) and signal not in _EMG_SIGNALS:
+        return None  # сигнал из будущей версии
+    return Strike(
+        _enum(signal, _EMG_SIGNALS, "signal"),
+        int(_number(data.get("t_ms"), "t_ms")),
+        int(_number(data.get("seq"), "seq")),
+        _clamp(_number(data.get("force"), "force")),
     )
 
 
@@ -376,6 +407,8 @@ def _decode(line: bytes | str) -> Message | None:
             )
         case "burst":
             return _decode_burst(data)
+        case "strike":
+            return _decode_strike(data)
         case "calibrate":
             duration = _optional_number(data, "duration_s")
             return Calibrate(

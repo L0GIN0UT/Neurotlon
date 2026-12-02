@@ -213,3 +213,13 @@ def test_rejected_request_does_not_stop_a_running_calibration() -> None:
         assert source.calibration_status("emg").status == "running"  # type: ignore[union-attr]
 
     assert len(scenario(body).calls) == 1
+
+
+def test_server_answers_failed_to_focus_without_starting_it() -> None:
+    async def body(_source: Recording, conn: Conn) -> None:
+        await conn.send(type="calibrate", signal="eeg", step="focus")
+        reply: dict[str, Any] = await conn.until(lambda m: m["type"] == "calibration")
+        assert (reply["step"], reply["status"]) == ("focus", "failed")
+        assert reply["reason"] == "мост пока не умеет шаг focus"
+
+    assert scenario(body).calls == []

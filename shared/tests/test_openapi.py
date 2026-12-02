@@ -77,3 +77,80 @@ def test_station_photo_is_station_only_jpeg(spec: dict[str, Any]) -> None:
     operation = spec["paths"]["/station/participants/{code}/photo"]["get"]
     assert operation["security"] == [{"stationToken": []}]
     assert "image/jpeg" in operation["responses"]["200"]["content"]
+
+
+COMPLETED = {"participant_code": "NT01", "outcome": "completed", "points": 5}
+NOT_COMPLETED = {"participant_code": "NT01", "outcome": "not_completed", "reason": "health"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"components": {"snake": 3, "goal": 2}}, {"sets": [[5, 3], [4, 5], [5, 4]]}],
+)
+def test_entry_accepts_details(spec: dict[str, Any], fields: dict[str, Any]) -> None:
+    schema_validator(spec, "ResultEntry").validate({**COMPLETED, **fields})
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**COMPLETED, "components": {"snake": 6, "goal": 0}},
+        {**COMPLETED, "sets": [[100, 0]]},
+        {**NOT_COMPLETED, "components": {"snake": 0, "goal": 0}},
+        {**NOT_COMPLETED, "sets": [[1, 5]]},
+    ],
+)
+def test_entry_rejects_bad_details(spec: dict[str, Any], entry: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        schema_validator(spec, "ResultEntry").validate(entry)
+
+
+def settings(code: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "code": code,
+        "game_duration_s": 120,
+        "physical_duration_s": 120,
+        "win_points": 10,
+        "max_section_points": 10,
+        **fields,
+    }
+
+
+def config(discipline: str, **fields: Any) -> dict[str, Any]:
+    base = {"discipline": discipline, "section": "bci", "duration_s": 120, "max_points": None}
+    return {**base, **fields}
+
+
+@pytest.mark.parametrize(
+    ("discipline", "rules"),
+    [
+        ("pong", {"points_to_win": 7, "sets": 3}),
+        ("darts", {"throws": 3}),
+        ("football", {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False}),
+    ],
+)
+def test_rules_in_settings_and_config(
+    spec: dict[str, Any], discipline: str, rules: dict[str, Any]
+) -> None:
+    schema_validator(spec, "DisciplineSettings").validate(settings(discipline, rules=rules))
+    schema_validator(spec, "DisciplineConfig").validate(config(discipline, rules=rules))
+    schema_validator(spec, "DisciplineSettings").validate(settings(discipline))
+    schema_validator(spec, "DisciplineConfig").validate(config(discipline))
+
+
+@pytest.mark.parametrize(
+    ("discipline", "rules"),
+    [
+        ("pong", {"points_to_win": 6}),
+        ("pong", {"sets": 4}),
+        ("darts", {"goal_balls": 3}),
+        ("football", {"element_limit_s": 10}),
+    ],
+)
+def test_bad_rules_in_settings_and_config(
+    spec: dict[str, Any], discipline: str, rules: dict[str, Any]
+) -> None:
+    with pytest.raises(ValidationError):
+        schema_validator(spec, "DisciplineSettings").validate(settings(discipline, rules=rules))
+    with pytest.raises(ValidationError):
+        schema_validator(spec, "DisciplineConfig").validate(config(discipline, rules=rules))

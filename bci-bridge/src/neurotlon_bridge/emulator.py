@@ -32,6 +32,7 @@ CALIBRATION_DURATION_S: dict[CalibrationStep, float] = {
     "rest": 5.0,
     "contract": 12.0,
     "baseline": float(EegConfig().calibration_s),
+    "focus": float(EegConfig().calibration_s),
 }
 FAIL_KEY = "calib_fail"  # клавиша: идущая калибровка завершается сбоем
 

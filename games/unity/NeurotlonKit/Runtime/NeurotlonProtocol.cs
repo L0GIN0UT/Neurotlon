@@ -17,6 +17,7 @@ namespace Neurotlon
         public const string StepContract = "contract";
         public const string StepCycle = "cycle";
         public const string StepBaseline = "baseline";
+        public const string StepFocus = "focus"; // только eeg, мост объявляет eeg_focus
 
         // Фазы шага cycle (Phase)
         public const string PhaseTense = "tense";
@@ -27,6 +28,8 @@ namespace Neurotlon
         public const string FeatureEmgCycle = "emg_cycle";
         public const string FeatureBaselineDuration = "baseline_duration";
         public const string FeatureCalibrationState = "calibration_state";
+        public const string FeatureStrike = "strike";
+        public const string FeatureEegFocus = "eeg_focus";
 
         // Метод обработки ЭЭГ (EegMethod)
         public const string EegMethodEmotions = "emotions";
@@ -76,12 +79,18 @@ namespace Neurotlon
         public const string MessageSensor = "sensor";
         public const string MessageCalibration = "calibration";
         public const string MessageBurst = "burst";
+        public const string MessageStrike = "strike";
         public const string MessageCalibrate = "calibrate";
         public const string MessageReset = "reset";
 
         // Лимиты схемы Result
         public const int ResultReasonMaxLength = 200;
         public const int ResultPointsMax = 1000;
+        public const int SnakePointsMax = 5;
+        public const int GoalPointsMax = 10;
+        public const int SetsMax = 9;
+        public const int SetScoreLength = 2;
+        public const int SetScoreMax = 99;
         public const int MaxPointsMax = 1000;
         public const int DurationMinSeconds = 10;
         public const int DurationMaxSeconds = 3600;

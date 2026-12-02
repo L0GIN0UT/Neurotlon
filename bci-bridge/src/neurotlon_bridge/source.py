@@ -8,15 +8,18 @@ from typing import Literal, Protocol, get_args
 
 SensorState = Literal["connecting", "connected", "disconnected", "emulated"]
 InvalidReason = Literal["artifact", "no_contact", "disconnected", "stale", "not_calibrated"]
-CalibrationStep = Literal["rest", "contract", "cycle", "baseline"]
+CalibrationStep = Literal["rest", "contract", "cycle", "baseline", "focus"]
 CalibrationStatus = Literal["running", "done", "failed"]
 Phase = Literal["tense", "relax"]
 EegMethod = Literal["emotions", "alpha"]
 EEG_METHODS: tuple[EegMethod, ...] = get_args(EegMethod)  # сверяется со схемой в тестах
-Feature = Literal["burst", "emg_cycle", "baseline_duration", "calibration_state"]
+Feature = Literal[
+    "burst", "emg_cycle", "baseline_duration", "calibration_state", "strike", "eeg_focus"
+]
 
 # Границы `calibrate.segments` и `calibrate.duration_s` (shared/bridge-protocol.schema.json;
 # сумму длин схема выразить не может, её проверяет `protocol.calibrate_problem`).
+# `focus` из контракта здесь нет, пока источники его не выполняют: мост отвечает на него `failed`.
 EEG_STEPS: frozenset[CalibrationStep] = frozenset({"baseline"})
 EMG_STEPS: frozenset[CalibrationStep] = frozenset({"rest", "contract", "cycle"})
 
@@ -27,6 +30,7 @@ def steps_for(signal: str) -> frozenset[CalibrationStep]:
 
 
 MAX_PENDING_BURSTS = 256  # очередь событий резкого сокращения у источника и у клиента
+MAX_PENDING_STRIKES = MAX_PENDING_BURSTS  # `strike` приходит не чаще, чем `burst`
 SEGMENTS_MIN_COUNT = 2
 SEGMENTS_MAX_COUNT = 8
 SEGMENT_MIN_S = 2.0

@@ -153,3 +153,108 @@ def test_eeg_methods_report_a_missing_or_broken_schema(
 
 def test_eeg_methods_come_from_the_bridge_schema() -> None:
     assert contract.eeg_methods() == ("emotions", "alpha")
+
+
+def football(**entry: object) -> dict[str, object]:
+    base: dict[str, object] = {"participant_code": "NT01", "outcome": "completed", "points": 5}
+    return result(entries=[base | entry])
+
+
+def test_components_that_add_up_are_accepted() -> None:
+    assert problem(football(components={"snake": 3, "goal": 2}), "football") is None
+
+
+def test_components_must_add_up_to_points() -> None:
+    bad = football(components={"snake": 3, "goal": 3})
+    assert "components" in (problem(bad, "football") or "")
+
+
+@pytest.mark.parametrize("discipline", ["darts", "pong"])
+def test_components_only_in_football(discipline: str) -> None:
+    entry = {
+        "participant_code": "NT01",
+        "outcome": "completed",
+        "points": 2,
+        "components": {"snake": 1, "goal": 1},
+    }
+    assert "components" in (contract.entry_details_problem(discipline, [entry]) or "")
+
+
+def duel(
+    first: list[list[int]] | None,
+    second: list[list[int]] | None,
+    points: tuple[int, int] = (13, 10),
+    wins: tuple[int, int] = (1, 0),
+) -> str | None:
+    entries: list[dict[str, object]] = []
+    for code, sets, own, won in zip(("NT01", "NT02"), (first, second), points, wins, strict=True):
+        entry: dict[str, object] = {
+            "participant_code": code,
+            "outcome": "completed",
+            "points": own,
+            "wins": won,
+        }
+        if sets is not None:
+            entry["sets"] = sets
+        entries.append(entry)
+    return problem(result(entries=entries), "pong", ("NT01", "NT02"))
+
+
+SETS = [[5, 3], [3, 5], [5, 2]]
+MIRROR = [[3, 5], [5, 3], [2, 5]]
+
+
+def test_sets_are_accepted_in_pong() -> None:
+    assert duel(SETS, MIRROR) is None
+
+
+def test_pong_without_sets_is_still_accepted() -> None:
+    assert duel(None, None) is None
+
+
+def test_even_number_of_played_sets_is_allowed() -> None:
+    assert duel([[5, 3], [5, 1]], [[3, 5], [1, 5]], (10, 4)) is None
+
+
+def test_pong_points_are_the_sum_of_own_set_scores() -> None:
+    assert "сумма" in (duel(SETS, MIRROR, (12, 10)) or "")
+
+
+def test_sets_of_the_two_players_are_mirrored() -> None:
+    assert "зеркальн" in (duel(SETS, [[3, 5], [5, 3], [3, 5]], (13, 11)) or "")
+
+
+def test_sets_are_given_for_both_finished_players() -> None:
+    assert "одного" in (duel(SETS, None) or "")
+
+
+def test_match_winner_has_more_sets() -> None:
+    assert "wins" in (duel(SETS, MIRROR, wins=(0, 1)) or "")
+
+
+def test_tied_sets_have_no_winner() -> None:
+    assert "wins" in (duel([[5, 3], [3, 5]], [[3, 5], [5, 3]], (8, 8)) or "")
+
+
+def test_forfeit_keeps_partial_sets() -> None:
+    entries: list[dict[str, object]] = [
+        {"participant_code": "NT01", "outcome": "completed", "points": 2, "wins": 1}
+        | {"sets": [[2, 4]]},
+        {"participant_code": "NT02", "outcome": "not_completed", "reason": "health"},
+    ]
+    assert problem(result(entries=entries), "pong", ("NT01", "NT02")) is None
+
+
+@pytest.mark.parametrize("discipline", ["darts", "football"])
+def test_sets_only_in_pong(discipline: str) -> None:
+    assert "sets" in (problem(football(sets=[[5, 3]]), discipline) or "")
+
+
+@pytest.mark.parametrize(
+    ("discipline", "detail"),
+    [("football", {"components": {"snake": 0, "goal": 0}}), ("pong", {"sets": [[0, 5]]})],
+)
+def test_not_completed_has_no_details(discipline: str, detail: dict[str, object]) -> None:
+    entry: dict[str, object] = {"participant_code": "NT01", "outcome": "not_completed"}
+    problem_text = contract.entry_details_problem(discipline, [entry | detail])
+    assert "not_completed" in (problem_text or "")
