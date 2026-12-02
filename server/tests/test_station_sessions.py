@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from neurotlon_server.models import Discipline, GameSession, session_participant
 
 from .conftest import FakeClock, login_as, make_user
-from .station_helpers import API, SESSION_A, SESSION_B, make_station, seed_people
+from .station_helpers import API, FINISHED, SESSION_A, SESSION_B, make_station, seed_people
 
 BEAT = {"state": "playing", "queue_length": 0, "sensors": {}}
 
@@ -102,12 +102,22 @@ def test_abandoned_session_does_not_block_while_station_keeps_heartbeating(
     assert ok.status_code == 201
 
 
+SESSION_C = "11111111-2222-4333-8444-555555555555"
+
+
+def _beat(client: TestClient, headers: dict[str, str], state: str, session_id: str) -> None:
+    body = {**BEAT, "state": state, "session_id": session_id}
+    assert (
+        client.post(f"{API}/stations/me/heartbeat", json=body, headers=headers).status_code == 204
+    )
+
+
 def _pong_match(client: TestClient, db: Session) -> tuple[dict[str, str], dict[str, str], int]:
     """A pong match of NT03/NT04 is running; returns its station, a darts one and pong time."""
     seed_people(db)
     _, pong = make_station(db, "p1", "pong")
     _, darts = make_station(db, "d1", "darts")
-    client.post(f"{API}/stations/me/heartbeat", json=BEAT, headers=pong)
+    _beat(client, pong, "calibrating", SESSION_A)
     body = start(["NT03", "NT04"], discipline="pong")
     assert client.post(f"{API}/sessions", json=body, headers=pong).status_code == 201
     settings = db.get(Discipline, "pong")
@@ -122,17 +132,21 @@ def _darts_start(client: TestClient, headers: dict[str, str]) -> int:
 
 
 @pytest.mark.parametrize("state", ["calibrating", "playing"])
-def test_long_pong_match_keeps_the_players_busy(
+def test_pong_players_stay_busy_as_long_as_the_match_is_reported(
     client: TestClient, db: Session, clock: FakeClock, state: str
 ) -> None:
-    pong, darts, duration = _pong_match(client, db)
-    beat = {**BEAT, "state": state}
-    clock.advance(seconds=duration + 3600)
-    client.post(f"{API}/stations/me/heartbeat", json=beat, headers=pong)
+    pong, darts, _ = _pong_match(client, db)
+    clock.advance(seconds=24 * 3600)  # pong has no time limit
+    _beat(client, pong, state, SESSION_A)
     assert _darts_start(client, darts) == 409
 
-    clock.advance(seconds=3 * 3600)  # the emergency limit of a lost match
-    client.post(f"{API}/stations/me/heartbeat", json=beat, headers=pong)
+
+@pytest.mark.parametrize("after_s", [31, 24 * 3600])
+def test_switched_off_pong_station_does_not_hold_the_players(
+    client: TestClient, db: Session, clock: FakeClock, after_s: int
+) -> None:
+    _, darts, _ = _pong_match(client, db)
+    clock.advance(seconds=after_s)  # no heartbeat since the PC was switched off
     assert _darts_start(client, darts) == 201
 
 
@@ -145,15 +159,29 @@ def test_pong_session_the_station_left_ends_after_the_usual_slack(
     assert _darts_start(client, darts) == 201
 
 
-def test_old_pong_session_is_not_revived_by_the_next_match(
-    client: TestClient, db: Session, clock: FakeClock
+@pytest.mark.parametrize("known_to_server", [True, False])
+def test_running_another_session_abandons_the_old_match(
+    client: TestClient, db: Session, clock: FakeClock, known_to_server: bool
 ) -> None:
-    pong, darts, duration = _pong_match(client, db)
-    clock.advance(seconds=duration + 301)
-    other = start(["NT01", "NT02"], "11111111-2222-4333-8444-555555555555", "pong")
-    assert client.post(f"{API}/sessions", json=other, headers=pong).status_code == 201
-    client.post(f"{API}/stations/me/heartbeat", json=BEAT, headers=pong)
+    pong, darts, _ = _pong_match(client, db)
+    clock.advance(seconds=10)
+    if known_to_server:  # otherwise the next match was started without a connection
+        other = start(["NT01", "NT02"], SESSION_C, "pong")
+        assert client.post(f"{API}/sessions", json=other, headers=pong).status_code == 201
+    _beat(client, pong, "playing", SESSION_C)
     assert _darts_start(client, darts) == 201
+
+    late = {  # the result of the abandoned match arrives from the offline buffer
+        "session_id": SESSION_A,
+        "discipline": "pong",
+        "section": "bci",
+        "finished_at": FINISHED,
+        "entries": [
+            {"participant_code": "NT03", "outcome": "completed", "points": 5, "wins": 1},
+            {"participant_code": "NT04", "outcome": "completed", "points": 3, "wins": 0},
+        ],
+    }
+    assert client.post(f"{API}/results", json=late, headers=pong).status_code == 201
 
 
 def test_start_validation_and_wrong_discipline(client: TestClient, db: Session) -> None:
