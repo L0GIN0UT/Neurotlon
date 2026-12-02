@@ -37,7 +37,7 @@ def test_disciplines_list_shows_current_settings(app: FastAPI, db: Session) -> N
         "max_section_points",
         "rules",
     }
-    assert rows["darts"]["max_section_points"] == 180
+    assert rows["darts"]["max_section_points"] == 6
 
 
 def test_disciplines_list_requires_login(client: TestClient) -> None:

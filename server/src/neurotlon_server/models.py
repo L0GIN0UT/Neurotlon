@@ -231,6 +231,9 @@ class SectionResult(Base):
     # Football: {"snake": n, "goal": n}; pong: [[own, opponent], ...] by sets.
     components: Mapped[dict[str, int] | None] = mapped_column(JSON(none_as_null=True))
     sets: Mapped[list[list[int]] | None] = mapped_column(JSON(none_as_null=True))
+    # Pong technical win set by the admin; "before" is the row to restore on cancel
+    # (null: the match was created by that action).
+    technical: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     reason: Mapped[str | None] = mapped_column(String)
     comment: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String, default="entered", server_default="entered")

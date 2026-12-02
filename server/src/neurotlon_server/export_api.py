@@ -13,7 +13,13 @@ from sqlalchemy.orm import Session
 from neurotlon_server.auth import Db, require_role
 from neurotlon_server.models import User
 from neurotlon_server.scoreboard_api import load_inputs
-from neurotlon_server.scoring import DISCIPLINES, SECTIONS, SectionScoring, score_teams
+from neurotlon_server.scoring import (
+    DISCIPLINES,
+    SECTIONS,
+    SectionScoring,
+    is_final,
+    score_teams,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["export"])
 
@@ -36,6 +42,7 @@ SUMMARY_HEADER: list[str | int | None] = [
     "Очко: понг",
     "Секций пройдено",
     "Футбол без разбивки",
+    "Статус итогов",
 ]
 
 
@@ -53,6 +60,7 @@ def build_workbook(db: Session, scoring: SectionScoring) -> Workbook:
     labels = {p.id: p.display_name or p.code for p in people}
     codes = [d.code for d in sorted(disciplines, key=lambda d: DISCIPLINES.index(d.code))]
     ranked = score_teams(results, people, teams, disciplines, scoring)
+    status = "зафиксированы" if is_final(results) else "предварительно"
 
     workbook = Workbook()
     summary = workbook.active
@@ -74,6 +82,7 @@ def build_workbook(db: Session, scoring: SectionScoring) -> Workbook:
                 *[score.discipline_points[c] for c in DISCIPLINES],
                 score.sections_passed,
                 score.football_legacy,
+                status,
             ],
         )
 

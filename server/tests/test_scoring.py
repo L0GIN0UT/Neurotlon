@@ -26,6 +26,7 @@ def res(
     voided: bool = False,
     session: str = "",
     components: tuple[int, int] | None = None,
+    technical: bool = False,
 ) -> ResultIn:
     return ResultIn(
         id,
@@ -39,6 +40,7 @@ def res(
         voided,
         session,
         components,
+        technical,
     )
 
 

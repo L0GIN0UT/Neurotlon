@@ -6,10 +6,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from neurotlon_server.models import AuditLog, SectionResult
+from neurotlon_server.models import AuditLog, Discipline, SectionResult
 
 from .conftest import login_as, make_user
 from .station_helpers import API, SESSION_A, darts_body, make_station, pong_body, seed_people
+
+
+@pytest.fixture(autouse=True)
+def darts_limit(db: Session) -> None:
+    """A limit of 10 set for these tests; the default of the rules is 6."""
+    row = db.get(Discipline, "darts")
+    assert row is not None
+    row.max_section_points = 10
+    db.commit()
 
 
 def football_body(points: int, session_id: str = SESSION_A) -> dict[str, object]:
@@ -22,17 +31,17 @@ def football_body(points: int, session_id: str = SESSION_A) -> dict[str, object]
 def test_station_result_above_limit_is_422(client: TestClient, db: Session) -> None:
     seed_people(db)
     _, headers = make_station(db, "d1", "darts")
-    response = client.post(f"{API}/results", json=darts_body(points=181), headers=headers)
+    response = client.post(f"{API}/results", json=darts_body(points=11), headers=headers)
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_entries"
-    assert "180" in response.json()["detail"]
+    assert "10" in response.json()["detail"]
     assert db.scalars(select(SectionResult)).all() == []
 
 
 def test_result_at_the_limit_is_accepted(client: TestClient, db: Session) -> None:
     seed_people(db)
     _, headers = make_station(db, "d1", "darts")
-    response = client.post(f"{API}/results", json=darts_body(points=180), headers=headers)
+    response = client.post(f"{API}/results", json=darts_body(points=10), headers=headers)
     assert response.status_code == 201
 
 
@@ -101,10 +110,10 @@ def test_admin_patch_above_limit_is_422_and_pong_is_free(
     rows = admin.get(f"{API}/results").json()["items"]
     darts_id = next(r["id"] for r in rows if r["discipline"] == "darts")
     pong_id = next(r["id"] for r in rows if r["participant_code"] == "NT03")
-    over = admin.patch(f"{API}/results/{darts_id}", json={"points": 181, "change_reason": "typo"})
+    over = admin.patch(f"{API}/results/{darts_id}", json={"points": 11, "change_reason": "typo"})
     assert over.status_code == 422
     assert over.json()["code"] == "invalid_entries"
-    fixed = admin.patch(f"{API}/results/{darts_id}", json={"points": 180, "change_reason": "ok"})
+    fixed = admin.patch(f"{API}/results/{darts_id}", json={"points": 10, "change_reason": "ok"})
     assert fixed.status_code == 200
     free = admin.patch(f"{API}/results/{pong_id}", json={"points": 300, "change_reason": "ok"})
     assert free.status_code == 200

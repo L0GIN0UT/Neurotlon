@@ -15,7 +15,7 @@ def test_config_for_station_uses_game_duration(client: TestClient, db: Session) 
         "discipline": "darts",
         "section": "bci",
         "duration_s": 120,
-        "max_points": 180,
+        "max_points": 6,
         "rules": {"throws": 3},
     }
 

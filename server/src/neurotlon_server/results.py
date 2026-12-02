@@ -249,12 +249,6 @@ def points_over_limit(discipline: str, points: int | None, limit: int) -> str | 
     return f"points must not exceed {limit} for {discipline}"
 
 
-def sets_wins_problem(wins: int | None, sets: list[list[int]]) -> str | None:
-    """`wins` is 1 exactly when the own side took more sets, also with an unfinished opponent."""
-    won = sum(a > b for a, b in sets) > sum(b > a for a, b in sets)
-    return None if (wins == 1) == won else "wins do not match the sets"
-
-
 def sets_off_rules(sets: list[list[int]], rules: dict[str, Any], whole_match: bool) -> bool:
     """The score does not fit the settings. Such results are kept: they may come from the
     offline buffer, or be played before the settings changed."""
@@ -289,9 +283,6 @@ def _validate_entries(body: ResultSubmission) -> None:
     problem = entry_details_problem(
         body.discipline, [e.model_dump(exclude_none=True) for e in body.entries]
     )
-    for entry in body.entries:
-        if entry.sets is not None:
-            problem = problem or sets_wins_problem(entry.wins, entry.sets)
     if problem:
         raise ProblemError(422, "invalid_entries", "Invalid entries", problem)
 

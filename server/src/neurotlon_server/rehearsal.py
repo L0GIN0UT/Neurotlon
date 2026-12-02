@@ -531,12 +531,8 @@ class Rehearsal:
         data = board.json()
         self.report.check("scoreboard has 2 teams", len(data["teams"]) == 2)
         self.report.check(
-            "team score is the sum of discipline points",
-            all(
-                t["score"] == sum(t["discipline_points"].values()) and 0 <= t["score"] <= 3
-                for t in data["teams"]
-            )
-            and any(t["score"] for t in data["teams"]),
+            "team points are hidden before the lock",
+            data["final"] is False and all(t["score"] is None for t in data["teams"]),
         )
         self.report.check(
             "both teams passed every section", all(t["finished"] for t in data["teams"])
@@ -560,7 +556,20 @@ class Rehearsal:
         live = [r for r in rows if not r["voided"]]
         self.report.check("every live result is locked", all(r["status"] == "locked" for r in live))
         after = _call(self.make_http().get(f"{API}/scoreboard"), 200, "scoreboard").json()
-        self.report.check("locking does not change the scoreboard", after == data)
+        self.report.check(
+            "locking keeps the team values",
+            {t["number"]: t["by_discipline"] for t in after["teams"]}
+            == {t["number"]: t["by_discipline"] for t in data["teams"]},
+        )
+        self.report.check(
+            "after the lock the team score is the sum of discipline points",
+            after["final"] is True
+            and all(
+                t["score"] == sum(t["discipline_points"].values()) and 0 <= t["score"] <= 3
+                for t in after["teams"]
+            )
+            and any(t["score"] for t in after["teams"]),
+        )
 
         export = actors.admin.get(f"{API}/export.xlsx")
         ok = export.status == 200 and export.body[:2] == b"PK"

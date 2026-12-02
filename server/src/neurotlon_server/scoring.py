@@ -28,6 +28,7 @@ class ResultIn:
     voided: bool = False
     session_id: str = ""
     components: tuple[int, int] | None = None  # football: (snake, goal)
+    technical: bool = False  # pong: technical win set by the admin
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class TeamIn:
 class DisciplineIn:
     code: str
     win_points: int
+    goal_balls: int = 3  # football: shots at the goal
 
 
 @dataclass(frozen=True)
@@ -108,7 +110,8 @@ def pong_matches(
 ) -> dict[int, int]:
     """Pong matches won per team id, both parts together.
 
-    A match is one pong session: two counted results, both completed, exactly one with wins=1.
+    A match is one pong session: two counted results, both completed, exactly one with wins=1,
+    or a technical win the admin set for the one player (the opponent did not finish).
     A session where either player's section is in a conflict, or whose rows are voided or not
     yet confirmed, is not a match yet. Only teams that have a match are listed.
     """
@@ -119,6 +122,12 @@ def pong_matches(
             sessions[rows[0].session_id].append(rows[0])
     won: dict[int, int] = {}
     for rows in sessions.values():
+        technical = [r for r in rows if r.technical and r.wins == 1]
+        if technical:
+            team = team_of.get(technical[0].participant_id)
+            if team is not None:
+                won[team] = won.get(team, 0) + 1
+            continue
         if len(rows) != 2 or any(r.outcome != "completed" for r in rows):
             continue
         winners = [r for r in rows if r.wins == 1]
@@ -133,9 +142,15 @@ def pong_matches(
     return won
 
 
-def football_k(snake: int, goal: int) -> int:
-    """floor(snake / 5 + goal / 3) in whole numbers."""
-    return (3 * snake + 5 * goal) // 15
+def football_k(snake: int, goal: int, goal_balls: int = 3) -> int:
+    """floor(snake / 5 + goal / goal_balls) in whole numbers."""
+    return (goal_balls * snake + 5 * goal) // (5 * goal_balls)
+
+
+def is_final(results: Iterable[ResultIn]) -> bool:
+    """The results are locked: there is at least one and no live one is left unlocked."""
+    live = [r.status for r in results if not r.voided]
+    return bool(live) and all(status == "locked" for status in live)
 
 
 @dataclass(frozen=True)
@@ -150,7 +165,10 @@ class Tally:
 
 
 def discipline_tallies(
-    results: Iterable[ResultIn], participants: Iterable[ParticipantIn], team_ids: Iterable[int]
+    results: Iterable[ResultIn],
+    participants: Iterable[ParticipantIn],
+    team_ids: Iterable[int],
+    goal_balls: int = 3,
 ) -> dict[str, dict[int, Tally]]:
     """Value and point of every team in every discipline.
 
@@ -184,7 +202,7 @@ def discipline_tallies(
             goal[team_id] += row.components[1]
     values: dict[str, dict[int, int]] = {
         "darts": darts,
-        "football": {t: football_k(snake[t], goal[t]) for t in football},
+        "football": {t: football_k(snake[t], goal[t], goal_balls) for t in football},
         "pong": pong_matches(rows, people),
     }
     tallies: dict[str, dict[int, Tally]] = {}
@@ -342,7 +360,8 @@ def score_teams(
     for person in sorted(people, key=lambda p: p.code):
         if person.team_id is not None:
             members[person.team_id].append(scores[person.id])
-    tallies = discipline_tallies(rows, people, [t.id for t in team_list])
+    balls = next((d.goal_balls for d in discipline_list if d.code == "football"), 3)
+    tallies = discipline_tallies(rows, people, [t.id for t in team_list], balls)
 
     unranked: list[tuple[TeamIn, TeamScore]] = []
     for team in team_list:

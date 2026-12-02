@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from neurotlon_server.errors import ProblemError
 
 SNAKE_MAX = 5  # five cones
-DARTS_THROW_MAX = 60  # triple 20: the best throw on a real board
+DARTS_THROW_MAX = 2  # a throw scores 2, 1 or 0, in both parts
 
 
 class _Rules(BaseModel):

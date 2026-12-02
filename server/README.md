@@ -99,13 +99,15 @@ uv run neurotlon-server create-superuser --login root
 - `GET /api/v1/scoreboard` и `GET /api/v1/scoreboard/stream` (SSE, событие `scoreboard` при изменении,
   `: ping` раз в 15 с) — без входа, для экрана в зале; категории и резерва там нет.
 - Итоги считает `scoring.py` из результатов при каждом запросе. Командный счёт по `docs/rules.md`:
-  очко за дисциплину (дартс — сумма очков, футбол — K = floor(S/5 + G/3) по `components`, понг —
-  матчи). Личные очки секции — заглушка `PlaceholderScoring` (подключается в `app.py`; понг:
+  очко за дисциплину (дартс — сумма очков, футбол — K = floor(S/5 + G/goal_balls) по `components`,
+  понг — матчи и технические победы). Очки и места в табло только после фиксации; админ видит их
+  всегда (`GET /results/standings`). `POST /results/unlock` снимает фиксацию,
+  `POST /results/technical-win` ставит техническую победу в понге. Личные очки секции — заглушка `PlaceholderScoring` (подключается в `app.py`; понг:
   победы × `discipline.win_points`).
 - Два неаннулированных результата на одну секцию — конфликт, секция не засчитывается.
   `GET /api/v1/conflicts` и `POST /api/v1/conflicts/resolve {keep_result_id, reason}` — админ,
   суперпользователь, волонтёр своей дисциплины.
-- `PATCH /api/v1/disciplines/{code}` — `game_duration_s`, `physical_duration_s`, `win_points`, `max_section_points` (лимит `points`, по умолчанию дартс 180, футбол 8), `rules` (можно частично)
+- `PATCH /api/v1/disciplines/{code}` — `game_duration_s`, `physical_duration_s`, `win_points`, `max_section_points` (лимит `points`, по умолчанию дартс 6, футбол 8), `rules` (можно частично)
   (админ, суперпользователь).
 
 ## Админка, экспорт
