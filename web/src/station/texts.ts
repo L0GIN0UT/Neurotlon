@@ -218,7 +218,7 @@ export const CALIB = {
   countdownLead: (kind: string): string => `Приготовьтесь: скоро начнётся калибровка ${kind}`,
   countdownKind: { emg: 'ЭМГ', eeg: 'ЭЭГ' } as Record<string, string>,
   countdownLabel: 'Секунд до начала',
-  stepCycle: '20 секунд: напряжение и расслабление',
+  stepCycle: '20 секунд: расслабление и напряжение',
   stepBaseline: '20 секунд: взгляд на точку',
   trackNames: {
     eeg: 'ЭЭГ',
