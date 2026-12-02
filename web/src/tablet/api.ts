@@ -2,6 +2,7 @@
 // Категория участника в API не передаётся, поэтому её нет и здесь.
 
 import { createRequester } from '../shared/http.ts'
+import type { Components, Rules, SetScore } from '../shared/rules.ts'
 import type { ApiOptions } from '../shared/http.ts'
 import type { Correction, Discipline, Me, Reason, Section, Team } from '../shared/types.ts'
 
@@ -22,6 +23,8 @@ export interface DisciplineConfig {
   duration_s: number
   /** Лимит очков за секцию дартса и футбола; у понга null. Нет в старой копии настроек. */
   max_points?: number | null
+  /** Настройки правил своей дисциплины; нет в старой копии настроек. */
+  rules?: Rules
 }
 
 export interface Eligibility {
@@ -36,6 +39,10 @@ export interface ResultEntry {
   outcome: 'completed' | 'not_completed'
   points?: number
   wins?: number
+  /** Только футбол: змейка и ворота, в сумме points. */
+  components?: Components
+  /** Только понг: [свои очки, очки соперника] по сетам. */
+  sets?: SetScore[]
   reason?: Reason
   comment?: string
 }

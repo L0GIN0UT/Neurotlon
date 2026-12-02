@@ -1,8 +1,16 @@
 import type { Discipline, Reason, ResultEntry, ResultSubmission, Section } from './api.ts'
+import { ownPoints } from '../shared/rules.ts'
+import type { Components, SetScore } from '../shared/rules.ts'
 import { POINTS_MAX, sectionLimit } from './scoring/placeholder.ts'
 
 export type EntryInput =
-  | { code: string; completed: true; points: number }
+  | {
+      code: string
+      completed: true
+      points: number
+      components?: Components
+      sets?: SetScore[]
+    }
   | { code: string; completed: false; reason: Reason; comment?: string }
 
 export class PayloadError extends Error {
@@ -33,6 +41,13 @@ export function validateEntries(
       const limit = discipline === 'pong' ? POINTS_MAX : sectionLimit(maxPoints)
       if (!Number.isInteger(entry.points) || entry.points < 0 || entry.points > limit) {
         throw new PayloadError(`Очки должны быть целым числом от 0 до ${limit}`)
+      }
+      const { components, sets, points } = entry
+      if (components && (discipline !== 'football' || components.snake + components.goal !== points)) {
+        throw new PayloadError('Змейка и ворота в футболе должны в сумме давать очки')
+      }
+      if (sets && (discipline !== 'pong' || ownPoints(sets) !== points)) {
+        throw new PayloadError('Очки понга должны быть суммой своих очков по сетам')
       }
     } else if ((entry.comment ?? '').trim().length > COMMENT_MAX) {
       throw new PayloadError(`Комментарий не длиннее ${COMMENT_MAX} символов`)
@@ -80,6 +95,8 @@ export function buildSubmission(input: SubmissionInput): ResultSubmission {
       participant_code: entry.code,
       outcome: 'completed',
       points: entry.points,
+      ...(entry.components ? { components: entry.components } : {}),
+      ...(entry.sets ? { sets: entry.sets } : {}),
     }
     if (discipline === 'pong') {
       // Один из двух не завершил: завершивший может передать wins: 1 (без выбора победителя).

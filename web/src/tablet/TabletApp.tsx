@@ -269,6 +269,7 @@ function Flow({ api, queue, config }: FlowProps) {
           people={flow.people}
           durationS={config.duration_s}
           maxPoints={config.max_points ?? null}
+          rules={config.rules}
           draft={flow.draft}
           onDraft={(draft) => setFlow({ ...flow, draft })}
           onBack={() => setFlow({ step: 'check', codes: flow.people.map((p) => p.code) })}

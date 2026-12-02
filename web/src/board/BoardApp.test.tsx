@@ -43,7 +43,7 @@ describe('табло', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
 
-    const header = screen.getByLabelText('Счёт дуэли')
+    const header = screen.getByLabelText('Командный счёт')
     expect(within(header).getByText('Красные')).toBeDefined()
     expect(within(header).getByText('Синие')).toBeDefined()
     expect(within(header).getByText('VS')).toBeDefined()
@@ -58,17 +58,17 @@ describe('табло', () => {
     for (const band of bands) expect(band.querySelector('svg[data-icon]')).not.toBeNull()
   })
 
-  test('VS в шапке показывает duel_score с сервера, а не очки', () => {
+  test('в шапке очки за дисциплины с сервера', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
-    expect(screen.getByLabelText('Победы команды A').textContent).toBe('2')
-    expect(screen.getByLabelText('Победы команды B').textContent).toBe('1')
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('2')
+    expect(screen.getByLabelText('Очки команды B').textContent).toBe('1')
   })
 
   test('названия и счёт дуэли окрашены в цвет команды', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
-    const header = screen.getByLabelText('Счёт дуэли')
+    const header = screen.getByLabelText('Командный счёт')
     const red = within(header).getByText('Красные')
     const blue = within(header).getByText('Синие')
     expect(red.style.getPropertyValue('--team')).toBe('#e6194b')
@@ -79,8 +79,8 @@ describe('табло', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
     expect(versus('Дартс')).toBe('80vs15')
-    expect(versus('Футбол')).toBe('40vs0')
-    expect(versus('Понг')).toBe('10vs20')
+    expect(versus('Футбол')).toBe('23vs21')
+    expect(versus('Понг')).toBe('1vs2')
   })
 
   test('слева игроки A, справа B; у каждого место, имя и очки в этой дисциплине', () => {
@@ -136,13 +136,13 @@ describe('табло', () => {
 
     push({
       teams: [
-        team(1, 'Гамма', '#00aa11', { darts: rows('Г', 1) }, { duel_score: 5, by_discipline: { darts: 300, football: 0, pong: 0 } }),
+        team(1, 'Гамма', '#00aa11', { darts: rows('Г', 1) }, { score: 3, by_discipline: { darts: 300, football: 0, pong: 0 } }),
         team(2, 'Дельта', '#123456'),
       ],
     })
     expect(screen.getByText('Гамма')).toBeDefined()
     expect(screen.queryByText('Красные')).toBeNull()
-    expect(screen.getByLabelText('Победы команды A').textContent).toBe('5')
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('3')
     expect(versus('Дартс')).toBe('300vs0')
   })
 

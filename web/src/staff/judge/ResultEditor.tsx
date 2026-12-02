@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { REASONS, REASON_TEXTS } from '../../shared/messages.ts'
+import { GOAL_MAX, SETS_MAX, SET_POINTS_MAX, SNAKE_MAX } from '../../shared/rules.ts'
 import type { Reason } from '../../shared/types.ts'
 import type { StaffApi, StoredResult } from '../api.ts'
 import {
@@ -8,6 +9,7 @@ import {
   buildPatch,
   describeResult,
   draftOf,
+  lacksComponents,
   pointsLimit,
 } from '../resultPatch.ts'
 import type { ResultDraft } from '../resultPatch.ts'
@@ -25,10 +27,143 @@ interface Props {
   row: StoredResult
   /** Лимит очков за секцию дисциплины строки (дартс, футбол); null, пока не загружен. */
   maxPoints?: number | null
+  /** Ударов по воротам по настройкам футбола. */
+  goalBalls?: number | null
   onSaved: (row: StoredResult) => void
 }
 
-export function ResultEditor({ api, row, maxPoints = null, onSaved }: Props) {
+type SetField = <K extends keyof ResultDraft>(key: K, value: ResultDraft[K]) => void
+
+function NumberField({
+  label,
+  value,
+  max,
+  onChange,
+}: {
+  label: string
+  value: string
+  max: number
+  onChange: (value: string) => void
+}) {
+  return (
+    <label className="field">
+      {label}
+      <input
+        type="number"
+        min={0}
+        max={max}
+        step={1}
+        inputMode="numeric"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  )
+}
+
+function SetList({ sets, set }: { sets: [string, string][]; set: SetField }) {
+  const change = (index: number, side: 0 | 1, value: string) =>
+    set(
+      'sets',
+      sets.map((row, i): [string, string] => {
+        if (i !== index) return row
+        return side === 0 ? [value, row[1]] : [row[0], value]
+      }),
+    )
+  return (
+    <>
+      {sets.map((row, index) => (
+        <span key={index} className="row">
+          <NumberField
+            label={`Сет ${index + 1}: свои очки`}
+            value={row[0]}
+            max={SET_POINTS_MAX}
+            onChange={(value) => change(index, 0, value)}
+          />
+          <NumberField
+            label={`Сет ${index + 1}: у соперника`}
+            value={row[1]}
+            max={SET_POINTS_MAX}
+            onChange={(value) => change(index, 1, value)}
+          />
+        </span>
+      ))}
+      <button
+        type="button"
+        disabled={sets.length >= SETS_MAX}
+        onClick={() => set('sets', [...sets, ['', '']])}
+      >
+        Добавить сет
+      </button>
+      {sets.length > 0 && (
+        <button type="button" onClick={() => set('sets', sets.slice(0, -1))}>
+          Убрать сет
+        </button>
+      )}
+    </>
+  )
+}
+
+interface CompletedProps {
+  row: StoredResult
+  draft: ResultDraft
+  limit: number
+  goalMax: number
+  set: SetField
+}
+
+function CompletedFields({ row, draft, limit, goalMax, set }: CompletedProps) {
+  const football = row.discipline === 'football'
+  const pong = row.discipline === 'pong'
+  const bySets = pong && (draft.sets.length > 0 || Boolean(row.sets))
+  // у футбола с разбивкой очки — сумма двух полей, отдельно их не правят
+  const byParts = football && (draft.snake !== '' || draft.goal !== '' || Boolean(row.components))
+  return (
+    <>
+      {football && (
+        <>
+          <NumberField
+            label="Змейка"
+            value={draft.snake}
+            max={SNAKE_MAX}
+            onChange={(value) => set('snake', value)}
+          />
+          <NumberField
+            label="Ворота"
+            value={draft.goal}
+            max={goalMax}
+            onChange={(value) => set('goal', value)}
+          />
+        </>
+      )}
+      {!bySets && !byParts && (
+        <NumberField
+          label="Очки"
+          value={draft.points}
+          max={limit}
+          onChange={(value) => set('points', value)}
+        />
+      )}
+      {pong && <SetList sets={draft.sets} set={set} />}
+      {pong && !bySets && (
+        <label className="field">
+          <span>
+            <input
+              type="checkbox"
+              checked={draft.wins === '1'}
+              disabled={row.wins === 1}
+              onChange={(e) => set('wins', e.target.checked ? '1' : row.wins === null ? '' : '0')}
+            />{' '}
+            Победитель
+          </span>
+          {row.wins === 1 && <small>Чтобы сменить победителя, отметьте другого игрока</small>}
+        </label>
+      )}
+    </>
+  )
+}
+
+export function ResultEditor({ api, row, maxPoints = null, goalBalls = null, onSaved }: Props) {
   const limit = pointsLimit(row, maxPoints)
   const action = useAction()
   const [draft, setDraft] = useState<ResultDraft>(() => draftOf(row))
@@ -46,7 +181,7 @@ export function ResultEditor({ api, row, maxPoints = null, onSaved }: Props) {
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    const built = buildPatch(row, draft, maxPoints)
+    const built = buildPatch(row, draft, maxPoints, goalBalls)
     if ('error' in built) {
       setFormError(built.error)
       return
@@ -68,6 +203,12 @@ export function ResultEditor({ api, row, maxPoints = null, onSaved }: Props) {
         </small>
       </p>
       {blocked && <p className="warning">{blocked}</p>}
+      {!row.voided && lacksComponents(row) && (
+        <p className="warning">
+          Нет разбивки на змейку и ворота: результат не входит в командное K. Впишите оба
+          значения.
+        </p>
+      )}
       <fieldset className="row" disabled={blocked !== null}>
         <label className="field">
           Исход
@@ -80,36 +221,13 @@ export function ResultEditor({ api, row, maxPoints = null, onSaved }: Props) {
           </select>
         </label>
         {draft.outcome === 'completed' ? (
-          <>
-            <label className="field">
-              Очки
-              <input
-                type="number"
-                min={0}
-                max={limit}
-                step={1}
-                inputMode="numeric"
-                value={draft.points}
-                onChange={(e) => set('points', e.target.value)}
-              />
-            </label>
-            {row.discipline === 'pong' && (
-              <label className="field">
-                <span>
-                  <input
-                    type="checkbox"
-                    checked={draft.wins === '1'}
-                    disabled={row.wins === 1}
-                    onChange={(e) =>
-                      set('wins', e.target.checked ? '1' : row.wins === null ? '' : '0')
-                    }
-                  />{' '}
-                  Победитель
-                </span>
-                {row.wins === 1 && <small>Чтобы сменить победителя, отметьте другого игрока</small>}
-              </label>
-            )}
-          </>
+          <CompletedFields
+            row={row}
+            draft={draft}
+            limit={limit}
+            goalMax={goalBalls ?? GOAL_MAX}
+            set={set}
+          />
         ) : (
           <label className="field">
             Причина «не пройдено»

@@ -2,7 +2,9 @@
 // Категория участника есть только в запросах и ответах админки (регистрация, протокол жеребьёвки);
 // на табло и в экспорт она не попадает.
 
+import type { Scoreboard } from '../board/useScoreboard.ts'
 import { API_BASE, createRequester, query } from '../shared/http.ts'
+import type { Components, Rules, SetScore } from '../shared/rules.ts'
 import type { ApiOptions } from '../shared/http.ts'
 import type { Correction, Discipline, Me, Reason, Role, Section, Team } from '../shared/types.ts'
 
@@ -101,6 +103,8 @@ export interface DisciplineSettings {
   win_points: number
   /** Лимит очков за секцию дартса и футбола; понг им не ограничен. */
   max_section_points: number
+  /** Настройки правил дисциплины. */
+  rules?: Rules
 }
 
 export interface UserInfo {
@@ -122,6 +126,8 @@ export interface ConflictResult {
   id: number
   points: number | null
   wins: number | null
+  components?: Components | null
+  sets?: SetScore[] | null
   outcome: 'completed' | 'not_completed'
   reason: string | null
   source: string
@@ -145,6 +151,10 @@ export interface StoredResult {
   outcome: 'completed' | 'not_completed'
   points: number | null
   wins: number | null
+  /** Футбол: змейка и ворота; нет у старых результатов (в командное K не входят). */
+  components?: Components | null
+  /** Понг: [свои очки, очки соперника] по сетам. */
+  sets?: SetScore[] | null
   reason: Reason | null
   comment: string | null
   status: 'entered' | 'confirmed' | 'locked'
@@ -157,6 +167,8 @@ export interface StoredResult {
 export interface ResultPatch {
   points?: number
   wins?: number
+  components?: Components
+  sets?: SetScore[]
   outcome?: 'completed' | 'not_completed'
   reason?: Reason
   comment?: string | null
@@ -273,6 +285,8 @@ export function createStaffApi(options: ApiOptions = {}) {
     },
     patchResult: (id: number, patch: ResultPatch) =>
       request<StoredResult>('PATCH', `/results/${id}`, patch),
+    /** Командный счёт: тот же снимок, что на табло. */
+    scoreboard: () => request<Scoreboard>('GET', '/scoreboard'),
     lockResults: (force = false) =>
       request<{ locked: number }>('POST', '/results/lock', force ? { force: true } : undefined),
   }

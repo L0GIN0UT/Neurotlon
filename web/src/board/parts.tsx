@@ -56,3 +56,32 @@ export function Versus({
     </span>
   )
 }
+
+const VALUE_NAMES: Record<string, string> = {
+  darts: 'сумма очков',
+  pong: 'выигранные матчи',
+}
+
+/** Из чего получены числа дисциплины: футбол — суммы S и G обеих команд, иначе подпись. */
+export function ValueDetail({
+  a,
+  b,
+  discipline,
+}: {
+  a: BoardTeam | undefined
+  b: BoardTeam | undefined
+  discipline: string
+}) {
+  if (discipline !== 'football') {
+    return <span className="detail">{VALUE_NAMES[discipline] ?? ''}</span>
+  }
+  const parts = (team: BoardTeam | undefined) =>
+    `змейка ${formatPoints(team?.football.snake ?? 0)} · ворота ${formatPoints(team?.football.goal ?? 0)}`
+  return (
+    <span className="detail split">
+      <span style={teamStyle(a)}>{parts(a)}</span>
+      <i>K</i>
+      <span style={teamStyle(b)}>{parts(b)}</span>
+    </span>
+  )
+}

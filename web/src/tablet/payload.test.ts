@@ -174,3 +174,30 @@ describe('section points limit', () => {
     expect(payload.entries.map((e) => e.points)).toEqual([50, 7])
   })
 })
+
+describe('result details', () => {
+  const football = {
+    ...base,
+    discipline: 'football',
+    entries: [{ code: 'NT07', completed: true, points: 6, components: { snake: 4, goal: 2 } }],
+  } as const
+
+  test('components go into the entry', () => {
+    expect(buildSubmission(football).entries[0]?.components).toEqual({ snake: 4, goal: 2 })
+  })
+
+  test('components must add up to the points', () => {
+    const entries = [{ ...football.entries[0], points: 7 }]
+    expect(() => buildSubmission({ ...football, entries })).toThrow(PayloadError)
+  })
+
+  test('sets must add up to the own points', () => {
+    const entries = [
+      { code: 'NT03', completed: true, points: 9, sets: [[5, 3]] as [number, number][] },
+      { code: 'NT14', completed: true, points: 3, sets: [[3, 5]] as [number, number][] },
+    ] as const
+    expect(() => buildSubmission({ ...base, discipline: 'pong', entries, winner: 'NT03' })).toThrow(
+      PayloadError,
+    )
+  })
+})

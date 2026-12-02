@@ -16,11 +16,14 @@ export interface BoardTeam {
   number: number
   name: string
   color: string
-  total: number
-  /** Победы команды в понге (1 матч = 1 очко), считается на сервере. */
-  duel_score: number
-  /** Сумма очков команды по дисциплинам (физическая + BCI). */
+  /** Очки за дисциплины (0..3): победа — 1, ничья — по 1 обеим. Считается на сервере. */
+  score: number
+  /** Значение команды (физическая + BCI): дартс — сумма очков, футбол — K, понг — матчи. */
   by_discipline: Record<string, number>
+  /** Очко команды за каждую дисциплину, 0 или 1. */
+  discipline_points: Record<string, number>
+  /** Суммы за змейку и ворота, из которых получен K. */
+  football: { snake: number; goal: number }
   sections_passed: number
   finished: boolean
   /** До 5 лучших игроков по каждой дисциплине. */

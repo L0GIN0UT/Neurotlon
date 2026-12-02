@@ -2,10 +2,12 @@ import type { StaffApi } from '../api.ts'
 import { ExportLink } from '../ExportLink.tsx'
 import { useLoader } from '../hooks.ts'
 import { ErrorText } from '../ui.tsx'
+import { lacksComponents } from '../resultPatch.ts'
 import { LockPanel } from './LockPanel.tsx'
+import { TeamScore } from './TeamScore.tsx'
 import './Summary.css'
 
-export type SummaryTarget = 'conflicts' | 'corrections'
+export type SummaryTarget = 'conflicts' | 'corrections' | 'search'
 
 interface Props {
   api: StaffApi
@@ -18,6 +20,8 @@ interface Totals {
   locked: number
   conflicts: number
   openCorrections: number
+  /** Футбольные результаты без разбивки: в командное K не входят. */
+  legacyFootball: number
 }
 
 async function loadTotals(api: StaffApi): Promise<Totals> {
@@ -33,6 +37,7 @@ async function loadTotals(api: StaffApi): Promise<Totals> {
     locked: active.filter((r) => r.status === 'locked').length,
     conflicts: conflicts.length,
     openCorrections: corrections.length,
+    legacyFootball: active.filter(lacksComponents).length,
   }
 }
 
@@ -41,6 +46,9 @@ function unreadyItems(t: Totals): string[] {
   const items: string[] = []
   if (t.conflicts > 0) items.push(`Неразрешённых конфликтов: ${t.conflicts}`)
   if (t.openCorrections > 0) items.push(`Открытых запросов на исправление: ${t.openCorrections}`)
+  if (t.legacyFootball > 0) {
+    items.push(`Футбольных результатов без разбивки (не входят в K): ${t.legacyFootball}`)
+  }
   if (t.confirmed === 0) items.push('Нет подтверждённых результатов для фиксации')
   return items
 }
@@ -139,6 +147,8 @@ export function SummaryPanel({ api, onNavigate }: Props) {
         />
       </dl>
 
+      <TeamScore api={api} />
+
       <section className="card stack">
         <h2>Готовность к фиксации</h2>
         {totals ? (
@@ -160,6 +170,15 @@ export function SummaryPanel({ api, onNavigate }: Props) {
                   : `Есть открытые запросы на исправление: ${totals.openCorrections}`
               }
               link={{ label: 'Перейти к запросам', onClick: () => onNavigate('corrections') }}
+            />
+            <CheckItem
+              ok={totals.legacyFootball === 0}
+              text={
+                totals.legacyFootball === 0
+                  ? 'У всех футбольных результатов есть разбивка на змейку и ворота'
+                  : `Футбольные результаты без разбивки, не входят в K: ${totals.legacyFootball}`
+              }
+              link={{ label: 'Перейти к правке', onClick: () => onNavigate('search') }}
             />
             <CheckItem
               ok={totals.confirmed > 0}

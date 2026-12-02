@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
+import { DEFAULT_RULES, SET_POINTS_MAX, SNAKE_MAX } from '../../shared/rules.ts'
+import type { Rules } from '../../shared/rules.ts'
 import type { Discipline, Reason } from '../api.ts'
 import { REASONS, REASON_TEXTS } from '../messages.ts'
-import { emptyForm, sectionPointsProblem, stepPoints, toEntries } from '../entryForm.ts'
+import {
+  emptyForm,
+  parseNumber,
+  partProblem,
+  sectionPointsProblem,
+  stepPoints,
+  toEntries,
+} from '../entryForm.ts'
 import type { EntryDraft, PersonForm } from '../entryForm.ts'
 import { PayloadError } from '../payload.ts'
 import type { EntryInput } from '../payload.ts'
@@ -51,50 +60,153 @@ interface FieldsProps {
   discipline: Discipline
   form: PersonForm
   maxPoints: number | null
+  rules: Rules
+  /** Понг: оба доиграли, очки берутся из счёта по сетам. */
+  bySets: boolean
   onChange: (form: PersonForm) => void
+}
+
+function Stepper({
+  label,
+  action,
+  value,
+  max,
+  onChange,
+}: {
+  label: string
+  /** Что меняют кнопки, для их доступных имён. */
+  action: string
+  value: string
+  max: number
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="stepper">
+      <button
+        type="button"
+        aria-label={`Уменьшить ${action} на 1`}
+        onClick={() => onChange(stepPoints(value, -1, max))}
+      >
+        −
+      </button>
+      <label className="field grow">
+        {label}
+        <input
+          type="number"
+          inputMode="numeric"
+          min={0}
+          max={max}
+          step={POINTS_STEP}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        aria-label={`Увеличить ${action} на 1`}
+        onClick={() => onChange(stepPoints(value, 1, max))}
+      >
+        +
+      </button>
+    </div>
+  )
 }
 
 function SectionFields({
   form,
   maxPoints,
   onChange,
-}: Pick<FieldsProps, 'form' | 'onChange'> & { maxPoints: number | null }) {
+}: Pick<FieldsProps, 'form' | 'onChange' | 'maxPoints'>) {
   const limit = sectionLimit(maxPoints)
   const problem = sectionPointsProblem(form.points, maxPoints)
   return (
     <div className="stack">
-      <div className="stepper">
-        <button
-          type="button"
-          aria-label="Уменьшить очки за секцию на 1"
-          onClick={() => onChange({ ...form, points: stepPoints(form.points, -1, maxPoints) })}
-        >
-          −
-        </button>
-        <label className="field grow">
-          Очки за секцию
-          <input
-            type="number"
-            inputMode="numeric"
-            min={0}
-            max={limit}
-            step={POINTS_STEP}
-            value={form.points}
-            onChange={(e) => onChange({ ...form, points: e.target.value })}
-          />
-        </label>
-        <button
-          type="button"
-          aria-label="Увеличить очки за секцию на 1"
-          onClick={() => onChange({ ...form, points: stepPoints(form.points, 1, maxPoints) })}
-        >
-          +
-        </button>
-      </div>
+      <Stepper
+        label="Очки за секцию"
+        action="очки за секцию"
+        value={form.points}
+        max={limit}
+        onChange={(points) => onChange({ ...form, points })}
+      />
+      <p className={problem ? 'error' : 'hint'}>{problem ?? `Целое число от 0 до ${limit}`}</p>
+    </div>
+  )
+}
+
+function FootballFields({ form, rules, onChange }: Pick<FieldsProps, 'form' | 'rules' | 'onChange'>) {
+  const goalMax = rules.goal_balls ?? DEFAULT_RULES.football.goal_balls
+  const problem =
+    partProblem('Змейка', form.snake, SNAKE_MAX) ?? partProblem('Ворота', form.goal, goalMax)
+  const total = parseNumber(form.snake) + parseNumber(form.goal)
+  return (
+    <div className="stack">
+      <Stepper
+        label={`Змейка (0–${SNAKE_MAX})`}
+        action="змейку"
+        value={form.snake}
+        max={SNAKE_MAX}
+        onChange={(snake) => onChange({ ...form, snake })}
+      />
+      <Stepper
+        label={`Ворота (0–${goalMax})`}
+        action="ворота"
+        value={form.goal}
+        max={goalMax}
+        onChange={(goal) => onChange({ ...form, goal })}
+      />
       <p className={problem ? 'error' : 'hint'}>
-        {problem ?? `Целое число от 0 до ${limit}`}
+        {problem ??
+          (Number.isInteger(total)
+            ? `Очки за секцию: ${total}`
+            : 'Змейка: минус балл за каждый сбитый конус. Ворота: 1 балл за гол')}
       </p>
     </div>
+  )
+}
+
+function SetsFields({
+  people,
+  rules,
+  sets,
+  onChange,
+}: {
+  people: Person[]
+  rules: Rules
+  sets: [string, string][]
+  onChange: (sets: [string, string][]) => void
+}) {
+  const pong = { ...DEFAULT_RULES.pong, ...rules }
+  const rows = Array.from({ length: pong.sets }, (_, i): [string, string] => sets[i] ?? ['', ''])
+  return (
+    <fieldset className="stack">
+      <legend>Счёт по сетам</legend>
+      <p className="hint">
+        Сет до {pong.points_to_win} очков, сетов в матче: {pong.sets}
+        {pong.sets > 1 && '. Несыгранные сеты оставьте пустыми'}
+      </p>
+      {rows.map((row, index) => (
+        <div key={index} className="row set-row">
+          {people.slice(0, 2).map((person, side) => (
+            <label key={person.code} className="field grow">
+              Сет {index + 1}: {personLabel(person)}
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={Math.min(pong.points_to_win, SET_POINTS_MAX)}
+                value={row[side]}
+                onChange={(e) => {
+                  const next = rows.map((r): [string, string] => [r[0], r[1]])
+                  const changed = next[index]
+                  if (changed) changed[side] = e.target.value
+                  onChange(next)
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      ))}
+    </fieldset>
   )
 }
 
@@ -120,6 +232,8 @@ function PersonEntry({
   heading,
   form,
   maxPoints,
+  rules,
+  bySets,
   onChange,
 }: FieldsProps & { person: Person; heading: string | null }) {
   const name = personLabel(person)
@@ -146,11 +260,13 @@ function PersonEntry({
       </div>
       {form.completed ? (
         <>
-          {discipline === 'pong' ? (
-            <PongFields form={form} onChange={onChange} />
-          ) : (
+          {discipline === 'darts' && (
             <SectionFields form={form} maxPoints={maxPoints} onChange={onChange} />
           )}
+          {discipline === 'football' && (
+            <FootballFields form={form} rules={rules} onChange={onChange} />
+          )}
+          {discipline === 'pong' && !bySets && <PongFields form={form} onChange={onChange} />}
         </>
       ) : (
         <div className="stack">
@@ -187,6 +303,8 @@ interface Props {
   durationS: number
   /** Лимит очков за секцию (дартс, футбол); у понга null. */
   maxPoints: number | null
+  /** Настройки правил дисциплины. */
+  rules?: Rules
   draft: EntryDraft
   onDraft: (draft: EntryDraft) => void
   onBack: () => void
@@ -198,6 +316,7 @@ export function EntryStep({
   people,
   durationS,
   maxPoints,
+  rules = {},
   draft,
   onDraft,
   onBack,
@@ -205,10 +324,11 @@ export function EntryStep({
 }: Props) {
   const [error, setError] = useState<string | null>(null)
   const completedPeople = people.filter((p) => draft.forms[p.code]?.completed ?? true)
+  const bySets = discipline === 'pong' && completedPeople.length === people.length
 
   function next() {
     try {
-      const { entries, winner } = toEntries(discipline, people, draft, maxPoints)
+      const { entries, winner } = toEntries(discipline, people, draft, maxPoints, rules)
       setError(null)
       onNext(entries, winner)
     } catch (e) {
@@ -228,9 +348,19 @@ export function EntryStep({
           heading={discipline === 'pong' ? `Игрок ${index + 1}` : null}
           form={draft.forms[person.code] ?? emptyForm()}
           maxPoints={maxPoints}
+          rules={rules}
+          bySets={bySets}
           onChange={(form) => onDraft({ ...draft, forms: { ...draft.forms, [person.code]: form } })}
         />
       ))}
+      {bySets && (
+        <SetsFields
+          people={people}
+          rules={rules}
+          sets={draft.sets}
+          onChange={(sets) => onDraft({ ...draft, sets })}
+        />
+      )}
       {discipline === 'pong' && (
         <fieldset className="stack">
           <legend>Победитель</legend>

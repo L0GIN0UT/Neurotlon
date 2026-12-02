@@ -151,3 +151,68 @@ describe('лимит очков за секцию', () => {
     expect(buildPatch(pong, draft, 10)).toEqual({ patch: { points: 50, change_reason: 'r' } })
   })
 })
+
+describe('футбол: змейка и ворота', () => {
+  const football = row({ discipline: 'football', points: 6, components: { snake: 4, goal: 2 } })
+
+  test('меняется разбивка, очки считает сервер', () => {
+    const draft = { ...draftOf(football), goal: '3', changeReason: 'r' }
+    expect(buildPatch(football, draft, 8, 3)).toEqual({
+      patch: { components: { snake: 4, goal: 3 }, change_reason: 'r' },
+    })
+  })
+
+  test.each([
+    [{ snake: '6' }, 'Змейка — целое число от 0 до 5'],
+    [{ goal: '4' }, 'Ворота — целое число от 0 до 3'],
+    [{ goal: '' }, 'Ворота — целое число от 0 до 3'],
+    [{ snake: '', goal: '' }, 'Змейка — целое число от 0 до 5'],
+    [{}, 'Нет изменений'],
+  ])('%j: %s', (change, error) => {
+    expect(buildPatch(football, { ...draftOf(football), ...change, changeReason: 'r' }, 8, 3)).toEqual({
+      error,
+    })
+  })
+
+  test('старому результату можно добавить разбивку или поправить очки', () => {
+    const old = row({ discipline: 'football', points: 9 })
+    expect(buildPatch(old, { ...draftOf(old), points: '7', changeReason: 'r' }, 10)).toEqual({
+      patch: { points: 7, change_reason: 'r' },
+    })
+    expect(buildPatch(old, { ...draftOf(old), snake: '5', goal: '1', changeReason: 'r' }, 8, 3)).toEqual({
+      patch: { components: { snake: 5, goal: 1 }, change_reason: 'r' },
+    })
+  })
+})
+
+describe('понг по сетам', () => {
+  const pong = row({ discipline: 'pong', points: 8, wins: 1, sets: [[5, 3], [3, 1]] })
+
+  test('меняются только сеты', () => {
+    const draft = { ...draftOf(pong), sets: [['3', '5']] as [string, string][], changeReason: 'r' }
+    expect(buildPatch(pong, draft)).toEqual({ patch: { sets: [[3, 5]], change_reason: 'r' } })
+  })
+
+  test('равенство по сетам и пустые поля отклоняются', () => {
+    const base = { ...draftOf(pong), changeReason: 'r' }
+    expect(buildPatch(pong, { ...base, sets: [['5', '1'], ['1', '5']] })).toEqual({
+      error: 'По сетам поровну: у матча должен быть победитель',
+    })
+    expect(buildPatch(pong, { ...base, sets: [['5', '']] })).toEqual({
+      error: 'Сет 1: два целых числа от 0 до 99',
+    })
+  })
+
+  test('комментарий не трогает счёт', () => {
+    expect(buildPatch(pong, { ...draftOf(pong), comment: 'ok', changeReason: 'r' })).toEqual({
+      patch: { comment: 'ok', change_reason: 'r' },
+    })
+  })
+
+  test('описание результата с разбивкой и сетами', () => {
+    expect(describeResult(pong)).toBe('NT01 · Понг · BCI: очки 8, побед 1, сеты 5:3, 3:1')
+    expect(
+      describeResult(row({ discipline: 'football', points: 6, components: { snake: 4, goal: 2 } })),
+    ).toBe('NT01 · Футбол · BCI: очки 6 (змейка 4, ворота 2)')
+  })
+})

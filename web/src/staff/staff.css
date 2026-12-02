@@ -426,6 +426,12 @@ body:has(.staff) {
   align-content: start;
 }
 
+/* Настройки правил идут под временем и лимитами. */
+.staff .discipline-fields.discipline-rules {
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, currentcolor 18%, transparent);
+}
+
 .staff .with-unit {
   position: relative;
   display: block;

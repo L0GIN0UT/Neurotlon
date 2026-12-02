@@ -32,7 +32,7 @@ const TABS: { id: Tab; label: string; title: string; hint: string }[] = [
     id: 'disciplines',
     label: 'Дисциплины',
     title: 'Дисциплины',
-    hint: 'Длительность игр, очки за победу и лимит очков за секцию.',
+    hint: 'Длительность, лимит очков за секцию и настройки правил.',
   },
   {
     id: 'users',

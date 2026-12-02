@@ -65,3 +65,21 @@ describe('баллы участника', () => {
     expect(scoreCell(index, 'NT01', 'darts', 'bci', 10).text).toBe('8 из 10')
   })
 })
+
+describe('футбол в списке участников', () => {
+  test('без разбивки — предупреждение, с разбивкой — подсказка', () => {
+    const old = indexResults([result({ discipline: 'football', points: 4 })])
+    expect(scoreCell(old, 'NT01', 'football', 'bci', 8)).toMatchObject({
+      tone: 'warn',
+      title: 'Нет разбивки змейка/ворота: не входит в командное K',
+    })
+    const split = indexResults([
+      result({ discipline: 'football', points: 4, components: { snake: 3, goal: 1 } }),
+    ])
+    expect(scoreCell(split, 'NT01', 'football', 'bci', 8)).toMatchObject({
+      text: '4 из 8',
+      tone: 'none',
+      title: 'Змейка 3, ворота 1',
+    })
+  })
+})
