@@ -80,6 +80,24 @@ body.board-body {
   color: #9fb0d6;
 }
 
+/* Подпись под шапкой: очков и победителя нет, пока итоги не зафиксированы. */
+.board .unofficial {
+  flex: 0 0 auto;
+  margin: 0;
+  text-align: center;
+  font-size: calc(var(--u) * 2.6);
+  line-height: 1;
+  color: #f2b705;
+}
+
+.overlay .unofficial {
+  align-self: center;
+  margin: 0;
+  padding: calc(4px * var(--scale)) calc(14px * var(--scale));
+  font-size: calc(18px * var(--scale));
+  color: #f2b705;
+}
+
 .bands {
   flex: 1;
   min-height: 0;

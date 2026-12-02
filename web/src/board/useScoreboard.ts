@@ -12,16 +12,17 @@ export interface BoardTop {
 }
 
 export interface BoardTeam {
-  rank: number
+  /** null, пока итоги не зафиксированы. */
+  rank: number | null
   number: number
   name: string
   color: string
   /** Очки за дисциплины (0..3): победа — 1, ничья — по 1 обеим. Считается на сервере. */
-  score: number
+  score: number | null
   /** Значение команды (физическая + BCI): дартс — сумма очков, футбол — K, понг — матчи. */
   by_discipline: Record<string, number>
   /** Очко команды за каждую дисциплину, 0 или 1. */
-  discipline_points: Record<string, number>
+  discipline_points: Record<string, number> | null
   /** Суммы за змейку и ворота, из которых получен K. */
   football: { snake: number; goal: number }
   sections_passed: number
@@ -31,6 +32,8 @@ export interface BoardTeam {
 }
 
 export interface Scoreboard {
+  /** Итоги зафиксированы: только тогда есть очки и места. */
+  final: boolean
   teams: BoardTeam[]
 }
 

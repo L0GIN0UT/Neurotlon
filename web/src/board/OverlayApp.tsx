@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { CSSProperties } from 'react'
 import { DisciplineIcon } from '../shared/icons/DisciplineIcon.tsx'
-import { BOARD_DISCIPLINES, disciplineName, duelTeams, teamStyle } from './model.ts'
+import { BOARD_DISCIPLINES, NOT_FINAL_TEXT, scoreText, disciplineName, duelTeams, teamStyle } from './model.ts'
 import { OVERLAY_TOP, parseScale, parseView } from './overlayParams.ts'
 import { Top, ValueDetail, Versus } from './parts.tsx'
 import { useScoreboard } from './useScoreboard.ts'
@@ -48,18 +48,19 @@ export function OverlayApp({ createSource, search = window.location.search }: Pr
           {a.name}
         </h2>
         <span className="duel-score score-a" style={teamStyle(a)} aria-label="Очки команды A">
-          <span className="digits">{a.score}</span>
+          <span className="digits">{scoreText(a)}</span>
         </span>
         <span className="vs">
           <span className="digits">VS</span>
         </span>
         <span className="duel-score score-b" style={teamStyle(b)} aria-label="Очки команды B">
-          <span className="digits">{b?.score ?? 0}</span>
+          <span className="digits">{scoreText(b)}</span>
         </span>
         <h2 className="team-name name-b" style={teamStyle(b)}>
           {b?.name ?? ''}
         </h2>
       </header>
+      {!board?.final && <p className="unofficial plate">{NOT_FINAL_TEXT}</p>}
       <div className="rows plate">
         {BOARD_DISCIPLINES.map((code) => (
           <section

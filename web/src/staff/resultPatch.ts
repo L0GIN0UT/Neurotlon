@@ -173,14 +173,15 @@ export function lacksComponents(row: StoredResult): boolean {
 
 /** «очки 6 (змейка 4, ворота 2)», «очки 13, побед 1, сеты 5:3, 3:5, 5:2». */
 export function describeScore(
-  row: Pick<StoredResult, 'points' | 'wins' | 'components' | 'sets'>,
+  row: Pick<StoredResult, 'points' | 'wins' | 'components' | 'sets' | 'technical_win'>,
 ): string {
   const wins = row.wins === null ? '' : `, побед ${row.wins}`
   const parts = row.components
     ? ` (змейка ${row.components.snake}, ворота ${row.components.goal})`
     : ''
   const sets = row.sets ? `, сеты ${formatSets(row.sets)}` : ''
-  return `очки ${row.points ?? 0}${parts}${wins}${sets}`
+  const technical = row.technical_win ? ', техническая победа' : ''
+  return `очки ${row.points ?? 0}${parts}${wins}${sets}${technical}`
 }
 
 export function describeResult(row: StoredResult): string {

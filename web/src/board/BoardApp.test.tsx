@@ -124,7 +124,7 @@ describe('табло', () => {
     render(<BoardApp createSource={createSource} />)
     push(snapshot)
     expect(screen.queryByText('Табло показывает первые две команды')).toBeNull()
-    push({ teams: [...snapshot.teams, team(3, 'Зелёные', '#3cb44b')] })
+    push({ final: true, teams: [...snapshot.teams, team(3, 'Зелёные', '#3cb44b')] })
     expect(screen.getByText('Табло показывает первые две команды')).toBeDefined()
     expect(screen.queryByText('Зелёные')).toBeNull()
   })
@@ -135,6 +135,7 @@ describe('табло', () => {
     expect(screen.queryByText('Гамма')).toBeNull()
 
     push({
+      final: true,
       teams: [
         team(1, 'Гамма', '#00aa11', { darts: rows('Г', 1) }, { score: 3, by_discipline: { darts: 300, football: 0, pong: 0 } }),
         team(2, 'Дельта', '#123456'),
@@ -148,13 +149,14 @@ describe('табло', () => {
 
   test('без жеребьёвки показывает ожидание', () => {
     render(<BoardApp createSource={createSource} />)
-    push({ teams: [] })
+    push({ final: true, teams: [] })
     expect(screen.getByText('Ждём жеребьёвки')).toBeDefined()
   })
 
   test('команды A и B — первые две по номеру, а не по месту', () => {
     render(<BoardApp createSource={createSource} />)
     push({
+      final: true,
       teams: [team(2, 'Синие', '#4363d8', {}, { rank: 1 }), team(1, 'Красные', '#e6194b', {}, { rank: 2 })],
     })
     expect(document.querySelector('.name-a')?.textContent).toBe('Красные')
@@ -164,7 +166,7 @@ describe('табло', () => {
   test('по 5 игроков на команду в каждой из трёх полос помещаются целиком', () => {
     render(<BoardApp createSource={createSource} />)
     const full = { darts: rows('А', 5), football: rows('Б', 5), pong: rows('В', 5) }
-    push({ teams: [team(1, 'Красные', '#e6194b', full), team(2, 'Синие', '#4363d8', full)] })
+    push({ final: true, teams: [team(1, 'Красные', '#e6194b', full), team(2, 'Синие', '#4363d8', full)] })
     expect(document.querySelectorAll('.player')).toHaveLength(30)
     expect(document.querySelectorAll('.band')).toHaveLength(3)
   })
@@ -210,7 +212,7 @@ describe('табло', () => {
     expect(FakeEventSource.instances).toHaveLength(3)
 
     // новый поток доставляет данные, предупреждение исчезает
-    push({ teams: [team(1, 'Дельта', '#123456'), team(2, 'Омега', '#654321')] })
+    push({ final: true, teams: [team(1, 'Дельта', '#123456'), team(2, 'Омега', '#654321')] })
     expect(screen.getByText('Дельта')).toBeDefined()
     expect(screen.queryByRole('status')).toBeNull()
   })
@@ -272,5 +274,31 @@ describe('форматирование', () => {
 
   test('пауза между повторами растёт до 10 с', () => {
     expect([0, 1, 2, 3, 4, 10].map(retryDelay)).toEqual([1000, 2000, 4000, 8000, 10000, 10000])
+  })
+})
+
+describe('итоги не зафиксированы', () => {
+  const unlocked = (): Scoreboard => ({
+    final: false,
+    teams: snapshot.teams.map((t) => ({ ...t, score: null, rank: null, discipline_points: null })),
+  })
+
+  test('вместо счёта прочерки и подпись, значения команд видны', () => {
+    render(<BoardApp createSource={createSource} />)
+    push(unlocked())
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('—')
+    expect(screen.getByLabelText('Очки команды B').textContent).toBe('—')
+    expect(screen.getByText('Итоги не зафиксированы')).toBeDefined()
+    expect(versus('Дартс')).toBe('80vs15')
+  })
+
+  test('после фиксации счёт появляется, после снятия снова скрыт', () => {
+    render(<BoardApp createSource={createSource} />)
+    push(unlocked())
+    push(snapshot)
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('2')
+    expect(screen.queryByText('Итоги не зафиксированы')).toBeNull()
+    push(unlocked())
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('—')
   })
 })

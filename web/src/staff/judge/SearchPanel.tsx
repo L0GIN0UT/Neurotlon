@@ -7,6 +7,7 @@ import type { StaffApi, StoredResult } from '../api.ts'
 import { ErrorText } from '../ui.tsx'
 import { useAction } from '../hooks.ts'
 import { ResultEditor } from './ResultEditor.tsx'
+import { TechnicalWinPanel } from './TechnicalWinPanel.tsx'
 
 interface Props {
   api: StaffApi
@@ -73,6 +74,7 @@ export function SearchPanel({ api, limits = {}, goalBalls = null }: Props) {
         </button>
       </form>
       <ErrorText error={action.error} />
+      <TechnicalWinPanel api={api} />
       {rows && total > rows.length && (
         <p className="warning">
           Показано {rows.length} из {total}: уточните поиск.

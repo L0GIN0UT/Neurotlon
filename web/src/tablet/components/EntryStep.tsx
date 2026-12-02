@@ -115,8 +115,9 @@ function Stepper({
 function SectionFields({
   form,
   maxPoints,
+  rules,
   onChange,
-}: Pick<FieldsProps, 'form' | 'onChange' | 'maxPoints'>) {
+}: Pick<FieldsProps, 'form' | 'onChange' | 'maxPoints' | 'rules'>) {
   const limit = sectionLimit(maxPoints)
   const problem = sectionPointsProblem(form.points, maxPoints)
   return (
@@ -129,6 +130,9 @@ function SectionFields({
         onChange={(points) => onChange({ ...form, points })}
       />
       <p className={problem ? 'error' : 'hint'}>{problem ?? `Целое число от 0 до ${limit}`}</p>
+      <p className="hint">
+        Бросков: {rules.throws ?? DEFAULT_RULES.darts.throws}, за бросок 2, 1 или 0 очков
+      </p>
     </div>
   )
 }
@@ -261,7 +265,7 @@ function PersonEntry({
       {form.completed ? (
         <>
           {discipline === 'darts' && (
-            <SectionFields form={form} maxPoints={maxPoints} onChange={onChange} />
+            <SectionFields form={form} maxPoints={maxPoints} rules={rules} onChange={onChange} />
           )}
           {discipline === 'football' && (
             <FootballFields form={form} rules={rules} onChange={onChange} />

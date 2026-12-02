@@ -5,6 +5,7 @@ import { ErrorText } from '../ui.tsx'
 import { lacksComponents, setsOffRules } from '../resultPatch.ts'
 import { LockPanel } from './LockPanel.tsx'
 import { TeamScore } from './TeamScore.tsx'
+import { UnlockPanel } from './UnlockPanel.tsx'
 import './Summary.css'
 
 export type SummaryTarget = 'conflicts' | 'corrections' | 'search'
@@ -129,6 +130,12 @@ function Tile({ label, value, tone }: TileProps) {
 export function SummaryPanel({ api, onNavigate }: Props) {
   const loader = useLoader(() => loadTotals(api))
   const totals = loader.data
+  const standings = useLoader(() => api.standings())
+  // после фиксации и её снятия заново нужны и счётчики, и расчёт
+  const reload = () => {
+    loader.reload()
+    standings.reload()
+  }
 
   return (
     <>
@@ -150,7 +157,11 @@ export function SummaryPanel({ api, onNavigate }: Props) {
         />
       </dl>
 
-      <TeamScore api={api} />
+      <TeamScore board={standings} />
+
+      {totals !== undefined && totals.locked > 0 && (
+        <UnlockPanel api={api} onUnlocked={reload} />
+      )}
 
       <section className="card stack">
         <h2>Готовность к фиксации</h2>
@@ -210,8 +221,8 @@ export function SummaryPanel({ api, onNavigate }: Props) {
           warnings={
             totals && loader.error === null ? unreadyItems(totals) : ['Не удалось проверить готовность']
           }
-          onLocked={loader.reload}
-          onOpen={loader.reload}
+          onLocked={reload}
+          onOpen={reload}
         />
         <ExportLink />
       </div>

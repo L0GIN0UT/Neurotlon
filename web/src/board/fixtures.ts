@@ -34,6 +34,7 @@ export function rows(prefix: string, n: number, base = 10): BoardTop[] {
 }
 
 export const snapshot: Scoreboard = {
+  final: true,
   teams: [
     team(
       1,

@@ -1,9 +1,7 @@
 import { DISCIPLINE_NAMES } from '../../shared/messages.ts'
 import { DISCIPLINES } from '../../shared/types.ts'
 import type { Discipline } from '../../shared/types.ts'
-import type { BoardTeam } from '../../board/useScoreboard.ts'
-import type { StaffApi } from '../api.ts'
-import { useLoader } from '../hooks.ts'
+import type { BoardTeam, Scoreboard } from '../../board/useScoreboard.ts'
 import { ErrorText } from '../ui.tsx'
 
 function valueText(team: BoardTeam, discipline: Discipline): string {
@@ -13,14 +11,20 @@ function valueText(team: BoardTeam, discipline: Discipline): string {
   return `K ${value} (змейка ${team.football.snake}, ворота ${team.football.goal})`
 }
 
-/** Командный счёт по docs/rules.md: тот же расчёт, что на табло и в Excel. */
-export function TeamScore({ api }: { api: StaffApi }) {
-  const board = useLoader(() => api.scoreboard())
+/** Командный счёт по docs/rules.md: админ видит его и до фиксации итогов. */
+export function TeamScore({ board }: { board: { data?: Scoreboard; error: unknown } }) {
   const teams = [...(board.data?.teams ?? [])].sort((a, b) => a.number - b.number)
   return (
     <section className="card stack summary-score" aria-label="Командный счёт">
       <h2>Командный счёт</h2>
       <ErrorText error={board.error} />
+      {board.data && (
+        <p className={board.data.final ? 'hint' : 'warning'}>
+          {board.data.final
+            ? 'Итоги зафиксированы: очки показаны на табло.'
+            : 'Предварительно: очки и победитель появятся на табло после фиксации итогов.'}
+        </p>
+      )}
       {board.data && teams.length === 0 && <p>Команды ещё не составлены.</p>}
       {teams.length > 0 && (
         <div className="table-wrap">
@@ -41,13 +45,13 @@ export function TeamScore({ api }: { api: StaffApi }) {
                 <tr key={team.number}>
                   <th scope="row">{team.name}</th>
                   <td>
-                    <strong>{team.score}</strong>
+                    <strong>{team.score ?? '—'}</strong>
                   </td>
                   {DISCIPLINES.map((code) => (
                     <td key={code}>
                       {valueText(team, code)}
                       <br />
-                      <small>очко: {team.discipline_points[code] ?? 0}</small>
+                      <small>очко: {team.discipline_points?.[code] ?? 0}</small>
                     </td>
                   ))}
                 </tr>

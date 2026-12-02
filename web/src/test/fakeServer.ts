@@ -45,7 +45,7 @@ export function createFakeServer(role: string | null, login = 'boss'): FakeServe
     loggedIn = false
     return new Response(null, { status: 204 })
   })
-  routes.set('GET /scoreboard', () => json({ teams: [] }))
+  routes.set('GET /results/standings', () => json({ final: false, teams: [] }))
   routes.set('GET /auth/me', () =>
     loggedIn ? json({ login, role: role ?? 'admin', discipline: null }) : problem(401, 'unauthorized'),
   )
