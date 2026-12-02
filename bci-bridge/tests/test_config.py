@@ -125,7 +125,7 @@ def test_burst_defaults_and_overrides() -> None:
     assert config.burst.min_rise == 0.5
     assert config.burst.confirm_points == 4
     assert config.burst.release_ms == 100.0
-    assert config.burst.fire_level == 0.5  # остальное по умолчанию
+    assert config.burst.fire_level == 0.3  # остальное по умолчанию
 
 
 def test_example_file_burst_section_matches_defaults() -> None:

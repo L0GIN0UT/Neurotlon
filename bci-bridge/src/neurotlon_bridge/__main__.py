@@ -26,7 +26,7 @@ from .discover_session import DiscoverySession, Inbox, start_reader
 from .emulator import EmulatedSource
 from .processing.trace import TRACE_NAME, CsvTraceWriter
 from .server import BridgeServer, BridgeThread
-from .source import EEG_METHODS, PROFILES, EegMethod
+from .source import EEG_METHODS, PROFILES, EegMethod, resolve_signals
 
 EXIT_OK = 0
 EXIT_CONFIG = 2
@@ -53,6 +53,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--fake", action="store_true", help="с --discover: устройства по сценарию, без Bluetooth"
     )
     parser.add_argument("--profile", choices=sorted(PROFILES), default="darts")
+    parser.add_argument(
+        "--signals",
+        help="набор сигналов через запятую вместо набора профиля; футбол: "
+        "emg_left,emg_right или emg (по умолчанию eeg,emg)",
+    )
     parser.add_argument(
         "--eeg-method",
         choices=EEG_METHODS,
@@ -116,9 +121,22 @@ def main(
         return _discover(make, stdin or sys.stdin, stdout or sys.stdout)
     if args.scan:
         return _scan(args, factory)
+    try:
+        signals = _signals(args)
+    except ValueError as exc:
+        print(f"Ошибка настроек: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
     if args.emulate:
-        return _emulate(args)
-    return _hardware(args, factory)
+        return _emulate(args, signals)
+    return _hardware(args, factory, signals)
+
+
+def _signals(args: argparse.Namespace) -> tuple[str, ...]:
+    """Набор сигналов из `--signals` или набор профиля; недопустимый — `ValueError`."""
+    if args.signals is None:
+        return resolve_signals(args.profile)
+    requested = [name.strip() for name in args.signals.split(",") if name.strip()]
+    return resolve_signals(args.profile, requested)
 
 
 def _scan(args: argparse.Namespace, factory: BackendFactory) -> int:
@@ -172,8 +190,8 @@ def _discover(make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO) -> in
     return EXIT_OK
 
 
-def _emulate(args: argparse.Namespace) -> int:
-    source = EmulatedSource(args.profile, time.monotonic)
+def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
+    source = EmulatedSource(args.profile, time.monotonic, signals=signals)
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
     if args.auto:
         from .scripted import ScriptedInput
@@ -202,12 +220,12 @@ def _state_dir(args: argparse.Namespace) -> Path:
     return config_file.parent if config_file is not None else Path.cwd()
 
 
-def _hardware(args: argparse.Namespace, factory: BackendFactory) -> int:
+def _hardware(args: argparse.Namespace, factory: BackendFactory, signals: tuple[str, ...]) -> int:
     from .hardware_source import HardwareSource
 
     try:
         config = load_config(args.config)
-        required_devices(args.profile, config)
+        required_devices(args.profile, config, signals)
     except ConfigError as exc:
         print(f"Ошибка настроек: {exc}", file=sys.stderr)
         return EXIT_CONFIG
@@ -224,7 +242,13 @@ def _hardware(args: argparse.Namespace, factory: BackendFactory) -> int:
         if config.debug.eeg_trace:
             trace = CsvTraceWriter(state_dir / TRACE_NAME, config.debug.eeg_trace_max_kb * 1024)
         source = HardwareSource(
-            args.profile, config, backend, eeg_method=args.eeg_method, store=store, eeg_trace=trace
+            args.profile,
+            config,
+            backend,
+            eeg_method=args.eeg_method,
+            store=store,
+            eeg_trace=trace,
+            signals=signals,
         )
     except DeviceError as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)

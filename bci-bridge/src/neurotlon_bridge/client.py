@@ -49,6 +49,7 @@ class BridgeClient:
         self._features: tuple[Feature, ...] = ()
         self._eeg_method: EegMethod | None = None
         self._calibrated: frozenset[str] = frozenset()
+        self._focused: frozenset[str] = frozenset()
         self._bursts: deque[protocol.Burst] = deque(maxlen=MAX_PENDING_BURSTS)
         self._strikes: deque[protocol.Strike] = deque(maxlen=MAX_PENDING_STRIKES)
         self._sock: socket.socket | None = None
@@ -101,6 +102,14 @@ class BridgeClient:
         with self._lock:
             return signal in self._calibrated
 
+    def focused(self, signal: str) -> bool:
+        """Двухфазная шкала сигнала действует по `hello.focused`; у старого моста всегда False.
+
+        Как и `calibrated`, обновляется только новым `hello`.
+        """
+        with self._lock:
+            return signal in self._focused
+
     def bursts(self) -> list[protocol.Burst]:
         """События резких сокращений с прошлого вызова, в порядке прихода."""
         with self._lock:
@@ -130,6 +139,7 @@ class BridgeClient:
         with self._lock:
             self._calibrations.clear()
             self._calibrated = frozenset()
+            self._focused = frozenset()
         return self._send(protocol.Reset())
 
     def close(self) -> None:
@@ -178,6 +188,7 @@ class BridgeClient:
                     self._features = ()
                     self._eeg_method = None
                     self._calibrated = frozenset()
+                    self._focused = frozenset()
                     self._bursts.clear()
                     self._strikes.clear()
                 sock.close()
@@ -218,6 +229,7 @@ class BridgeClient:
                     self._features = msg.features or ()
                     self._eeg_method = msg.eeg_method
                     self._calibrated = frozenset(msg.calibrated or ())
+                    self._focused = frozenset(msg.focused or ())
                     self._bursts.clear()
                     self._strikes.clear()
                 case protocol.Sample():

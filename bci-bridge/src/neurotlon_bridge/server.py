@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 
 from . import protocol
 from .source import (
+    FOCUS_UNSUPPORTED_REASON,
     CalibrationProgress,
+    CalibrationRefused,
     CalibrationStep,
     Clock,
     EegMethod,
@@ -23,7 +25,22 @@ from .source import (
 
 log = logging.getLogger(__name__)
 
-FEATURES: tuple[Feature, ...] = ("burst", "emg_cycle", "baseline_duration", "calibration_state")
+FEATURES: tuple[Feature, ...] = (
+    "burst",
+    "emg_cycle",
+    "baseline_duration",
+    "calibration_state",
+    "strike",
+    "eeg_focus",
+)
+MAX_OPEN_STRIKES = 16  # сколько сокращений ждут своей силы; отменённые вытесняются
+
+
+def features_for(signals: tuple[str, ...], eeg_method: EegMethod | None) -> tuple[Feature, ...]:
+    """`eeg_focus` объявляется, только если этот шаг есть чем выполнить."""
+    if "eeg" in signals and eeg_method != "emotions":
+        return FEATURES
+    return tuple(f for f in FEATURES if f != "eeg_focus")
 
 
 @dataclass
@@ -35,6 +52,7 @@ class _Tracking:
     batteries: dict[str, int | None] = field(default_factory=dict)
     calibration_sent_at: dict[str, float] = field(default_factory=dict)
     burst_seq: dict[str, int] = field(default_factory=dict)
+    strike_seq: dict[str, dict[int, int]] = field(default_factory=dict)  # BurstEvent.key -> seq
 
 
 def _default_step(signal: str) -> CalibrationStep:
@@ -113,12 +131,18 @@ class BridgeServer:
         try:
             names = self._source.signals()
             for name in names:  # события до подключения этой игры ей не нужны
+                await asyncio.to_thread(self._source.drain_strikes, name)
                 await asyncio.to_thread(self._source.drain_bursts, name)
+            features = features_for(names, self._eeg_method)
+            focused = None
+            if "eeg_focus" in features:
+                focused = await asyncio.to_thread(self._focused_signals, names)
             hello = protocol.Hello(
                 tuple((n, self._source.state(n)) for n in names),
-                features=FEATURES,
+                features=features,
                 eeg_method=self._eeg_method if "eeg" in names else None,
                 calibrated=await asyncio.to_thread(self._calibrated_signals, names),
+                focused=focused,
             )
             await self._write(writer, protocol.encode(hello))
             tracking = _Tracking(
@@ -150,6 +174,10 @@ class BridgeServer:
         """Сигналы с готовой шкалой; блокирует (замки обработчиков): не в цикле событий."""
         return tuple(n for n in names if self._source.is_calibrated(n))
 
+    def _focused_signals(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        """Сигналы с двухфазной шкалой; блокирует, как `_calibrated_signals`."""
+        return tuple(n for n in names if self._source.is_focused(n))
+
     async def _receive_loop(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tracking: _Tracking
     ) -> None:
@@ -175,7 +203,8 @@ class BridgeServer:
                         await self._write(writer, protocol.encode(failed))
                         continue
                     segments = msg.segments if msg.step == "cycle" else None
-                    duration_s = msg.duration_s if msg.step == "baseline" else None
+                    timed = msg.step in ("baseline", "focus")
+                    duration_s = msg.duration_s if timed else None
                     try:
                         # вызов может блокировать (замки обработчиков): не в цикле событий
                         await asyncio.to_thread(
@@ -185,6 +214,12 @@ class BridgeServer:
                             segments,
                             duration_s,
                         )
+                    except CalibrationRefused as exc:
+                        log.warning("calibrate отклонён: %s", exc)
+                        refused = protocol.Calibration(
+                            msg.signal, msg.step, "failed", None, str(exc)
+                        )
+                        await self._write(writer, protocol.encode(refused))
                     except ValueError as exc:
                         log.warning("calibrate проигнорирован: %s", exc)
                     except Exception as exc:
@@ -199,6 +234,7 @@ class BridgeServer:
                             await self._report_failure(writer, name, _default_step(name), exc)
                     for name in tracking.calibrations:
                         tracking.calibrations[name] = None
+                    tracking.strike_seq.clear()
                 case _:
                     pass
 
@@ -206,8 +242,8 @@ class BridgeServer:
         """Почему запрос нельзя выполнить; ответ `failed` идущую калибровку не трогает."""
         if msg.signal not in self._source.signals():
             return f"сигнала {msg.signal} нет в профиле"
-        if (msg.signal, msg.step) == ("eeg", "focus") and msg.step not in steps_for(msg.signal):
-            return "мост пока не умеет шаг focus"
+        if (msg.signal, msg.step) == ("eeg", "focus") and self._eeg_method == "emotions":
+            return FOCUS_UNSUPPORTED_REASON
         if msg.step not in steps_for(msg.signal):
             return f"шаг {msg.step} не подходит для {msg.signal}"
         return protocol.calibrate_problem(msg)
@@ -226,7 +262,7 @@ class BridgeServer:
             now = self._clock()
             t_ms = max(0, int((now - self._t0) * 1000))
             out = [protocol.encode(protocol.Sample(t_ms, self._source.read(t_ms)))]
-            out.extend(self._burst_messages(tracking))
+            out.extend(self._contraction_messages(tracking))
             out.extend(self._sensor_messages(tracking))
             out.extend(self._calibration_messages(tracking, now))
             await self._write(writer, b"".join(out))
@@ -236,15 +272,31 @@ class BridgeServer:
                 next_t = now
             await asyncio.sleep(max(0.0, next_t - now))
 
-    def _burst_messages(self, tracking: _Tracking) -> list[bytes]:
+    def _contraction_messages(self, tracking: _Tracking) -> list[bytes]:
+        """`burst` и `strike`. Силы забираются первыми: их сокращения к этому моменту уже в
+        очереди, поэтому `strike` не обгонит свой `burst`."""
         out: list[bytes] = []
         for name in self._source.signals():
+            strikes = self._source.drain_strikes(name)
+            waiting = tracking.strike_seq.setdefault(name, {})
             for event in self._source.drain_bursts(name):
                 seq = tracking.burst_seq.get(name, 0) + 1
                 tracking.burst_seq[name] = seq
-                t_ms = max(0, int((event.t_s - self._t0) * 1000))
-                out.append(protocol.encode(protocol.Burst(name, t_ms, seq, event.rise)))
+                waiting[event.key] = seq
+                if len(waiting) > MAX_OPEN_STRIKES:
+                    del waiting[next(iter(waiting))]
+                burst = protocol.Burst(name, self._t_ms(event.t_s), seq, event.rise)
+                out.append(protocol.encode(burst))
+            for strike in strikes:
+                own = waiting.pop(strike.key, None)
+                if own is None:  # сокращение было до подключения этой игры
+                    continue
+                message = protocol.Strike(name, self._t_ms(strike.t_s), own, strike.force)
+                out.append(protocol.encode(message))
         return out
+
+    def _t_ms(self, t_s: float) -> int:
+        return max(0, int((t_s - self._t0) * 1000))
 
     def _sensor_messages(self, tracking: _Tracking) -> list[bytes]:
         out: list[bytes] = []

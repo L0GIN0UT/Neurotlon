@@ -1,4 +1,4 @@
-"""Ритм шага `cycle` калибровки ЭМГ: сегменты «напрячь / расслабить» и положение во времени.
+"""Ритм шага `cycle` калибровки ЭМГ: сегменты «расслабить / напрячь» и положение во времени.
 
 Чистый код без часов: время (секунды от начала шага) передаёт вызывающий. Им пользуются
 и обработчик датчика, и эмулятор, чтобы игра видела одинаковые `segment`, `phase`, `phase_left_s`.
@@ -13,8 +13,8 @@ from ..source import Phase, Segment
 
 
 def default_segments(tense_s: float, relax_s: float, repeats: int) -> tuple[Segment, ...]:
-    """Напряжение и расслабление `repeats` раз подряд, начиная с напряжения."""
-    return (Segment("tense", tense_s), Segment("relax", relax_s)) * repeats
+    """Расслабление и напряжение `repeats` раз подряд, начиная с расслабления (методика)."""
+    return (Segment("relax", relax_s), Segment("tense", tense_s)) * repeats
 
 
 @dataclass(frozen=True)

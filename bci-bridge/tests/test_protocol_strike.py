@@ -1,4 +1,4 @@
-"""Сила удара (`strike`) и шаг `focus`: сообщения; мост их пока не объявляет."""
+"""Сила удара (`strike`) и шаг `focus`: сообщения и объявление в `features`."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from neurotlon_bridge import protocol, source
-from neurotlon_bridge.server import FEATURES
+from neurotlon_bridge.server import FEATURES, features_for
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "shared" / "bridge-protocol.schema.json"
 SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -61,6 +61,24 @@ def test_focus_duration_has_the_baseline_limits() -> None:
     assert protocol.calibrate_problem(protocol.Calibrate("eeg", "focus", duration_s=4)) is not None
 
 
-def test_bridge_does_not_offer_what_it_cannot_do() -> None:
-    assert {"strike", "eeg_focus"}.isdisjoint(FEATURES)
-    assert "focus" not in source.steps_for("eeg") | source.steps_for("emg")
+def test_bridge_offers_strike_and_focus() -> None:
+    assert {"strike", "eeg_focus"} <= set(FEATURES)
+    assert "focus" in source.steps_for("eeg")
+    assert "focus" not in source.steps_for("emg")
+
+
+@pytest.mark.parametrize(
+    ("signals", "method", "offered"),
+    [
+        (("eeg", "emg"), "alpha", True),
+        (("eeg", "emg"), None, True),
+        (("eeg", "emg"), "emotions", False),
+        (("emg_left", "emg_right"), "alpha", False),
+    ],
+)
+def test_eeg_focus_is_offered_only_when_it_can_be_done(
+    signals: tuple[str, ...], method: source.EegMethod | None, offered: bool
+) -> None:
+    features = features_for(signals, method)
+    assert ("eeg_focus" in features) is offered
+    assert "strike" in features

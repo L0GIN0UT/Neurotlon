@@ -134,7 +134,7 @@ export function secondsLeft(step: CalibrationStepView): number | null {
 export interface SegmentFill {
   /** Доля заполнения 0…1. */
   fill: number
-  /** Цвет сегмента: напряг или расслабление (в цикле они чередуются). */
+  /** Цвет сегмента: расслабление или напряг (в цикле чередуются, первым идёт расслабление). */
   tone: 'tense' | 'relax'
   current: boolean
 }
@@ -148,7 +148,7 @@ export function segmentFills(step: CalibrationStepView): SegmentFill[] {
     const fill = clamp01(progress * total - i)
     return {
       fill,
-      tone: i % 2 === 0 ? 'tense' : 'relax',
+      tone: i % 2 === 0 ? 'relax' : 'tense',
       current: step.status === 'running' && fill > 0 && fill < 1,
     }
   })

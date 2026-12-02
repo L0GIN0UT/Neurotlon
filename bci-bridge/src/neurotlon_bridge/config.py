@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import sys
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from .processing.alpha import AlphaConfig
 from .processing.burst import BurstConfig
 from .processing.eeg import EegConfig
 from .processing.emg import EmgConfig
-from .source import PROFILES
+from .source import resolve_signals
 
 CONFIG_NAME = "bridge.toml"
 DEFAULT_SCAN_S = 12.0
@@ -162,10 +163,19 @@ def _section[T](cls: type[T], raw: dict[str, Any], name: str) -> T:
         raise ConfigError(f"[{name}] {exc}") from exc
 
 
-def required_devices(profile: str, config: BridgeConfig) -> dict[str, DeviceRef]:
-    """Сигнал -> датчик для профиля; не задан или повторяется — `ConfigError`."""
+def required_devices(
+    profile: str, config: BridgeConfig, signals: Collection[str] | None = None
+) -> dict[str, DeviceRef]:
+    """Сигнал -> датчик для профиля; не задан или повторяется — `ConfigError`.
+
+    `signals` — набор вместо набора профиля по умолчанию (футбол на двух датчиках или одном).
+    """
+    try:
+        names = resolve_signals(profile, signals)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     result: dict[str, DeviceRef] = {}
-    for signal in PROFILES[profile]:
+    for signal in names:
         ref = config.devices.get(signal)
         if ref is None:
             raise ConfigError(
