@@ -77,7 +77,7 @@ describe('оверлей OBS', () => {
   test('обновляется по новому событию', () => {
     renderOverlay()
     push(snapshot)
-    push({ teams: snapshot.teams.map((t) => ({ ...t, name: `${t.name}!`, score: 3 })) })
+    push({ final: true, teams: snapshot.teams.map((t) => ({ ...t, name: `${t.name}!`, score: 3 })) })
     expect(screen.getByText('Красные!')).toBeDefined()
     expect(screen.getByLabelText('Очки команды A').textContent).toBe('3')
   })
@@ -121,5 +121,17 @@ describe('параметры оверлея', () => {
     expect(parseScale('?scale=-3')).toBe(1)
     expect(parseScale('?scale=')).toBe(1)
     expect(parseScale('')).toBe(1)
+  })
+})
+
+describe('оверлей до фиксации', () => {
+  test('прочерки и подпись вместо счёта', () => {
+    render(<OverlayApp createSource={createSource} search="" />)
+    push({
+      final: false,
+      teams: snapshot.teams.map((t) => ({ ...t, score: null, rank: null, discipline_points: null })),
+    })
+    expect(screen.getByLabelText('Очки команды A').textContent).toBe('—')
+    expect(screen.getByText('Итоги не зафиксированы')).toBeDefined()
   })
 })

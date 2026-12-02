@@ -180,6 +180,21 @@ export function ResultEditor({ api, row, maxPoints = null, goalBalls = null, onS
     setDraft({ ...draft, [key]: value })
   }
 
+  async function cancelTechnical() {
+    const reason = draft.changeReason.trim()
+    if (reason === '') {
+      setFormError('Укажите причину исправления')
+      return
+    }
+    const updated = await action.run(() =>
+      api.patchResult(row.id, { technical_win: false, change_reason: reason }),
+    )
+    if (updated) {
+      setDraft(draftOf(updated))
+      onSaved(updated)
+    }
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault()
     const built = buildPatch(row, draft, maxPoints, goalBalls)
@@ -204,6 +219,21 @@ export function ResultEditor({ api, row, maxPoints = null, goalBalls = null, onS
         </small>
       </p>
       {blocked && <p className="warning">{blocked}</p>}
+      {!row.voided && row.technical_win && (
+        <p className="warning">
+          Техническая победа. Чтобы изменить исход или счёт, сначала отмените её (причина — в поле
+          ниже).{' '}
+          <button type="button" disabled={action.busy} onClick={() => void cancelTechnical()}>
+            Отменить техническую победу
+          </button>
+        </p>
+      )}
+      {!row.voided && row.awaiting_technical_win && (
+        <p className="warning">
+          Ждёт технической победы: соперник не доиграл, победа пока не засчитана ни команде, ни
+          участнику. Поставить её можно формой «Техническая победа в понге».
+        </p>
+      )}
       {!row.voided && setsOffRules(row) && (
         <p className="warning">
           При приёме счёт по сетам не совпал с настройками понга: проверьте результат.

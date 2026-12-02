@@ -228,7 +228,7 @@ def test_whole_float_points_are_stored_as_integer(client: TestClient, db: Sessio
     seed_people(db)
     _, headers = make_station(db, "d1", "darts")
     body = darts_body()
-    body["entries"][0]["points"] = 7.0
+    body["entries"][0]["points"] = 5.0
     assert client.post(f"{API}/results", json=body, headers=headers).status_code == 201
     row = db.scalars(select(SectionResult)).one()
-    assert row.points == 7 and isinstance(row.points, int)
+    assert row.points == 5 and isinstance(row.points, int)

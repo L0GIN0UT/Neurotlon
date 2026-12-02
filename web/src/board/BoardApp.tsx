@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { DisciplineIcon } from '../shared/icons/DisciplineIcon.tsx'
-import { BOARD_DISCIPLINES, bandMax, disciplineName, duelTeams, teamStyle } from './model.ts'
+import { BOARD_DISCIPLINES, NOT_FINAL_TEXT, scoreText, bandMax, disciplineName, duelTeams, teamStyle } from './model.ts'
 import { Top, ValueDetail, Versus } from './parts.tsx'
 import { useScoreboard } from './useScoreboard.ts'
 import type { BoardTeam, SourceFactory } from './useScoreboard.ts'
@@ -61,18 +61,19 @@ export function BoardApp({ createSource }: Props) {
               {a.name}
             </h2>
             <span className="duel-score score-a" style={teamStyle(a)} aria-label="Очки команды A">
-              <span className="digits">{a.score}</span>
+              <span className="digits">{scoreText(a)}</span>
             </span>
             <span className="vs">
               <span className="digits">VS</span>
             </span>
             <span className="duel-score score-b" style={teamStyle(b)} aria-label="Очки команды B">
-              <span className="digits">{b?.score ?? 0}</span>
+              <span className="digits">{scoreText(b)}</span>
             </span>
             <h2 className="team-name name-b" style={teamStyle(b)}>
               {b?.name ?? ''}
             </h2>
           </header>
+          {!board?.final && <p className="unofficial">{NOT_FINAL_TEXT}</p>}
           <div className="bands">
             {BOARD_DISCIPLINES.map((code) => (
               <Band key={code} discipline={code} a={a} b={b} />

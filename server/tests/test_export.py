@@ -62,6 +62,7 @@ def test_export_headers_and_sheets(app: FastAPI, db: Session, played: None) -> N
         "Очко: понг",
         "Секций пройдено",
         "Футбол без разбивки",
+        "Статус итогов",
     ]
     assert book["Участники"][0] == [
         "Команда",
@@ -75,6 +76,7 @@ def test_export_headers_and_sheets(app: FastAPI, db: Session, played: None) -> N
         "Итого",
         "Секций пройдено",
         "Нужно решение",
+        "Понг: ждёт технической победы",
     ]
 
 
@@ -83,7 +85,7 @@ def test_export_matches_the_scoreboard(
 ) -> None:
     make_user(db, "adm", role="admin")
     book = sheets(login_as(app, "adm").get(f"{API}/export.xlsx").content)
-    board = client.get(f"{API}/scoreboard").json()["teams"]
+    board = login_as(app, "adm").get(f"{API}/results/standings").json()["teams"]
     summary = book["Итоги"][1:]
     assert len(summary) == len(board) == 2
     for row, team in zip(summary, board, strict=True):
@@ -120,7 +122,7 @@ def test_conflict_is_marked_and_counts_nothing(
 ) -> None:
     make_user(db, "adm", role="admin")
     _, headers = make_station(db, "d2", "darts")
-    second = darts_body(SESSION_B, points=10)
+    second = darts_body(SESSION_B, points=6)
     assert client.post(f"{API}/results", json=second, headers=headers).status_code == 201
     book = sheets(login_as(app, "adm").get(f"{API}/export.xlsx").content)
     member = book["Участники"][1]

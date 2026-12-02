@@ -26,7 +26,7 @@ interface Props {
   onOpen?: () => void
 }
 
-/** «Зафиксировать итоги» с двойным подтверждением: после этого результаты правит только админ. */
+/** «Зафиксировать итоги» с двойным подтверждением: очки и победитель появляются на табло. */
 export function LockPanel({ api, warnings = [], onLocked, onOpen }: Props) {
   const action = useAction()
   const [step, setStep] = useState<0 | 1 | 2>(0)
@@ -65,10 +65,10 @@ export function LockPanel({ api, warnings = [], onLocked, onOpen }: Props) {
         <h2>Зафиксировать итоги</h2>
       </div>
       <p>
-        Все подтверждённые результаты станут заблокированными: после этого их правит
-        только админ.
+        Все подтверждённые результаты станут заблокированными (после этого их правит только
+        админ), а очки за дисциплины и победитель появятся на табло.
       </p>
-      <p className="irreversible">Это действие нельзя отменить.</p>
+      <p className="hint">Фиксацию можно снять: очки и победитель снова скроются.</p>
       {shown ? (
         <div className="warning stack" role="alert">
           <strong>Фиксация остановлена:</strong>
@@ -103,7 +103,10 @@ export function LockPanel({ api, warnings = [], onLocked, onOpen }: Props) {
           title="Зафиксировать итоги?"
           message={
             <>
-              <p>Все подтверждённые результаты будут заблокированы.</p>
+              <p>
+                Все подтверждённые результаты будут заблокированы, очки и победитель появятся на
+                табло.
+              </p>
               {warnings.length > 0 && (
                 <div className="warning stack">
                   <strong>Не всё готово:</strong>
@@ -124,7 +127,7 @@ export function LockPanel({ api, warnings = [], onLocked, onOpen }: Props) {
       {step === 2 && (
         <ConfirmDialog
           title="Точно зафиксировать?"
-          message="Последнее подтверждение: результаты больше нельзя будет править."
+          message="Последнее подтверждение: очки и победителя увидят все на табло. Фиксацию можно снять."
           confirmLabel="Да, зафиксировать"
           busy={action.busy}
           onConfirm={() => void lock(false)}

@@ -15,7 +15,7 @@ def test_config_for_station_uses_game_duration(client: TestClient, db: Session) 
         "discipline": "darts",
         "section": "bci",
         "duration_s": 120,
-        "max_points": 180,
+        "max_points": 6,
         "rules": {"throws": 3},
     }
 
@@ -29,7 +29,7 @@ def test_config_for_volunteer_uses_physical_duration(app: FastAPI, db: Session) 
         "section": "physical",
         "duration_s": 180,
         "max_points": 8,
-        "rules": {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False},
+        "rules": {"goal_balls": 3, "element_limit_s": 90},
     }
 
 

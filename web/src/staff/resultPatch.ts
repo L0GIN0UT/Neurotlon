@@ -112,10 +112,13 @@ function setFields(row: StoredResult, draft: ResultDraft): Completed {
       if (a === null || b === null) return `Сет ${index + 1}: два целых числа от 0 до ${SET_POINTS_MAX}`
       sets.push([a, b])
     }
-    if (setsWinner(sets) === null) return 'По сетам поровну: у матча должен быть победитель'
-    if (draft.outcome !== row.outcome || formatSets(sets) !== formatSets(row.sets ?? [])) {
-      patch.sets = sets
+    const changed = draft.outcome !== row.outcome || formatSets(sets) !== formatSets(row.sets ?? [])
+    if (!changed) return null
+    // у прерванного матча по сетам может быть поровну: победителя решает не счёт
+    if (row.match_finished && setsWinner(sets) === null) {
+      return 'По сетам поровну: у матча должен быть победитель'
     }
+    patch.sets = sets
     return null
   }
 }
@@ -171,16 +174,23 @@ export function lacksComponents(row: StoredResult): boolean {
   return row.discipline === 'football' && row.outcome === 'completed' && !row.components
 }
 
+export const AWAITING_TECHNICAL = 'ждёт технической победы'
+
 /** «очки 6 (змейка 4, ворота 2)», «очки 13, побед 1, сеты 5:3, 3:5, 5:2». */
 export function describeScore(
-  row: Pick<StoredResult, 'points' | 'wins' | 'components' | 'sets'>,
+  row: Pick<
+    StoredResult,
+    'points' | 'wins' | 'components' | 'sets' | 'technical_win' | 'awaiting_technical_win'
+  >,
 ): string {
   const wins = row.wins === null ? '' : `, побед ${row.wins}`
   const parts = row.components
     ? ` (змейка ${row.components.snake}, ворота ${row.components.goal})`
     : ''
   const sets = row.sets ? `, сеты ${formatSets(row.sets)}` : ''
-  return `очки ${row.points ?? 0}${parts}${wins}${sets}`
+  const technical = row.technical_win ? ', техническая победа' : ''
+  const waiting = row.awaiting_technical_win ? `, ${AWAITING_TECHNICAL}` : ''
+  return `очки ${row.points ?? 0}${parts}${wins}${sets}${technical}${waiting}`
 }
 
 export function describeResult(row: StoredResult): string {

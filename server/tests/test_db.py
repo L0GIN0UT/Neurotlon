@@ -126,7 +126,7 @@ def test_disciplines_seeded(url: str) -> None:
         ).all()
         audited = conn.execute(text("SELECT COUNT(*) FROM audit_log")).scalar()
     assert [tuple(r) for r in rows] == [
-        ("darts", "Дартс", '["eeg", "emg"]', 120, 120, 180, None),
+        ("darts", "Дартс", '["eeg", "emg"]', 120, 120, 6, None),
         ("football", "Футбол", '["eeg", "emg"]', 180, 180, 8, None),
         ("pong", "Понг", '["emg"]', 120, 300, 10, None),
     ]
@@ -207,6 +207,52 @@ def test_rules_migration_keeps_data_and_owner_settings(url: str) -> None:
         assert conn.execute(text("SELECT points FROM section_result")).scalar() == 9
     command.upgrade(config, "head")
     assert _settings(engine) == migrated
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("limit", "rules", "history", "expected"),
+    [
+        (180, None, [], 6),
+        (180, None, ['{"max_section_points": 180}'], 180),  # chosen by hand
+        (300, '{"throws": 5}', ['{"rules": {"throws": 5}, "max_section_points": 300}'], 10),
+        (40, None, [], 40),
+    ],
+)
+def test_darts_limit_migration_moves_only_a_computed_limit(
+    url: str, limit: int, rules: str | None, history: list[str], expected: int
+) -> None:
+    config = _alembic_config(url)
+    command.upgrade(config, "0012")
+    engine = create_engine_from_settings(Settings(database_url=url))
+    _insert(engine, "user", login="adm", password_hash="h", role="admin")
+    _participant(engine, "NT01")
+    _insert(engine, "section_result", **_result(points=96))
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE discipline SET max_section_points = :v, rules = :r WHERE code = 'darts'"),
+            {"v": limit, "r": rules},
+        )
+    for after in history:
+        _insert(
+            engine,
+            "audit_log",
+            at=NOW,
+            action="discipline.update",
+            object_type="discipline",
+            object_id="darts",
+            user_id=1,
+            after=after,
+        )
+    command.upgrade(config, "head")
+    assert _settings(engine)["darts"][2] == expected
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT points, technical FROM section_result")).one() == (
+            96,
+            None,
+        )
+    command.downgrade(config, "0012")
+    assert _settings(engine)["darts"][2] == limit
     engine.dispose()
 
 

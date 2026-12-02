@@ -5,6 +5,7 @@ import { ErrorText } from '../ui.tsx'
 import { lacksComponents, setsOffRules } from '../resultPatch.ts'
 import { LockPanel } from './LockPanel.tsx'
 import { TeamScore } from './TeamScore.tsx'
+import { UnlockPanel } from './UnlockPanel.tsx'
 import './Summary.css'
 
 export type SummaryTarget = 'conflicts' | 'corrections' | 'search'
@@ -24,6 +25,8 @@ interface Totals {
   legacyFootball: number
   /** Результаты понга, принятые со счётом не по настройкам. */
   offRules: number
+  /** Победы в понге, ждущие технической победы. */
+  awaiting: number
 }
 
 async function loadTotals(api: StaffApi): Promise<Totals> {
@@ -41,6 +44,7 @@ async function loadTotals(api: StaffApi): Promise<Totals> {
     openCorrections: corrections.length,
     legacyFootball: active.filter(lacksComponents).length,
     offRules: active.filter(setsOffRules).length,
+    awaiting: active.filter((r) => r.awaiting_technical_win).length,
   }
 }
 
@@ -52,6 +56,7 @@ function unreadyItems(t: Totals): string[] {
   if (t.legacyFootball > 0) {
     items.push(`Футбольных результатов без разбивки (не входят в K): ${t.legacyFootball}`)
   }
+  if (t.awaiting > 0) items.push(`Победы в понге ждут технической победы: ${t.awaiting}`)
   if (t.confirmed === 0) items.push('Нет подтверждённых результатов для фиксации')
   return items
 }
@@ -129,6 +134,12 @@ function Tile({ label, value, tone }: TileProps) {
 export function SummaryPanel({ api, onNavigate }: Props) {
   const loader = useLoader(() => loadTotals(api))
   const totals = loader.data
+  const standings = useLoader(() => api.standings())
+  // после фиксации и её снятия заново нужны и счётчики, и расчёт
+  const reload = () => {
+    loader.reload()
+    standings.reload()
+  }
 
   return (
     <>
@@ -150,7 +161,11 @@ export function SummaryPanel({ api, onNavigate }: Props) {
         />
       </dl>
 
-      <TeamScore api={api} />
+      <TeamScore board={standings} />
+
+      {totals !== undefined && totals.locked > 0 && (
+        <UnlockPanel api={api} onUnlocked={reload} />
+      )}
 
       <section className="card stack">
         <h2>Готовность к фиксации</h2>
@@ -183,6 +198,13 @@ export function SummaryPanel({ api, onNavigate }: Props) {
               }
               link={{ label: 'Перейти к правке', onClick: () => onNavigate('search') }}
             />
+            {totals.awaiting > 0 && (
+              <CheckItem
+                ok={false}
+                text={`Ждут технической победы (не засчитаны): ${totals.awaiting}`}
+                link={{ label: 'Перейти к победам', onClick: () => onNavigate('search') }}
+              />
+            )}
             {totals.offRules > 0 && (
               <CheckItem
                 ok={false}
@@ -210,8 +232,8 @@ export function SummaryPanel({ api, onNavigate }: Props) {
           warnings={
             totals && loader.error === null ? unreadyItems(totals) : ['Не удалось проверить готовность']
           }
-          onLocked={loader.reload}
-          onOpen={loader.reload}
+          onLocked={reload}
+          onOpen={reload}
         />
         <ExportLink />
       </div>

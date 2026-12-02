@@ -7,6 +7,7 @@ import type { StaffApi, StoredResult } from '../api.ts'
 import { ErrorText } from '../ui.tsx'
 import { useAction } from '../hooks.ts'
 import { ResultEditor } from './ResultEditor.tsx'
+import { TechnicalWinPanel } from './TechnicalWinPanel.tsx'
 
 interface Props {
   api: StaffApi
@@ -23,21 +24,28 @@ export function SearchPanel({ api, limits = {}, goalBalls = null }: Props) {
   const [section, setSection] = useState<Section | ''>('')
   const [rows, setRows] = useState<StoredResult[] | null>(null)
   const [total, setTotal] = useState(0)
+  // растёт при каждой загрузке списка: формы правки берут свежие значения
+  const [loaded, setLoaded] = useState(0)
 
-  async function search(event: FormEvent) {
+  function search(event: FormEvent) {
     event.preventDefault()
+    void load()
+  }
+
+  async function load() {
     const found = await action.run(() =>
       api.results({ participant: participant.trim(), discipline, section }),
     )
     if (found) {
       setRows(found.items)
       setTotal(found.total)
+      setLoaded((n) => n + 1)
     }
   }
 
   return (
     <section className="stack">
-      <form className="row card" onSubmit={(e) => void search(e)}>
+      <form className="row card" onSubmit={search}>
         <label className="field">
           ID участника
           <input
@@ -73,6 +81,12 @@ export function SearchPanel({ api, limits = {}, goalBalls = null }: Props) {
         </button>
       </form>
       <ErrorText error={action.error} />
+      <TechnicalWinPanel
+        api={api}
+        onDone={() => {
+          if (rows !== null) void load()
+        }}
+      />
       {rows && total > rows.length && (
         <p className="warning">
           Показано {rows.length} из {total}: уточните поиск.
@@ -81,7 +95,7 @@ export function SearchPanel({ api, limits = {}, goalBalls = null }: Props) {
       {rows?.length === 0 && <p className="card">Ничего не найдено.</p>}
       {rows?.map((row) => (
         <ResultEditor
-          key={row.id}
+          key={`${row.id}-${loaded}`}
           api={api}
           row={row}
           maxPoints={limits[row.discipline] ?? null}

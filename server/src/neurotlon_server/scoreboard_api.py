@@ -1,4 +1,7 @@
-"""Public live scoreboard: JSON snapshot and SSE stream. No category, no internal ids."""
+"""Public live scoreboard: JSON snapshot and SSE stream. No category, no internal ids.
+
+Team values are live; discipline points, team score and places are published only after
+the results are locked."""
 
 import asyncio
 import logging
@@ -13,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from neurotlon_server.models import Discipline, Participant, SectionResult, Team
+from neurotlon_server.rules import effective_rules
 from neurotlon_server.scoring import (
     DISCIPLINES,
     DisciplineIn,
@@ -20,6 +24,7 @@ from neurotlon_server.scoring import (
     ResultIn,
     SectionScoring,
     TeamIn,
+    is_final,
     score_teams,
     top_players,
 )
@@ -45,13 +50,13 @@ class FootballOut(BaseModel):
 
 
 class TeamRowOut(BaseModel):
-    rank: int
+    rank: int | None
     number: int
     name: str
     color: str
-    score: int
+    score: int | None
     by_discipline: dict[str, int]
-    discipline_points: dict[str, int]
+    discipline_points: dict[str, int] | None
     football: FootballOut
     sections_passed: int
     finished: bool
@@ -59,7 +64,15 @@ class TeamRowOut(BaseModel):
 
 
 class ScoreboardOut(BaseModel):
+    final: bool  # the results are locked
     teams: list[TeamRowOut]
+
+
+def _discipline_in(row: Discipline) -> DisciplineIn:
+    if row.code != "football":
+        return DisciplineIn(row.code, row.win_points)
+    balls = effective_rules(row.code, row.rules)["goal_balls"]
+    return DisciplineIn(row.code, row.win_points, balls)
 
 
 def load_inputs(
@@ -78,6 +91,7 @@ def load_inputs(
             r.voided_at is not None,
             r.session_id,
             (r.components["snake"], r.components["goal"]) if r.components else None,
+            r.technical is not None,
         )
         for r in db.scalars(select(SectionResult))
     ]
@@ -86,23 +100,26 @@ def load_inputs(
         for p in db.scalars(select(Participant).where(Participant.team_id.is_not(None)))
     ]
     teams = [TeamIn(t.id, t.number, t.name, t.color) for t in db.scalars(select(Team))]
-    disciplines = [DisciplineIn(d.code, d.win_points) for d in db.scalars(select(Discipline))]
+    disciplines = [_discipline_in(d) for d in db.scalars(select(Discipline))]
     return results, people, teams, disciplines
 
 
-def build_scoreboard(db: Session, scoring: SectionScoring) -> ScoreboardOut:
+def build_scoreboard(db: Session, scoring: SectionScoring, preview: bool = False) -> ScoreboardOut:
+    """`preview` (admin only) shows points and places before the results are locked."""
     results, people, teams, disciplines = load_inputs(db)
+    final = is_final(results)
+    shown = final or preview
     labels = {p.id: p.display_name or p.code for p in people}
     numbers = {p.id: p.number_in_team or 0 for p in people}
     rows = [
         TeamRowOut(
-            rank=score.rank,
+            rank=score.rank if shown else None,
             number=team.number,
             name=team.name,
             color=team.color,
-            score=score.score,
+            score=score.score if shown else None,
             by_discipline=score.by_discipline,
-            discipline_points=score.discipline_points,
+            discipline_points=score.discipline_points if shown else None,
             football=FootballOut(snake=score.snake, goal=score.goal),
             sections_passed=score.sections_passed,
             finished=score.finished,
@@ -122,7 +139,9 @@ def build_scoreboard(db: Session, scoring: SectionScoring) -> ScoreboardOut:
         )
         for team, score in score_teams(results, people, teams, disciplines, scoring)
     ]
-    return ScoreboardOut(teams=rows)
+    if not shown:
+        rows.sort(key=lambda row: row.number)  # the order must not give the places away
+    return ScoreboardOut(final=final, teams=rows)
 
 
 def _event(payload: str) -> str:

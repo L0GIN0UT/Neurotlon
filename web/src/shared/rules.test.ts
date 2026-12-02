@@ -7,7 +7,7 @@ describe('настройки по умолчанию (shared/openapi.yaml)', () 
     expect(DEFAULT_RULES).toEqual({
       pong: { points_to_win: 5, sets: 1 },
       darts: { throws: 3 },
-      football: { goal_balls: 3, element_limit_s: 90, single_sensor: false },
+      football: { goal_balls: 3, element_limit_s: 90 },
     })
   })
 })

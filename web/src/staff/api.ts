@@ -128,6 +128,7 @@ export interface ConflictResult {
   wins: number | null
   components?: Components | null
   sets?: SetScore[] | null
+  technical_win?: boolean
   outcome: 'completed' | 'not_completed'
   reason: string | null
   source: string
@@ -162,6 +163,12 @@ export interface StoredResult {
   finished_at: string
   version: number
   voided: boolean
+  /** Техническая победа в понге, поставленная админом. */
+  technical_win?: boolean
+  /** Понг: матч доиграли оба. */
+  match_finished?: boolean
+  /** Победа без доигравшего соперника: не засчитана до технической победы. */
+  awaiting_technical_win?: boolean
   /** Предупреждения из квитанции приёма (коды сервера). */
   warnings?: string[]
 }
@@ -171,6 +178,8 @@ export interface ResultPatch {
   wins?: number
   components?: Components
   sets?: SetScore[]
+  /** Только отмена технической победы. */
+  technical_win?: false
   outcome?: 'completed' | 'not_completed'
   reason?: Reason
   comment?: string | null
@@ -287,8 +296,16 @@ export function createStaffApi(options: ApiOptions = {}) {
     },
     patchResult: (id: number, patch: ResultPatch) =>
       request<StoredResult>('PATCH', `/results/${id}`, patch),
-    /** Командный счёт: тот же снимок, что на табло. */
-    scoreboard: () => request<Scoreboard>('GET', '/scoreboard'),
+    /** Командный расчёт: как на табло, но очки видны и до фиксации. */
+    standings: () => request<Scoreboard>('GET', '/results/standings'),
+    unlockResults: (reason: string) =>
+      request<{ unlocked: number }>('POST', '/results/unlock', { reason }),
+    technicalWin: (participant: string, section: Section, reason: string) =>
+      request<StoredResult>('POST', '/results/technical-win', {
+        participant_code: participant,
+        section,
+        reason,
+      }),
     lockResults: (force = false) =>
       request<{ locked: number }>('POST', '/results/lock', force ? { force: true } : undefined),
   }

@@ -35,3 +35,11 @@ export function barPercent(points: number, max: number): number {
   if (max <= 0 || points <= 0) return 0
   return Math.min(100, Math.round((points / max) * 100))
 }
+
+/** Командный счёт для шапки: прочерк, пока итоги не зафиксированы; команды нет — 0. */
+export function scoreText(team: BoardTeam | undefined): string {
+  if (team === undefined) return '0'
+  return team.score === null ? '—' : String(team.score)
+}
+
+export const NOT_FINAL_TEXT = 'Итоги не зафиксированы'

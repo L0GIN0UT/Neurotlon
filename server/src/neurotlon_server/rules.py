@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from neurotlon_server.errors import ProblemError
 
 SNAKE_MAX = 5  # five cones
-DARTS_THROW_MAX = 60  # triple 20: the best throw on a real board
+DARTS_THROW_MAX = 2  # a throw scores 2, 1 or 0, in both parts
 
 
 class _Rules(BaseModel):
@@ -37,7 +37,6 @@ class DartsRules(_Rules):
 class FootballRules(_Rules):
     goal_balls: int = Field(default=3, ge=1, le=10)
     element_limit_s: int = Field(default=90, ge=30, le=300)
-    single_sensor: bool = False
 
 
 RULE_MODELS: dict[str, type[_Rules]] = {
@@ -48,8 +47,13 @@ RULE_MODELS: dict[str, type[_Rules]] = {
 
 
 def effective_rules(code: str, stored: dict[str, Any] | None) -> dict[str, Any]:
-    """All rule fields of the discipline: stored values over the defaults."""
-    return RULE_MODELS[code].model_validate(stored or {}).model_dump()
+    """All rule fields of the discipline: stored values over the defaults.
+
+    Stored keys that are no longer settings (football `single_sensor`, now set on the stand
+    only) are ignored."""
+    model = RULE_MODELS[code]
+    known = {name: value for name, value in (stored or {}).items() if name in model.model_fields}
+    return model.model_validate(known).model_dump()
 
 
 def merge_rules(code: str, stored: dict[str, Any] | None, patch: dict[str, Any]) -> dict[str, Any]:

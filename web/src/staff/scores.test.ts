@@ -84,3 +84,16 @@ describe('футбол в списке участников', () => {
     })
   })
 })
+
+describe('победа без доигравшего соперника', () => {
+  test('помечена как ждущая технической победы', () => {
+    const index = indexResults([
+      result({ discipline: 'pong', points: 0, wins: 1, awaiting_technical_win: true }),
+    ])
+    expect(scoreCell(index, 'NT01', 'pong', 'bci', 10)).toMatchObject({
+      text: '0 · ждёт технической победы',
+      tone: 'warn',
+      note: 'Победа ждёт технической победы: пока не засчитана',
+    })
+  })
+})

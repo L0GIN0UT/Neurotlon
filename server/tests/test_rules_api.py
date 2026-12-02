@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from neurotlon_server.models import AuditLog, Participant, SectionResult, Team
+from neurotlon_server.models import AuditLog, Discipline, Participant, SectionResult, Team
 from neurotlon_server.results import ResultSubmission, payload_hash
 from neurotlon_server.rules import RULE_MODELS
 
@@ -213,7 +213,10 @@ def test_replay_ignores_fewer_goal_balls(
 ) -> None:
     body = football_body(snake=5, goal=3)
     assert post(client, stations, body).status_code == 201
-    admin_client(app, db).patch(f"{API}/disciplines/football", json={"rules": {"goal_balls": 1}})
+    row = db.get(Discipline, "football")  # the admin cannot go below recorded goals
+    assert row is not None
+    row.rules = {"goal_balls": 1}
+    db.commit()
     assert post(client, stations, body).status_code == 200
 
 
@@ -331,13 +334,12 @@ def test_winner_of_a_match_with_sets_changes_only_through_sets(
 
 
 @pytest.mark.parametrize(
-    ("fields", "status", "wins"),
+    ("fields", "wins"),
     [
-        ({"sets": [[2, 5]]}, 200, 0),  # the winner follows the sets, nobody else can have it
-        ({"sets": [[2, 5]], "wins": 0}, 200, 0),
-        ({"sets": [[2, 5]], "wins": 1}, 422, 1),
-        ({"sets": [[5, 1]], "wins": 0}, 422, 1),
-        ({"sets": [[5, 2], [2, 5]]}, 422, 1),  # drawn
+        ({"sets": [[2, 5]]}, 1),  # the technical winner may be behind in the sets
+        ({"sets": [[2, 5]], "wins": 0}, 0),
+        ({"sets": [[5, 1]], "wins": 1}, 1),
+        ({"sets": [[5, 2], [2, 5]]}, 1),
     ],
 )
 def test_patch_sets_when_the_opponent_did_not_finish(
@@ -346,25 +348,13 @@ def test_patch_sets_when_the_opponent_did_not_finish(
     db: Session,
     stations: Stations,
     fields: dict[str, Any],
-    status: int,
     wins: int,
 ) -> None:
-    body = pong_body()
-    body["entries"] = [
-        {
-            "participant_code": "NT03",
-            "outcome": "completed",
-            "points": 5,
-            "wins": 1,
-            "sets": [[5, 2]],
-        },
-        {"participant_code": "NT04", "outcome": "not_completed", "reason": "health"},
-    ]
-    assert post(client, stations, body).status_code == 201
+    assert post(client, stations, walkover_body(1, [[5, 2]])).status_code == 201
     admin = admin_client(app, db)
     url = f"{API}/results/{rows(db)[0].id}"
     response = admin.patch(url, json={**fields, "change_reason": "r"})
-    assert response.status_code == status, response.text
+    assert response.status_code == 200, response.text
     first, second = rows(db)
     assert (first.wins, second.version) == (wins, 1)
 
@@ -401,7 +391,7 @@ def test_conflicts_show_details(
 
 DEFAULT_RULES: dict[str, dict[str, Any]] = {
     "darts": {"throws": 3},
-    "football": {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False},
+    "football": {"goal_balls": 3, "element_limit_s": 90},
     "pong": {"points_to_win": 5, "sets": 1},
 }
 
@@ -414,7 +404,7 @@ def test_default_settings(app: FastAPI, db: Session) -> None:
     found = settings(admin_client(app, db))
     assert {c: d["rules"] for c, d in found.items()} == DEFAULT_RULES
     assert {c: d["max_section_points"] for c, d in found.items()} == {
-        "darts": 180,
+        "darts": 6,
         "football": 8,
         "pong": 10,
     }
@@ -441,7 +431,7 @@ def test_rule_defaults_and_bounds_match_openapi() -> None:
     [
         ("pong", {"points_to_win": 7, "sets": 3}),
         ("darts", {"throws": 5}),
-        ("football", {"goal_balls": 4, "element_limit_s": 60, "single_sensor": True}),
+        ("football", {"goal_balls": 4, "element_limit_s": 60}),
     ],
 )
 def test_rules_are_saved_audited_and_served(
@@ -485,7 +475,7 @@ def test_partial_rules_keep_the_other_fields(app: FastAPI, db: Session) -> None:
         ("darts", {"throws": True}),
         ("darts", {"throws": None}),
         ("football", {"element_limit_s": 29}),
-        ("football", {"single_sensor": 1}),
+        ("football", {"single_sensor": True}),  # set on the stand only
         ("football", {"goal_balls": 11}),
         ("football", {}),
     ],
@@ -499,7 +489,7 @@ def test_bad_rules(app: FastAPI, db: Session, code: str, rules: dict[str, Any]) 
 
 @pytest.mark.parametrize(
     ("code", "rules", "limit"),
-    [("darts", {"throws": 5}, 300), ("football", {"goal_balls": 5}, 10)],
+    [("darts", {"throws": 5}, 10), ("football", {"goal_balls": 5}, 10)],
 )
 def test_default_limit_follows_the_rules(
     app: FastAPI, db: Session, code: str, rules: dict[str, Any], limit: int
@@ -529,8 +519,8 @@ def test_a_limit_set_by_hand_is_not_moved(app: FastAPI, db: Session) -> None:
 def play_all(client: TestClient, db: Session, stations: Stations) -> None:
     place_all(db)
     for body in (
-        darts_body(code="NT01", points=60),
-        darts_body(SESSION_C, "NT02", points=20),
+        darts_body(code="NT01", points=6),
+        darts_body(SESSION_C, "NT02", points=2),
         football_body("11111111-1111-4111-8111-111111111111", "NT01", 4, 2),
         football_body("22222222-2222-4222-8222-222222222222", "NT02", 5, 3),
         sets_body(),
@@ -539,15 +529,15 @@ def play_all(client: TestClient, db: Session, stations: Stations) -> None:
 
 
 def test_scoreboard_shows_discipline_points_and_values(
-    client: TestClient, db: Session, stations: Stations
+    app: FastAPI, client: TestClient, db: Session, stations: Stations
 ) -> None:
     play_all(client, db, stations)
-    body = client.get(f"{API}/scoreboard").json()
+    body = admin_client(app, db).get(f"{API}/results/standings").json()
     validate("Scoreboard", body)
     teams = {t["name"]: t for t in body["teams"]}
     alpha, beta = teams["Alpha"], teams["Beta"]
-    assert alpha["by_discipline"] == {"darts": 60, "football": 1, "pong": 1}
-    assert beta["by_discipline"] == {"darts": 20, "football": 2, "pong": 0}
+    assert alpha["by_discipline"] == {"darts": 6, "football": 1, "pong": 1}
+    assert beta["by_discipline"] == {"darts": 2, "football": 2, "pong": 0}
     assert alpha["discipline_points"] == {"darts": 1, "football": 0, "pong": 1}
     assert beta["discipline_points"] == {"darts": 0, "football": 1, "pong": 0}
     assert (alpha["score"], alpha["rank"], beta["score"], beta["rank"]) == (2, 1, 1, 2)
@@ -561,7 +551,8 @@ def test_empty_scoreboard_scores_nothing(app: FastAPI, client: TestClient, db: S
     app.state.scoreboard.mark_dirty()  # written past the API
     body = client.get(f"{API}/scoreboard").json()
     validate("Scoreboard", body)
-    assert [(t["score"], t["rank"]) for t in body["teams"]] == [(0, 1), (0, 1)]
+    assert body["final"] is False
+    assert [(t["score"], t["rank"]) for t in body["teams"]] == [(None, None), (None, None)]
 
 
 def test_export_matches_the_team_score(
@@ -577,7 +568,7 @@ def test_export_matches_the_team_score(
     table = {line[1]: dict(zip(header, line, strict=True)) for line in lines}
     alpha = table["Alpha"]
     assert alpha["Очки за дисциплины"] == 2
-    assert alpha["Дартс: сумма очков"] == 60
+    assert alpha["Дартс: сумма очков"] == 6
     assert (alpha["Футбол: K"], alpha["Футбол: змейка S"], alpha["Футбол: ворота G"]) == (1, 4, 2)
     assert alpha["Понг: матчи"] == 1
     assert (alpha["Очко: дартс"], alpha["Очко: футбол"], alpha["Очко: понг"]) == (1, 0, 1)
@@ -612,31 +603,13 @@ def walkover_body(wins: int | None, sets: list[list[int]]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("wins", "sets", "status"),
-    [
-        (1, [[5, 2]], 201),
-        (0, [[2, 5]], 201),
-        (None, [[2, 5]], 201),
-        (1, [[2, 5]], 422),
-        (0, [[5, 2]], 422),
-        (None, [[5, 2]], 422),
-        (1, [[5, 2], [2, 5]], 422),
-    ],
+    ("wins", "sets"),
+    [(1, [[5, 2]]), (1, [[2, 4]]), (0, [[5, 2]]), (None, [[5, 2]]), (1, [[5, 2], [2, 5]])],
 )
-def test_single_entry_with_sets_has_matching_wins(
-    client: TestClient, stations: Stations, wins: int | None, sets: list[list[int]], status: int
+def test_an_unfinished_match_keeps_wins_whatever_the_sets(
+    client: TestClient, stations: Stations, wins: int | None, sets: list[list[int]]
 ) -> None:
-    assert post(client, stations, walkover_body(wins, sets)).status_code == status
-
-
-def test_wins_alone_cannot_contradict_the_sets_of_a_walkover(
-    app: FastAPI, client: TestClient, db: Session, stations: Stations
-) -> None:
-    post(client, stations, walkover_body(1, [[5, 2]]))
-    admin = admin_client(app, db)
-    url = f"{API}/results/{rows(db)[0].id}"
-    assert admin.patch(url, json={"wins": 0, "change_reason": "r"}).status_code == 422
-    assert admin.patch(url, json={"comment": "ok", "change_reason": "r"}).status_code == 200
+    assert post(client, stations, walkover_body(wins, sets)).status_code == 201
 
 
 @pytest.mark.parametrize(
@@ -723,3 +696,24 @@ def test_unknown_setting_is_not_echoed(app: FastAPI, db: Session, body: dict[str
     assert (response.status_code, response.json()["code"]) == (422, "invalid_request")
     assert "unknown field" in response.text
     assert "secret_key" not in response.text
+
+
+def test_a_stored_single_sensor_is_ignored(app: FastAPI, client: TestClient, db: Session) -> None:
+    """The mode moved to the stand settings; a value saved before must not break anything."""
+    row = db.get(Discipline, "football")
+    assert row is not None
+    row.rules = {"goal_balls": 4, "element_limit_s": 60, "single_sensor": True}
+    db.commit()
+    expected = {"goal_balls": 4, "element_limit_s": 60}
+    admin = admin_client(app, db)
+    assert settings(admin)["football"]["rules"] == expected
+    _, headers = make_station(db, "s", "football")
+    config = client.get(f"{API}/me/config", headers=headers).json()
+    validate("DisciplineConfig", config)
+    assert config["rules"] == expected
+    saved = admin.patch(f"{API}/disciplines/football", json={"rules": {"goal_balls": 5}})
+    assert saved.status_code == 200, saved.text
+    db.expire_all()
+    stored = db.get(Discipline, "football")
+    assert stored is not None
+    assert stored.rules == {"goal_balls": 5, "element_limit_s": 60}

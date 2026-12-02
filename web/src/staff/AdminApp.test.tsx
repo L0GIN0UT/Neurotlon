@@ -1667,7 +1667,7 @@ describe('дисциплины: настройки правил', () => {
         physical_duration_s: 180,
         win_points: 10,
         max_section_points: 8,
-        rules: { goal_balls: 3, element_limit_s: 90, single_sensor: false },
+        rules: { goal_balls: 3, element_limit_s: 90 },
       },
     ]
     server.routes.set('GET /disciplines', () => json(rows))
@@ -1705,11 +1705,12 @@ describe('дисциплины: настройки правил', () => {
     fireEvent.change(within(group).getByLabelText('Ударов по воротам, шт. (Футбол)'), {
       target: { value: '5' },
     })
-    fireEvent.click(within(group).getByRole('checkbox'))
+    // режим с одним датчиком задаётся только на стенде
+    expect(within(group).queryByRole('checkbox')).toBeNull()
     fireEvent.click(within(group).getByRole('button', { name: 'Сохранить Футбол' }))
     await within(group).findByText('Сохранено')
     expect(server.bodies('PATCH /disciplines/*')).toEqual([
-      { rules: { goal_balls: 5, single_sensor: true } },
+      { rules: { goal_balls: 5 } },
     ])
     expect((within(group).getByLabelText('Лимит секции, очк. (Футбол)') as HTMLInputElement).value).toBe('10')
   })

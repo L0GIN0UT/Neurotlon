@@ -27,6 +27,7 @@ from neurotlon_server.scoreboard_api import router as scoreboard_router
 from neurotlon_server.scoring import PlaceholderScoring
 from neurotlon_server.station_api import router as station_router
 from neurotlon_server.teams_api import router as teams_router
+from neurotlon_server.technical_win_api import router as technical_win_router
 
 _UNSAFE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
@@ -90,6 +91,7 @@ def create_app(
     app.include_router(corrections_router)
     app.include_router(disciplines_router)
     app.include_router(results_admin_router)
+    app.include_router(technical_win_router)
     app.include_router(export_router)
 
     @app.get("/health")

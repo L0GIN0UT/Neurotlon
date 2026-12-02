@@ -33,7 +33,7 @@ def two_darts(client: TestClient, db: Session) -> dict[str, str]:
     seed_people(db)
     _, headers = make_station(db, "d1", "darts")
     assert client.post(f"{API}/results", json=darts_body(), headers=headers).status_code == 201
-    second = darts_body(SESSION_B, points=10)
+    second = darts_body(SESSION_B, points=6)
     assert client.post(f"{API}/results", json=second, headers=headers).status_code == 201
     return headers
 
@@ -42,6 +42,13 @@ def alpha(client: TestClient) -> dict[str, Any]:
     team: dict[str, Any] = client.get(f"{API}/scoreboard").json()["teams"][0]
     assert team["name"] == "Alpha"
     return team
+
+
+def lock(db: Session) -> None:
+    """Results are written past the API: the next read of the cache is the first one."""
+    for row in db.scalars(select(SectionResult)):
+        row.status = "locked"
+    db.commit()
 
 
 def darts(client: TestClient) -> int:
@@ -63,10 +70,10 @@ def test_scoreboard_is_public_and_has_no_category(client: TestClient, db: Sessio
     body = response.json()
     assert [t["number"] for t in body["teams"]] == [1, 2]
     first = body["teams"][0]
-    assert (first["rank"], first["score"], first["sections_passed"]) == (1, 1, 1)
+    assert (first["rank"], first["score"], first["sections_passed"]) == (None, None, 1)
     assert first["by_discipline"] == {"darts": 4, "football": 0, "pong": 0}
     assert first["finished"] is False
-    assert first["discipline_points"] == {"darts": 1, "football": 0, "pong": 0}
+    assert first["discipline_points"] is None
     assert first["top"]["darts"] == [
         {"rank": 1, "number": 1, "label": "Name 1", "points": 4, "pending": False}
     ]
@@ -82,7 +89,7 @@ def test_scoreboard_is_public_and_has_no_category(client: TestClient, db: Sessio
 def test_conflict_appears_and_counts_nothing(app: FastAPI, client: TestClient, db: Session) -> None:
     two_darts(client, db)
     team = alpha(client)
-    assert (team["score"], team["by_discipline"]["darts"]) == (0, 0)
+    assert (team["score"], team["by_discipline"]["darts"]) == (None, 0)
     assert team["top"]["darts"][0]["pending"] is True
     make_user(db, "boss", role="admin")
     listing = login_as(app, "boss").get(f"{API}/conflicts")
@@ -93,7 +100,7 @@ def test_conflict_appears_and_counts_nothing(app: FastAPI, client: TestClient, d
         "darts",
         "bci",
     )
-    assert [r["points"] for r in item["results"]] == [4, 10]
+    assert [r["points"] for r in item["results"]] == [4, 6]
     assert set(item["results"][0]) == {
         "id",
         "points",
@@ -102,6 +109,7 @@ def test_conflict_appears_and_counts_nothing(app: FastAPI, client: TestClient, d
         "sets",
         "outcome",
         "reason",
+        "technical_win",
         "source",
         "finished_at",
         "created_at",
@@ -125,7 +133,7 @@ def test_admin_resolves_and_scoreboard_counts_kept(
     )
     assert response.status_code == 200
     assert response.json() == {"voided": [first]}
-    assert darts(client) == 10
+    assert darts(client) == 6
     assert alpha(client)["top"]["darts"][0]["pending"] is False
     assert admin.get(f"{API}/conflicts").json() == []
     db.expire_all()
@@ -218,7 +226,7 @@ def test_discipline_patch_roles_bounds_and_audit(
         "game_duration_s": 90,
         "physical_duration_s": 200,
         "win_points": 10,
-        "max_section_points": 180,
+        "max_section_points": 6,
         "rules": {"throws": 3},
     }
     assert admin.patch(url, json={"win_points": 0}).status_code == 200
@@ -390,7 +398,7 @@ def test_voided_and_entered_rows_are_excluded(
     assert darts(client) == 0  # uncommitted change is not visible
     db.commit()
     app.state.scoreboard.mark_dirty()
-    assert darts(client) == 10
+    assert darts(client) == 6
     db.get(SectionResult, second).status = "entered"  # type: ignore[union-attr]
     db.commit()
     app.state.scoreboard.mark_dirty()
@@ -449,6 +457,7 @@ def test_team_score_and_discipline_tops_and_schema(client: TestClient, db: Sessi
     client.post(f"{API}/results", json=darts_body(), headers=darts)
     assert client.post(f"{API}/results", json=pong_body(), headers=pong).status_code == 201
 
+    lock(db)
     body = client.get(f"{API}/scoreboard").json()
     spec = yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8"))
     schema = {"$ref": "#/components/schemas/Scoreboard", "components": spec["components"]}
@@ -472,6 +481,7 @@ def test_conflicted_pong_match_is_not_counted(client: TestClient, db: Session) -
     _, pong = make_station(db, "p1", "pong")
     client.post(f"{API}/results", json=pong_body(), headers=pong)
     client.post(f"{API}/results", json=pong_body(SESSION_C), headers=pong)  # same players again
+    lock(db)
     first, second = client.get(f"{API}/scoreboard").json()["teams"]
     assert (first["score"], second["score"]) == (0, 0)
     assert first["top"]["pong"][0]["pending"] is True

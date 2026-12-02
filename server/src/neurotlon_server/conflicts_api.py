@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from neurotlon_server.audit import write_audit
 from neurotlon_server.auth import Db, Now, require_role
+from neurotlon_server.db import begin_immediate
 from neurotlon_server.errors import ProblemError, conflict, forbidden, not_found
 from neurotlon_server.models import Participant, SectionResult, User
 from neurotlon_server.scoring import COUNTED_STATUSES
@@ -27,6 +28,7 @@ class ConflictResultOut(BaseModel):
     sets: list[list[int]] | None
     outcome: str
     reason: str | None
+    technical_win: bool
     source: str
     finished_at: datetime
     created_at: datetime
@@ -66,6 +68,20 @@ def _live_rows(db: Db, participant_id: int, discipline: str, section: str) -> li
     )
 
 
+def _protected(db: Db, rows: list[SectionResult]) -> bool:
+    """Locked results and matches with a technical win are decided by the admin."""
+    if any(r.status == "locked" for r in rows):
+        return True
+    technical = db.scalars(
+        select(SectionResult.id).where(
+            SectionResult.session_id.in_({r.session_id for r in rows}),
+            SectionResult.technical.is_not(None),
+            SectionResult.voided_at.is_(None),
+        )
+    )
+    return technical.first() is not None
+
+
 @router.get("")
 def list_conflicts(db: Db, user: Resolver) -> list[ConflictOut]:
     query = (
@@ -95,6 +111,7 @@ def list_conflicts(db: Db, user: Resolver) -> list[ConflictOut]:
                     sets=r.sets,
                     outcome=r.outcome,
                     reason=r.reason,
+                    technical_win=r.technical is not None,
                     source=r.source,
                     finished_at=r.finished_at,
                     created_at=r.created_at,
@@ -111,6 +128,7 @@ def list_conflicts(db: Db, user: Resolver) -> list[ConflictOut]:
 def resolve_conflict(
     body: ResolveRequest, db: Db, now: Now, user: Resolver
 ) -> dict[str, list[int]]:
+    begin_immediate(db)
     kept = db.get(SectionResult, body.keep_result_id)
     if kept is None:
         raise not_found("Result not found")
@@ -121,6 +139,8 @@ def resolve_conflict(
         raise ProblemError(
             409, "no_conflict", "No conflict", "This result has no duplicate to resolve"
         )
+    if user.role == "volunteer" and _protected(db, rows):
+        raise forbidden()
     voided = [r for r in rows if r.id != kept.id]
     for row in voided:
         row.voided_at = now

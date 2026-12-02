@@ -378,7 +378,7 @@ describe('football flow', () => {
         section: 'physical',
         duration_s: 180,
         max_points: 10,
-        rules: { goal_balls: 5, element_limit_s: 90, single_sensor: false },
+        rules: { goal_balls: 5, element_limit_s: 90 },
       }),
     )
     await toEntry(server)
@@ -738,7 +738,7 @@ describe('settings changed in the admin', () => {
       section: 'physical',
       duration_s: 180,
       max_points: 5 + goal_balls,
-      rules: { goal_balls, element_limit_s: 90, single_sensor: false },
+      rules: { goal_balls, element_limit_s: 90 },
     })
 
   test('a new record reads the config again without a reload', async () => {
@@ -763,5 +763,23 @@ describe('settings changed in the admin', () => {
     server.routes.set('GET /me/config', () => Promise.reject(new TypeError('Failed to fetch')))
     await toEntry()
     expect(screen.getByLabelText('Ворота (0–4)')).toBeDefined()
+  })
+})
+
+describe('darts throws', () => {
+  test('the volunteer sees how a throw scores and the limit of the section', async () => {
+    const server = createServer('darts')
+    server.routes.set('GET /me/config', () =>
+      json({ discipline: 'darts', section: 'physical', duration_s: 120, max_points: 6, rules: { throws: 3 } }),
+    )
+    setEligibility(server)
+    renderApp(server)
+    await login()
+    await addParticipant('ID участника', '7')
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить' }))
+    await screen.findByRole('heading', { name: 'Ввод результата' })
+    expect(screen.getByText('Бросков: 3, за бросок 2, 1 или 0 очков')).toBeDefined()
+    expect((screen.getByLabelText('Очки за секцию') as HTMLInputElement).max).toBe('6')
   })
 })

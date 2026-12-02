@@ -217,7 +217,7 @@ def test_outcome_switch_follows_submission_rules(app: FastAPI, db: Session, seed
     assert edit(admin, url, points=3).status_code == 422
     # back to completed: points required, the reason is dropped
     assert edit(admin, url, outcome="completed").status_code == 422
-    back = edit(admin, url, outcome="completed", points=9)
+    back = edit(admin, url, outcome="completed", points=6)
     assert back.json()["reason"] is None
     assert back.json()["version"] == 3
     # a completed result cannot carry a reason
@@ -341,15 +341,16 @@ def test_locked_rows_still_count_on_the_scoreboard(
     app: FastAPI, client: TestClient, db: Session, seeded: Seeded
 ) -> None:
     staff(app, db, "admin").post(f"{API}/results/lock")
-    team = client.get(f"{API}/scoreboard").json()["teams"][0]
-    assert (team["by_discipline"]["darts"], team["score"]) == (4, 1)
+    board = client.get(f"{API}/scoreboard").json()
+    team = board["teams"][0]
+    assert (board["final"], team["by_discipline"]["darts"], team["score"]) == (True, 4, 1)
 
 
 SESSION_DUP = "5d2f6a10-9b3c-4e1d-a7c8-0e4b1f2a3c6d"
 
 
 def make_conflict(client: TestClient, seeded: Seeded) -> None:
-    body = darts_body(SESSION_DUP, points=10)
+    body = darts_body(SESSION_DUP, points=6)
     assert client.post(f"{API}/results", json=body, headers=seeded["darts"]).status_code == 201
 
 

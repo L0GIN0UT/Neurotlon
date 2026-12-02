@@ -90,7 +90,7 @@ def test_rehearsal_refuses_a_database_with_participants(live_server: tuple[str, 
     assert not report.passed
     assert "fresh database" in report.checks[-1].detail
     # nothing was created on the real data
-    assert Http(base).get("/api/v1/scoreboard").json() == {"teams": []}
+    assert Http(base).get("/api/v1/scoreboard").json() == {"final": False, "teams": []}
 
 
 def test_rehearsal_fails_on_wrong_password(live_server: tuple[str, Path]) -> None:
