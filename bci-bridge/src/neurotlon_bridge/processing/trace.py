@@ -19,7 +19,10 @@ from typing import IO, Protocol
 log = logging.getLogger(__name__)
 
 TRACE_NAME = "eeg-trace.csv"
-HEADER = "wall_time,t_s,phase,rel_alpha,concentration,valid,reason,low,high"
+HEADER = (
+    "wall_time,t_s,phase,rel_alpha,concentration,valid,reason,low,high,"
+    "beta_alpha,theta,beta_alpha_theta,rest_ratio,task_ratio"
+)
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MIN_MAX_BYTES = 1024
 
@@ -27,13 +30,18 @@ MIN_MAX_BYTES = 1024
 @dataclass(frozen=True)
 class TraceRow:
     t_s: float
-    phase: str  # calibrating / uncalibrated / live
+    phase: str  # calibrating / uncalibrated / focus / live
     rel_alpha: float  # nan: окно с артефактом или значение не посчиталось
     concentration: float  # nan: шкалы ещё нет
     valid: bool
     reason: str  # ok / ptp / jump / no_value
     low: float  # границы калибровки, nan: их ещё нет
     high: float
+    beta_alpha: float = math.nan  # бета (14-30 Гц) / альфа (8-13 Гц)
+    theta: float = math.nan  # тета (4-8 Гц) / (4-30 Гц)
+    beta_alpha_theta: float = math.nan  # бета / (альфа + тета)
+    rest_ratio: float = math.nan  # бета/альфа, дающая 0 (после baseline)
+    task_ratio: float = math.nan  # бета/альфа, дающая 1 (после focus)
 
 
 class TraceSink(Protocol):
@@ -76,7 +84,9 @@ class CsvTraceWriter:
             stamp = time.strftime("%H:%M:%S", time.localtime(self._wall()))
             line = (
                 f"{stamp},{row.t_s:.3f},{row.phase},{_num(row.rel_alpha)},{_num(row.concentration)},"
-                f"{int(row.valid)},{row.reason},{_num(row.low)},{_num(row.high)}\n"
+                f"{int(row.valid)},{row.reason},{_num(row.low)},{_num(row.high)},"
+                f"{_num(row.beta_alpha)},{_num(row.theta)},{_num(row.beta_alpha_theta)},"
+                f"{_num(row.rest_ratio)},{_num(row.task_ratio)}\n"
             )
             self._file.write(line)
             self._file.flush()
@@ -93,10 +103,18 @@ class CsvTraceWriter:
     def _open(self) -> None:
         self.close()
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        if self._path.exists() and self._path.stat().st_size >= self._max_bytes:
+        if self._path.exists() and (
+            self._path.stat().st_size >= self._max_bytes or self._other_columns()
+        ):
             self._path.replace(self._path.with_suffix(".old.csv"))
         self._file = self._path.open("a", encoding="utf-8", newline="")
         self._size = self._path.stat().st_size
         if self._size == 0:
             self._file.write(HEADER + "\n")
             self._size = len(HEADER) + 1
+
+    def _other_columns(self) -> bool:
+        """Файл другой версии моста: колонки не совпадают, дописывать в него нельзя."""
+        with self._path.open("rb") as handle:
+            first = handle.readline(1024).rstrip(b"\r\n")
+        return bool(first) and first != HEADER.encode()

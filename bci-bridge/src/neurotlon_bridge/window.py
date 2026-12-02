@@ -6,7 +6,7 @@ pygame импортируется лениво.
 from __future__ import annotations
 
 from .emulator import EmulatedSource
-from .keymap import HINTS, KEY_MAPS, logical_keys
+from .keymap import HINTS, key_map, logical_keys
 from .source import CalibrationProgress, SignalSource
 
 FPS = 60
@@ -58,7 +58,8 @@ def run_window(source: SignalSource, profile: str, *, keyboard: bool = True) -> 
     pygame.init()
     try:
         names = source.signals()
-        hints = [HINTS[k] for k in dict.fromkeys(KEY_MAPS[profile].values())] if keyboard else []
+        shown = key_map(profile, names).values()
+        hints = [HINTS[k] for k in dict.fromkeys(shown)] if keyboard else []
         row_h = 50 if keyboard else 70
         screen = pygame.display.set_mode((460, 120 + row_h * len(names) + 24 * len(hints)))
         pygame.display.set_caption(title)
@@ -79,7 +80,7 @@ def run_window(source: SignalSource, profile: str, *, keyboard: bool = True) -> 
                 elif event.type == pygame.WINDOWFOCUSLOST:
                     pressed.clear()
             if emulator is not None:
-                emulator.set_keys(logical_keys(profile, pressed))
+                emulator.set_keys(logical_keys(profile, pressed, names))
                 emulator.tick(dt_s)
             readings = source.read(0)
 

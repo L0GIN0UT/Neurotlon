@@ -423,7 +423,14 @@ def test_hello_announces_features(env: Env) -> None:
     try:
         hello = conn.next_message()
         assert isinstance(hello, protocol.Hello)
-        assert hello.features == ("burst", "emg_cycle", "baseline_duration", "calibration_state")
+        assert hello.features == (
+            "burst",
+            "emg_cycle",
+            "baseline_duration",
+            "calibration_state",
+            "strike",
+            "eeg_focus",
+        )
     finally:
         conn.close()
 

@@ -20,7 +20,7 @@ from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor
 from neurotlon_bridge.emulator import EmulatedSource
 from neurotlon_bridge.hardware_source import HardwareSource, make_engine_factory
 from neurotlon_bridge.processing.alpha import AlphaEngine
-from neurotlon_bridge.processing.eeg import EegResult
+from neurotlon_bridge.processing.eeg import EegBounds, EegResult
 from neurotlon_bridge.processing.emg import EmgConfig
 from neurotlon_bridge.server import BridgeServer
 from neurotlon_bridge.source import EegMethod, Segment
@@ -647,21 +647,21 @@ class PersistentFakeEngine(FakeEngine):
 
     def __init__(self) -> None:
         super().__init__()
-        self.bounds: tuple[float, float] | None = None
+        self.bounds: EegBounds | None = None
 
     @property
     def calibrated(self) -> bool:
         return self.bounds is not None or super().calibrated
 
-    def export_bounds(self) -> tuple[float, float] | None:
+    def export_bounds(self) -> EegBounds | None:
         if self.bounds is None and super().calibrated:
-            self.bounds = (self.LOW, self.HIGH)
+            self.bounds = EegBounds(self.LOW, self.HIGH)
         return self.bounds
 
-    def restore_bounds(self, low: float, high: float) -> None:
-        if not low < high:
+    def restore_bounds(self, bounds: EegBounds) -> None:
+        if not bounds.low < bounds.high:
             raise ValueError("границы")
-        self.bounds = (low, high)
+        self.bounds = bounds
 
 
 class PersistentRig(Rig):
@@ -845,7 +845,7 @@ def test_calibration_survives_process_restart(tmp_path: Path) -> None:
     assert second.src.read(0)["emg"].value > 0.5
     engine = second.engines[0]
     assert isinstance(engine, PersistentFakeEngine)
-    assert engine.bounds == (0.1, 0.4)
+    assert engine.bounds == EegBounds(0.1, 0.4)
     # восстановленная калибровка остаётся в файле, время калибровки прежнее
     assert stored(tmp_path)["signals"]["emg"]["calibrated_at"] == saved_at
     second.src.close()
@@ -946,7 +946,7 @@ def test_file_with_a_foreign_signal_is_ignored(tmp_path: Path) -> None:
     ],
 )
 def test_file_with_wrong_values_is_ignored(tmp_path: Path, scale: dict[str, Any]) -> None:
-    payload = {"schema_version": 2, "eeg_method": None, "signals": {"emg_left": scale}}
+    payload = {"schema_version": 3, "eeg_method": None, "signals": {"emg_left": scale}}
     (tmp_path / FILE_NAME).write_text(json.dumps(payload), encoding="utf-8")
     rig = Rig("pong", PONG, store=FileCalibrationStore(tmp_path), wall_clock=WallClock())
     assert not rig.src.is_calibrated("emg_left")

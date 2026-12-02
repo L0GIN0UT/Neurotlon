@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 from scipy import signal as sps
 
 from neurotlon_bridge.processing.alpha import AlphaConfig, AlphaEngine
+from neurotlon_bridge.processing.eeg import EegBounds
 
 FS = 250
 STEP = 50  # 0,2 с
@@ -89,13 +90,19 @@ def run_engine(uv: Signal, batch: int) -> tuple[AlphaEngine, list[float]]:
     return engine, calm
 
 
+def numbers(bounds: EegBounds) -> tuple[float, ...]:
+    """Все числа шкалы после `baseline`: обе шкалы должны получаться одинаково."""
+    assert bounds.ratio is not None
+    return bounds.low, bounds.high, bounds.ratio.rest, bounds.ratio.spread
+
+
 def test_engine_matches_reference_algorithm_on_the_same_input() -> None:
     uv = brain_like(40)
     (ref_low, ref_high), ref_calm = reference_calm(uv, CALIB_S)
     engine, calm = run_engine(uv, batch=50)
     bounds = engine.export_bounds()
     assert bounds is not None
-    np.testing.assert_allclose(bounds, (ref_low, ref_high), rtol=1e-6)
+    np.testing.assert_allclose((bounds.low, bounds.high), (ref_low, ref_high), rtol=1e-6)
     assert len(calm) == len(ref_calm)
     # выход моста - сосредоточение: инверсия эталонного calm (расслабления)
     np.testing.assert_allclose(calm, 1.0 - np.asarray(ref_calm), atol=1e-6)
@@ -110,7 +117,7 @@ def test_result_does_not_depend_on_batch_size() -> None:
     for b in (1, 2, 7):
         got = bounds[b]
         assert got is not None
-        np.testing.assert_allclose(got, reference, rtol=1e-9)
+        np.testing.assert_allclose(numbers(got), numbers(reference), rtol=1e-9)
 
 
 def test_only_o1_and_o2_are_analysed() -> None:
@@ -121,7 +128,7 @@ def test_only_o1_and_o2_are_analysed() -> None:
     a = run_engine(uv, batch=50)[0].export_bounds()
     b = run_engine(spoiled, batch=50)[0].export_bounds()
     assert a is not None and b is not None
-    np.testing.assert_allclose(a, b, rtol=1e-12)
+    np.testing.assert_allclose(numbers(a), numbers(b), rtol=1e-12)
 
 
 def test_dc_offset_of_the_sensor_is_irrelevant() -> None:
@@ -131,7 +138,7 @@ def test_dc_offset_of_the_sensor_is_irrelevant() -> None:
     a = run_engine(uv, batch=50)[0].export_bounds()
     b = run_engine(shifted, batch=50)[0].export_bounds()
     assert a is not None and b is not None
-    np.testing.assert_allclose(a, b, rtol=1e-4)
+    np.testing.assert_allclose(numbers(a), numbers(b), rtol=1e-4)
 
 
 def test_more_alpha_gives_lower_concentration() -> None:
@@ -164,6 +171,6 @@ def test_calibration_uses_5th_percentile_and_median() -> None:
     engine, _ = run_engine(uv, batch=50)
     bounds = engine.export_bounds()
     assert bounds is not None
-    np.testing.assert_allclose(bounds, (low, high), rtol=1e-6)
+    np.testing.assert_allclose((bounds.low, bounds.high), (low, high), rtol=1e-6)
     cfg = AlphaConfig()
     assert (cfg.calib_low_pct, cfg.calib_high_pct) == (5.0, 50.0)

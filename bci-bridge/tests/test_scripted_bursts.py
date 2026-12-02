@@ -23,7 +23,7 @@ def run_cycles(profile: str, cycles: int) -> tuple[list[float], list[float]]:
     for i in range(steps):
         t = i * scripted.TICK_S
         keys = scripted.keys_at(profile, t)
-        held = "emg" in keys
+        held = any(k.startswith("emg") for k in keys)
         if held and not was_held:
             presses.append(t)
         was_held = held

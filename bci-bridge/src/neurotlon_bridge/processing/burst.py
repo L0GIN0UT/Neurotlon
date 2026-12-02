@@ -14,6 +14,10 @@ BLE отдаёт отсчёты пачками, и время прихода п�
 и прошло `min_interval_ms` с прошлого события. Недействительные данные, отсутствие калибровки,
 переподключение и оседание фильтров сбрасывают взвод (`skip`, `reset`): после них нужно снова
 набрать окно спокойного уровня, поэтому старт сразу с высокого уровня события не даёт.
+
+Сила сокращения (`StrikeHit`): наибольший уровень от подтверждающих точек до `strike_window_ms`
+после срабатывания. Окно отмеряется номерами точек. `skip`, `reset` и `cancel_strike` отменяют
+незакрытое окно: по обрывку сигнала силу не сообщают.
 """
 
 from __future__ import annotations
@@ -39,9 +43,11 @@ class BurstConfig:
     release_ms: float = 200.0
     min_interval_ms: float = 400.0
     rise_ref: float = 0.8
+    strike_window_ms: float = 300.0
 
     def __post_init__(self) -> None:
-        for name in ("arm_window_ms", "rise_window_ms", "release_ms", "rise_ref"):
+        positive = ("arm_window_ms", "rise_window_ms", "release_ms", "rise_ref")
+        for name in (*positive, "strike_window_ms"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name}: нужно положительное число")
         if self.min_interval_ms < 0:
@@ -59,6 +65,21 @@ class BurstHit:
 
     index: int
     rise: float
+
+
+@dataclass(frozen=True)
+class StrikeHit:
+    """Окно силы закрыто на точке `index`; `burst_index` — точка срабатывания, `force` 0…1."""
+
+    index: int
+    burst_index: int
+    force: float
+
+
+@dataclass
+class _Window:
+    burst_index: int
+    peak: float
 
 
 class BurstDetector:
@@ -80,6 +101,9 @@ class BurstDetector:
         self._ready = True
         self._confirm = 0
         self._confirm_rise = 0.0
+        self._strike_pts = _points(cfg.strike_window_ms, step_ms)
+        self._window: _Window | None = None
+        self._strikes: list[StrikeHit] = []
 
     @property
     def count(self) -> int:
@@ -94,6 +118,16 @@ class BurstDetector:
             if hit is not None:
                 hits.append(hit)
         return hits
+
+    def take_strikes(self) -> list[StrikeHit]:
+        """Окна силы, закрывшиеся с прошлого вызова."""
+        out, self._strikes = self._strikes, []
+        return out
+
+    def cancel_strike(self) -> None:
+        """Забыть незакрытое окно и незабранные силы; взвод не меняется."""
+        self._window = None
+        self._strikes = []
 
     def skip(self, points: int) -> None:
         """Данных нет или они негодны: время идёт, взвод сбрасывается."""
@@ -110,11 +144,13 @@ class BurstDetector:
         self._calm_run = 0
         self._ready = True
         self._confirm = 0
+        self.cancel_strike()
 
     def _step(self, level: float) -> BurstHit | None:
         index = self._count
         self._count += 1
         self._history.append(level)
+        self._measure(level, index)
         if not self._ready:
             self._try_release(level, index)
             return None
@@ -130,7 +166,27 @@ class BurstDetector:
         self._ready = False
         self._calm_run = 0
         self._last_hit = index
+        self._open_window(index)
         return BurstHit(index, min(1.0, max(0.0, self._confirm_rise / self._cfg.rise_ref)))
+
+    def _open_window(self, index: int) -> None:
+        if self._window is not None:  # окно длиннее паузы между событиями: прежнее закрываем
+            self._close_window(self._window, index)
+        recent = list(self._history)[-self._cfg.confirm_points :]
+        self._window = _Window(index, max(recent))
+
+    def _measure(self, level: float, index: int) -> None:
+        window = self._window
+        if window is None:
+            return
+        window.peak = max(window.peak, level)
+        if index - window.burst_index >= self._strike_pts:
+            self._close_window(window, index)
+
+    def _close_window(self, window: _Window, index: int) -> None:
+        self._window = None
+        force = min(1.0, max(0.0, window.peak))
+        self._strikes.append(StrikeHit(index, window.burst_index, force))
 
     def _instant_rise(self) -> float | None:
         """Прирост, если на этой точке взведено и он достаточен, иначе None."""

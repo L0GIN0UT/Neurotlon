@@ -22,11 +22,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, cast, get_args
 
+from .processing.eeg import RatioScale
 from .source import EegMethod
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2  # 2: eeg стал сосредоточением, файлы версии 1 не восстанавливаются
+SCHEMA_VERSION = 3  # 3: у eeg появилась шкала бета/альфа; старые файлы не восстанавливаются
 FILE_NAME = "calibration.json"
 DEFAULT_TTL_H = 4.0
 MAX_FILE_BYTES = 64 * 1024
@@ -49,11 +50,12 @@ class EmgScale:
 
 @dataclass(frozen=True)
 class EegScale:
-    """Шкала ЭЭГ-альфа: относительная альфа, дающая 0 и 1."""
+    """Шкала ЭЭГ-альфа: относительная альфа, дающая 0 и 1, и отношение бета/альфа."""
 
     low: float
     high: float
     fs: float
+    ratio: RatioScale | None = None
 
 
 Scale = EmgScale | EegScale
@@ -102,12 +104,28 @@ class MemoryStore:
 
 
 def same_scale(a: Scale, b: Scale) -> bool:
-    """Одна и та же шкала: сравниваются параметры, частота дискретизации не в счёт."""
+    """Одно и то же измерение покоя: частота дискретизации и уровень задачи `focus` не в счёт
+    (задача не продлевает срок годности калибровки покоя)."""
     if isinstance(a, EmgScale) and isinstance(b, EmgScale):
         return (a.rest, a.peak) == (b.rest, b.peak)
     if isinstance(a, EegScale) and isinstance(b, EegScale):
-        return (a.low, a.high) == (b.low, b.high)
+        return (a.low, a.high, _rest_of(a.ratio)) == (b.low, b.high, _rest_of(b.ratio))
     return False
+
+
+def _rest_of(ratio: RatioScale | None) -> tuple[float, float] | None:
+    return None if ratio is None else (ratio.rest, ratio.spread)
+
+
+def _ratio_problem(ratio: RatioScale) -> str | None:
+    numbers = [ratio.rest, ratio.spread, *([] if ratio.task is None else [ratio.task])]
+    if not all(_finite(x) for x in numbers):
+        return "числа не конечны"
+    if ratio.rest <= 0 or ratio.spread < 0:
+        return "ratio: rest должен быть положительным, spread неотрицательным"
+    if ratio.task is not None and not ratio.task > ratio.rest:
+        return "ratio: task должен быть больше rest"
+    return None
 
 
 def _finite(x: float) -> bool:
@@ -129,6 +147,8 @@ def _scale_problem(name: str, scale: Scale) -> str | None:
             return "числа не конечны"
         if not scale.low < scale.high:
             return "low должен быть меньше high"
+        if scale.ratio is not None and (problem := _ratio_problem(scale.ratio)):
+            return problem
     return None if scale.fs > 0 else "частота дискретизации должна быть положительной"
 
 
@@ -182,6 +202,24 @@ def _num(raw: object) -> float:
     return value
 
 
+def _parse_ratio(name: str, raw: object) -> RatioScale | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{name}: ratio не объект")
+    task = raw.get("task")
+    return RatioScale(
+        _num(raw.get("rest")), _num(raw.get("spread")), None if task is None else _num(task)
+    )
+
+
+def _dump_ratio(ratio: RatioScale) -> dict[str, float]:
+    out = {"rest": ratio.rest, "spread": ratio.spread}
+    if ratio.task is not None:
+        out["task"] = ratio.task
+    return out
+
+
 def _parse_signal(name: str, raw: object) -> Stamped:
     if not isinstance(raw, dict):
         raise ValueError(f"{name}: не объект")
@@ -189,7 +227,8 @@ def _parse_signal(name: str, raw: object) -> Stamped:
     fs = _num(raw.get("fs"))
     scale: Scale
     if raw.get("kind") == "eeg":
-        scale = EegScale(_num(raw.get("low")), _num(raw.get("high")), fs)
+        ratio = _parse_ratio(name, raw.get("ratio"))
+        scale = EegScale(_num(raw.get("low")), _num(raw.get("high")), fs, ratio)
     elif raw.get("kind") == "emg":
         scale = EmgScale(_num(raw.get("rest")), _num(raw.get("peak")), fs)
     else:
@@ -223,6 +262,8 @@ def dump_record(record: CalibrationRecord) -> str:
             body: dict[str, Any] = {"kind": "emg", "rest": scale.rest, "peak": scale.peak}
         else:
             body = {"kind": "eeg", "low": scale.low, "high": scale.high}
+            if scale.ratio is not None:
+                body["ratio"] = _dump_ratio(scale.ratio)
         body["fs"] = scale.fs
         body["calibrated_at"] = stamped.at
         signals[name] = body

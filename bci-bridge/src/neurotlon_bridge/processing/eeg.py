@@ -13,7 +13,15 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 from numpy.typing import NDArray
 
-from ..source import EEG_STEPS, CalibrationProgress, CalibrationStep, Reading
+from ..source import (
+    BASELINE_FIRST_REASON,
+    EEG_STEPS,
+    FOCUS_UNSUPPORTED_REASON,
+    CalibrationProgress,
+    CalibrationRefused,
+    CalibrationStep,
+    Reading,
+)
 
 
 @dataclass(frozen=True)
@@ -61,15 +69,57 @@ class EegEngine(Protocol):
     def close(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class RatioScale:
+    """Шкала отношения бета/альфа: уровень покоя (0) и, после `focus`, уровень задачи (1)."""
+
+    rest: float
+    spread: float  # разброс значений в покое, нужен для проверки различимости фаз
+    task: float | None = None
+
+
+@dataclass(frozen=True)
+class EegBounds:
+    """Сохраняемая калибровка: относительная альфа (`baseline`) и отношение бета/альфа."""
+
+    low: float
+    high: float
+    ratio: RatioScale | None = None
+
+
+@runtime_checkable
+class FocusEngine(Protocol):
+    """Движок, умеющий вторую фазу калибровки: задачу на сосредоточение (`alpha`)."""
+
+    def start_focus(self, duration_s: float) -> None:
+        """Только после успешного `baseline`, иначе `CalibrationRefused`."""
+        ...
+
+    def cancel_focus(self) -> None: ...
+
+    @property
+    def focus_running(self) -> bool: ...
+
+    @property
+    def focus_progress(self) -> float: ...
+
+    @property
+    def focus_failure(self) -> str | None:
+        """Причина провала `focus` (по-русски) или None."""
+        ...
+
+
 @runtime_checkable
 class PersistentEngine(Protocol):
     """Движок, чью калибровку можно сохранить и вернуть (`alpha`; `emotions` внутри библиотеки)."""
 
-    def export_bounds(self) -> tuple[float, float] | None:
-        """(low, high) готовой калибровки; нет - None."""
+    def export_bounds(self) -> EegBounds | None:
+        """Готовая калибровка; нет - None."""
         ...
 
-    def restore_bounds(self, low: float, high: float) -> None: ...
+    def restore_bounds(self, bounds: EegBounds) -> None:
+        """`ValueError`, если числа не годятся."""
+        ...
 
 
 class EegProcessor:
@@ -86,18 +136,45 @@ class EegProcessor:
         """`duration_s=None` — длительность из настроек (`EegConfig.calibration_s`)."""
         if step not in EEG_STEPS:
             raise ValueError(f"шаг {step} не подходит для ЭЭГ")
+        duration = self._calibration_s if duration_s is None else duration_s
+        if step == "focus":
+            self._start_focus(duration)
+            return
         self._close_engine()  # новый объект на каждую калибровку
         engine = self._factory()
-        engine.start_calibration(self._calibration_s if duration_s is None else duration_s)
+        engine.start_calibration(duration)
         self._engine = engine
         self._result = None
         self._status = CalibrationProgress("baseline", "running", 0.0)
+
+    def _start_focus(self, duration_s: float) -> None:
+        """Вторая фаза на том же движке: результат `baseline` остаётся при любом исходе."""
+        engine = self._engine
+        if engine is None or not engine.calibrated:
+            raise CalibrationRefused(BASELINE_FIRST_REASON)
+        if not isinstance(engine, FocusEngine):
+            raise CalibrationRefused(FOCUS_UNSUPPORTED_REASON)
+        engine.start_focus(duration_s)
+        self._status = CalibrationProgress("focus", "running", 0.0)
+
+    def _focus_status(self, engine: FocusEngine) -> CalibrationProgress:
+        if engine.focus_failure is not None:
+            return CalibrationProgress("focus", "failed", 0.0, engine.focus_failure)
+        if not engine.focus_running:
+            return CalibrationProgress("focus", "done", 1.0)
+        return CalibrationProgress("focus", "running", min(1.0, max(0.0, engine.focus_progress)))
 
     def push(self, volts: NDArray[np.float64]) -> None:
         engine = self._engine
         if engine is None or len(volts) == 0:
             return
         engine.push(volts)
+        status = self._status
+        if status is not None and status.step == "focus":
+            self._result = engine.result()
+            if status.status == "running" and isinstance(engine, FocusEngine):
+                self._status = self._focus_status(engine)
+            return
         failure = engine.failure
         if failure is not None:
             self._status = CalibrationProgress("baseline", "failed", 0.0, failure)
@@ -115,21 +192,21 @@ class EegProcessor:
         engine = self._engine
         return engine is not None and engine.calibrated
 
-    def export_calibration(self) -> tuple[float, float] | None:
+    def export_calibration(self) -> EegBounds | None:
         """Границы шкалы для сохранения; движок не умеет или не откалиброван - None."""
         engine = self._engine
         if engine is None or not engine.calibrated or not isinstance(engine, PersistentEngine):
             return None
         return engine.export_bounds()
 
-    def restore_calibration(self, low: float, high: float) -> bool:
+    def restore_calibration(self, bounds: EegBounds) -> bool:
         """Новый движок с готовой шкалой; False, если метод не умеет восстанавливаться."""
         engine = self._factory()
         if not isinstance(engine, PersistentEngine):
             engine.close()
             return False
         try:
-            engine.restore_bounds(low, high)
+            engine.restore_bounds(bounds)
         except ValueError:
             engine.close()
             return False
@@ -140,8 +217,13 @@ class EegProcessor:
         return True
 
     def abort_calibration(self, reason: str) -> None:
-        if self._status is not None and self._status.status == "running":
-            self._status = CalibrationProgress("baseline", "failed", 0.0, reason)
+        status = self._status
+        if status is None or status.status != "running":
+            return
+        self._status = CalibrationProgress(status.step, "failed", 0.0, reason)
+        if status.step == "focus" and isinstance(self._engine, FocusEngine):
+            self._engine.cancel_focus()  # покой уже измерен и остаётся
+        else:
             self._close_engine()
 
     def calibration_status(self) -> CalibrationProgress | None:

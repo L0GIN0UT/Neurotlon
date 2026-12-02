@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 import numpy as np
 
@@ -28,13 +28,12 @@ from .config import BridgeConfig, required_devices
 from .devices.base import DeviceBackend, DeviceKind
 from .devices.sdk_sensor import SdkSensor
 from .processing.alpha import AlphaEngine
-from .processing.eeg import EegEngine, EegProcessor
+from .processing.eeg import EegBounds, EegEngine, EegProcessor
 from .processing.emg import EmgProcessor
 from .processing.trace import TraceSink
 from .source import (
     EEG_STEPS,
     EMG_STEPS,
-    PROFILES,
     BurstEvent,
     CalibrationProgress,
     CalibrationStep,
@@ -43,6 +42,8 @@ from .source import (
     Reading,
     Segment,
     SensorState,
+    StrikeEvent,
+    resolve_signals,
 )
 
 log = logging.getLogger(__name__)
@@ -168,6 +169,9 @@ class _Channel:
     def drain_bursts(self) -> list[BurstEvent]:
         return []
 
+    def drain_strikes(self) -> list[StrikeEvent]:
+        return []
+
     def reset(self) -> None:
         raise NotImplementedError
 
@@ -232,6 +236,10 @@ class _EmgChannel(_Channel):
     def drain_bursts(self) -> list[BurstEvent]:
         with self._lock:
             return self._proc.drain_bursts()
+
+    def drain_strikes(self) -> list[StrikeEvent]:
+        with self._lock:
+            return self._proc.drain_strikes()
 
     def reset(self) -> None:
         with self._lock:
@@ -314,13 +322,15 @@ class _EegChannel(_Channel):
     def export_scale(self) -> Scale | None:
         with self._lock:
             bounds = self._proc.export_calibration()
-        return None if bounds is None else EegScale(bounds[0], bounds[1], self._sampling_hz)
+        if bounds is None:
+            return None
+        return EegScale(bounds.low, bounds.high, self._sampling_hz, bounds.ratio)
 
     def restore_scale(self, scale: Scale) -> bool:
         if not isinstance(scale, EegScale):
             return False
         with self._lock:
-            return self._proc.restore_calibration(scale.low, scale.high)
+            return self._proc.restore_calibration(EegBounds(scale.low, scale.high, scale.ratio))
 
 
 EngineFactory = Callable[[], EegEngine]
@@ -373,11 +383,11 @@ class HardwareSource:
         store: CalibrationStore | None = None,
         wall_clock: Callable[[], float] = time.time,
         eeg_trace: TraceSink | None = None,
+        signals: Collection[str] | None = None,
     ) -> None:
-        if profile not in PROFILES:
-            raise ValueError(f"unknown profile: {profile}")
-        plan = required_devices(profile, config)  # ConfigError до любых подключений
-        self._profile = profile
+        self._signals = resolve_signals(profile, signals)
+        # ConfigError до любых подключений
+        plan = required_devices(profile, config, self._signals)
         self._backend = backend
         self._threaded = threaded
         self._channels: dict[str, _Channel] = {}
@@ -505,7 +515,7 @@ class HardwareSource:
 
     # --- SignalSource ---
     def signals(self) -> tuple[str, ...]:
-        return PROFILES[self._profile]
+        return self._signals
 
     def read(self, now_ms: int) -> dict[str, Reading]:
         return {name: ch.reading() for name, ch in self._channels.items()}
@@ -531,6 +541,9 @@ class HardwareSource:
 
     def drain_bursts(self, signal: str) -> list[BurstEvent]:
         return self._channel(signal).drain_bursts()
+
+    def drain_strikes(self, signal: str) -> list[StrikeEvent]:
+        return self._channel(signal).drain_strikes()
 
     def reset(self) -> None:
         for channel in self._channels.values():
