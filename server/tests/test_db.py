@@ -256,6 +256,27 @@ def test_darts_limit_migration_moves_only_a_computed_limit(
     engine.dispose()
 
 
+def test_eeg_scale_migration_keeps_stored_results(url: str) -> None:
+    config = _alembic_config(url)
+    command.upgrade(config, "0013")
+    engine = create_engine_from_settings(Settings(database_url=url))
+    _participant(engine, "NT01")
+    _insert(engine, "section_result", **_result(points=4))
+    query = text("SELECT points, eeg_scale FROM section_result")
+    command.upgrade(config, "0014")
+    with engine.begin() as conn:
+        assert conn.execute(query).one() == (4, None)
+        conn.execute(text("UPDATE section_result SET eeg_scale = 'alpha'"))
+    command.downgrade(config, "0013")
+    assert "eeg_scale" not in {c["name"] for c in inspect(engine).get_columns("section_result")}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT points FROM section_result")).scalar() == 4
+    command.upgrade(config, "0014")
+    with engine.connect() as conn:
+        assert conn.execute(query).one() == (4, None)
+    engine.dispose()
+
+
 def test_audit_log_is_append_only(engine: Engine) -> None:
     _insert(engine, "audit_log", at=NOW, action="a", object_type="t", object_id="1")
     with engine.begin() as conn, pytest.raises(IntegrityError, match="append-only"):

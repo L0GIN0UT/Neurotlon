@@ -176,6 +176,10 @@ export function lacksComponents(row: StoredResult): boolean {
 
 export const AWAITING_TECHNICAL = 'ждёт технической победы'
 
+export const SIMPLIFIED_EEG = 'ЭЭГ: упрощённая шкала'
+export const SIMPLIFIED_EEG_HINT =
+  'Задача на сосредоточение при калибровке не прошла, волонтёр разрешил шкалу по покою (относительная альфа). Очки засчитываются как обычно; на табло и в экспорте пометки нет.'
+
 /** «очки 6 (змейка 4, ворота 2)», «очки 13, побед 1, сеты 5:3, 3:5, 5:2». */
 export function describeScore(
   row: Pick<

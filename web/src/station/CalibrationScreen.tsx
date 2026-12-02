@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { BridgeConfig } from './bridge.ts'
 import {
   activeStep,
@@ -51,6 +51,9 @@ function StepRing({ step }: { step: CalibrationStepView }) {
         <Icon name="check" />
       </span>
     )
+  }
+  if (step.status === 'skipped') {
+    return <span className="ring ring-skipped" aria-hidden />
   }
   if (step.status === 'failed') {
     return (
@@ -304,6 +307,44 @@ function BackButton({ send }: { send: Send }) {
   )
 }
 
+/** Подтверждение упрощённой шкалы: по умолчанию в фокусе «Отмена», Escape закрывает вопрос. */
+function SimplifyQuestion({ send, close }: { send: Send; close: () => void }) {
+  return (
+    <div
+      className="calib-fail"
+      role="alertdialog"
+      tabIndex={-1} // щелчок по тексту оставляет фокус в диалоге, и Escape не уходит в «Назад»
+      aria-labelledby="simplify-title"
+      aria-describedby="simplify-lead"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation() // иначе Escape увёл бы с экрана калибровки
+        close()
+      }}
+    >
+      <h2 id="simplify-title">{t.CALIB.simplifyTitle}</h2>
+      <p id="simplify-lead" className="calib-fail-reason calib-question card">
+        {t.CALIB.simplifyLead}
+      </p>
+      <div className="calib-actions">
+        <button type="button" className="ghost" autoFocus onClick={close}>
+          {t.CALIB.simplifyCancel}
+        </button>
+        <button
+          type="button"
+          className="go"
+          onClick={() => {
+            close()
+            send({ action: 'calibration_simplified' })
+          }}
+        >
+          {t.CALIB.simplifyConfirm}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Сбой шага: красная плашка с причиной, «Повторить» (в понге — по игроку) и «Назад».
  * Проваленную задачу ЭЭГ повторяют отдельно, покой можно переснять тоже. */
 function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: CalibratingState; send: Send }) {
@@ -311,6 +352,9 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
   const perPlayer = step.signals.length > 1
   const failed = failedSignals(step)
   const targets = perPlayer ? (failed.length > 0 ? failed : step.signals) : []
+  const [asking, setAsking] = useState(false)
+  const canSimplify = step.step === 'focus' && state.can_simplify === true
+  if (asking && canSimplify) return <SimplifyQuestion send={send} close={() => setAsking(false)} />
   return (
     <div className="calib-fail" role="alert">
       <span className="badge badge-bad">
@@ -334,6 +378,11 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
         {rest && (
           <button type="button" className="ghost" onClick={() => send({ action: 'calibration_retry', value: rest.id })}>
             {t.CALIB.redoRest}
+          </button>
+        )}
+        {canSimplify && (
+          <button type="button" className="ghost" onClick={() => setAsking(true)}>
+            {t.CALIB.simplify}
           </button>
         )}
         {perPlayer ? (
@@ -402,7 +451,7 @@ function recalibrations(state: CalibratingState): { label: string; value: string
   }
   const eeg = state.steps.filter((s) => s.signals.includes('eeg'))
   const phases = eeg.some((s) => s.step === 'focus')
-  eeg.forEach((s) => {
+  eeg.filter((s) => s.status !== 'skipped').forEach((s) => {
     const label = !phases ? t.CALIB.recalibrateEeg : s.step === 'focus' ? t.CALIB.recalibrateTask : t.CALIB.recalibrateRest
     buttons.push({ label, value: s.id })
   })

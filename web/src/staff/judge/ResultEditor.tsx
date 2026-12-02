@@ -6,6 +6,8 @@ import type { Reason } from '../../shared/types.ts'
 import type { StaffApi, StoredResult } from '../api.ts'
 import {
   MAX_CHANGE_REASON,
+  SIMPLIFIED_EEG,
+  SIMPLIFIED_EEG_HINT,
   buildPatch,
   describeResult,
   draftOf,
@@ -218,6 +220,11 @@ export function ResultEditor({ api, row, maxPoints = null, goalBalls = null, onS
           Статус: {STATUS_NAMES[row.status]}, версия {row.version}, источник: {row.source}
         </small>
       </p>
+      {row.eeg_scale && (
+        <p>
+          <span className="chip warn">{SIMPLIFIED_EEG}</span> <small>{SIMPLIFIED_EEG_HINT}</small>
+        </p>
+      )}
       {blocked && <p className="warning">{blocked}</p>}
       {!row.voided && row.technical_win && (
         <p className="warning">

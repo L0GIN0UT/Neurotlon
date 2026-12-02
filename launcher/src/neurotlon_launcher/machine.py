@@ -30,10 +30,13 @@ from .api import (
 )
 from .bridge_link import BridgeLink, BridgeLinkFactory, LinkView
 from .calibration import (
+    EEG_SCALE_SIMPLIFIED,
+    SIMPLIFY_AFTER,
     Calibrate,
     CalibrationRun,
     CalibrationView,
     Command,
+    FocusRecord,
     sensor_titles,
     station_plan,
 )
@@ -263,6 +266,9 @@ class StationMachine:
         self._link_factory = bridge_link
         self._link: BridgeLink | None = None
         self._run: CalibrationRun | None = None
+        # задача ЭЭГ текущей сессии: счётчик неудач и разрешение упрощённой шкалы
+        self._focus_session: uuid.UUID | None = None
+        self._focus = FocusRecord()
         self._link_epoch = 0  # номер связи: поток значений начинается заново на новой
 
     @property
@@ -402,6 +408,8 @@ class StationMachine:
         players = tuple(
             Candidate(code, Eligibility(code, name, None, ())) for code, name in active.players
         )
+        if active.eeg_scale == EEG_SCALE_SIMPLIFIED:
+            self._focus_session, self._focus = sid, FocusRecord(SIMPLIFY_AFTER, simplified=True)
         if isinstance(outcome, Finished):
             self._finish(sid, outcome, self._clock())
         else:
@@ -568,6 +576,17 @@ class StationMachine:
 
     # --- калибровка ---
 
+    def _focus_for(self, session_id: uuid.UUID) -> FocusRecord:
+        """Повторный заход в ту же сессию помнит неудачи и разрешение, новая начинает заново."""
+        if session_id != self._focus_session:
+            self._focus_session, self._focus = session_id, FocusRecord()
+        return self._focus
+
+    def _eeg_scale(self, session_id: uuid.UUID) -> str | None:
+        """Пометка результата: игра шла по упрощённой шкале (только дартс)."""
+        simplified = session_id == self._focus_session and self._focus.simplified
+        return EEG_SCALE_SIMPLIFIED if simplified and self.discipline == "darts" else None
+
     def _open_link(self, state: Calibrating) -> None:
         self._close_link()
         self._link = self._link_factory() if self._link_factory else None
@@ -575,6 +594,7 @@ class StationMachine:
             station_plan(self.discipline, state.signals),
             fresh=state.fresh,
             titles=sensor_titles(self.discipline),
+            focus=self._focus_for(state.session_id),
         )
         self._link_epoch += 1
         self.state = state
@@ -637,6 +657,19 @@ class StationMachine:
             self._apply(link, run, run.retry(key, link.view(), self._monotonic()))
             self._calibrate(self.state)  # отсчёт повторённого шага начинается сразу
 
+    def calibration_simplified(self) -> None:
+        """Волонтёр подтвердил игру по упрощённой шкале после неудач задачи ЭЭГ."""
+        state, link, run = self.state, self._link, self._run
+        if not isinstance(state, Calibrating) or link is None or run is None:
+            return
+        if run.simplify(link.view()):
+            log.info(
+                "session %s: simplified EEG scale allowed after %d failed focus attempts",
+                state.session_id,
+                run.focus.failures,
+            )
+            self._calibrate(state)
+
     def calibration_screen(self) -> CalibrationScreen | None:
         link, run = self._link, self._run
         if not isinstance(self.state, Calibrating) or link is None or run is None:
@@ -671,6 +704,7 @@ class StationMachine:
                     state.duration,
                     tuple((p.code, p.display_name) for p in state.players),
                     state.max_points,
+                    self._eeg_scale(state.session_id),
                 )
             )
             self._runner.start(request)
@@ -693,7 +727,12 @@ class StationMachine:
 
     def _finish(self, session_id: uuid.UUID, outcome: Finished, finished_at: datetime) -> None:
         entries = outcome.entries
-        self._enqueue(session_id, [_entry_payload(e) for e in entries], finished_at)
+        payloads = [_entry_payload(e) for e in entries]
+        scale = self._eeg_scale(session_id)
+        if scale is not None:
+            for payload in payloads:
+                payload["eeg_scale"] = scale
+        self._enqueue(session_id, payloads, finished_at)
         lines = tuple(texts.points_line(e.participant_code, e.points, e.outcome) for e in entries)
         details = tuple(texts.result_details(e.components, e.sets, e.wins) for e in entries)
         self.state = Done(lines, self._monotonic() + DONE_SECONDS, details)

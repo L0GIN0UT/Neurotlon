@@ -19,6 +19,7 @@ from neurotlon_launcher.bridge_link import (
     SignalBatch,
     StepProgress,
     StrikeRecord,
+    follow_progress,
 )
 from neurotlon_launcher.game import GameOutcome, GameRequest
 from neurotlon_launcher.outbox import ActiveSession, OutboxItem
@@ -266,7 +267,10 @@ class FakeLink:
         self.link = "lost"
 
     def running(self, signal: str, step: str, progress: float, **extra: object) -> None:
-        self.progress[signal] = StepProgress(step, "running", progress, **extra)  # type: ignore[arg-type]
+        self._report(signal, StepProgress(step, "running", progress, **extra))  # type: ignore[arg-type]
+
+    def _report(self, signal: str, progress: StepProgress) -> None:
+        self.progress[signal] = follow_progress(self.progress.get(signal), progress)
 
     def finish(self, signal: str, step: str) -> None:
         self.progress[signal] = StepProgress(step, "done", 1.0)
@@ -275,7 +279,8 @@ class FakeLink:
             self.focused.add(signal)
 
     def fail(self, signal: str, step: str, reason: str) -> None:
-        self.progress[signal] = StepProgress(step, "failed", 0.0, reason)
+        """Как настоящий мост: без `running` перед этим — мгновенный отказ."""
+        self._report(signal, StepProgress(step, "failed", 0.0, reason))
         if step == "focus":
             self.focused.discard(signal)
         else:

@@ -20,6 +20,10 @@ const TRACK_ORDER = ['eeg', 'emg', 'emg_left', 'emg_right']
 
 // ---------- шаги ----------
 
+/** Шаг не держит калибровку: пройден или пропущен с разрешения волонтёра. */
+export const isPassed = (step: CalibrationStepView): boolean =>
+  step.status === 'done' || step.status === 'skipped'
+
 /** Шаг, который сейчас на экране: по `current`, иначе идущий, иначе первый непройденный, иначе последний. */
 export function activeStep(state: CalibratingState): CalibrationStepView | null {
   const { steps, current } = state
@@ -29,7 +33,7 @@ export function activeStep(state: CalibratingState): CalibrationStepView | null 
   if (byCurrent) return byCurrent
   return (
     steps.find((s) => s.status === 'running') ??
-    steps.find((s) => s.status !== 'done') ??
+    steps.find((s) => !isPassed(s)) ??
     steps[steps.length - 1] ??
     null
   )
@@ -114,6 +118,8 @@ export function statusText(step: CalibrationStepView): string {
       return t.CALIB.statusRunning
     case 'done':
       return t.CALIB.statusDone
+    case 'skipped':
+      return t.CALIB.statusSkipped
     case 'failed':
       return step.reason_text?.trim() || t.CALIB.failedDefault
   }
@@ -197,7 +203,7 @@ export function checkTips(discipline: string, state: CalibratingState): string[]
   else if (discipline === 'football' && tracks.length > 1) tips.push(t.CALIB.tipFootball)
   else if (tracks.some((s) => s.startsWith('emg'))) tips.push(t.CALIB.tipEmg)
   if (tracks.includes('eeg')) {
-    const task = state.steps.some((s) => s.step === 'focus')
+    const task = state.steps.some((s) => s.step === 'focus' && s.status !== 'skipped')
     tips.push(task ? t.CALIB.tipEegTask[eegTask(state)] : t.CALIB.tipEeg)
   }
   return tips

@@ -44,6 +44,7 @@ class ActiveSession:
     duration_s: int
     players: tuple[tuple[str, str | None], ...]  # (код, имя для табло)
     max_points: int | None = None
+    eeg_scale: str | None = None  # игра идёт по упрощённой шкале ЭЭГ
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ class Outbox:
                 "duration_s": active.duration_s,
                 "players": [list(p) for p in active.players],
                 "max_points": active.max_points,
+                "eeg_scale": active.eeg_scale,
             },
             ensure_ascii=False,
         )
@@ -167,6 +169,7 @@ class Outbox:
             int(data["duration_s"]),
             tuple((p[0], p[1]) for p in data["players"]),
             data.get("max_points"),
+            data.get("eeg_scale"),
         )
 
     def clear_active(self) -> None:

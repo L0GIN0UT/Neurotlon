@@ -1564,6 +1564,10 @@ components:
           minimum: 0
           maximum: 10
 
+    EegScale:
+      type: string
+      enum: [alpha]
+
     ResultSets:
       type: array
       minItems: 1
@@ -1622,6 +1626,13 @@ components:
         comment:
           type: string
           maxLength: 200
+        eeg_scale:
+          $ref: "#/components/schemas/EegScale"
+          description: |
+            Только дартс, секция `bci`, необязательно (иначе `invalid_entries`): поле есть, только
+            если игра шла по упрощённой шкале ЭЭГ (по покою, без задачи на сосредоточение), при
+            `completed` и `not_completed`. Видно только в админских ответах `/results`; на табло, в
+            квитанции, экспорте и станционных ответах его нет.
       allOf:
         - if:
             properties:
@@ -1917,6 +1928,7 @@ components:
         - match_finished
         - awaiting_technical_win
         - warnings
+        - eeg_scale
       additionalProperties: false
       properties:
         id:
@@ -1965,6 +1977,11 @@ components:
         match_finished:
           type: boolean
           description: Понг — оба игрока сессии `completed`.
+        eeg_scale:
+          oneOf:
+            - $ref: "#/components/schemas/EegScale"
+            - type: "null"
+          description: Дартс сыгран по упрощённой шкале ЭЭГ; поле только в этом админском ответе.
         awaiting_technical_win:
           type: boolean
           description: |

@@ -21,7 +21,9 @@ from typing import Literal
 from .bridge_link import LinkView, StepProgress
 
 StepKind = Literal["cycle", "baseline", "focus"]
-StepStatus = Literal["pending", "running", "done", "failed"]
+StepStatus = Literal["pending", "running", "done", "failed", "skipped"]
+# шаг не держит калибровку: пройден или пропущен с разрешения волонтёра
+PASSED: frozenset[str] = frozenset({"done", "skipped"})
 
 # Ритм шагов по умолчанию (мост берёт его из настроек, лаунчер `segments` и `duration_s` не шлёт).
 CYCLE_DURATION_S = 20.0
@@ -30,6 +32,9 @@ BASELINE_DURATION_S = 20.0
 FOCUS_DURATION_S = 20.0
 EEG_KINDS: frozenset[str] = frozenset({"baseline", "focus"})  # окно отмеряет лаунчер
 FEATURE_EEG_FOCUS = "eeg_focus"  # мост умеет вторую фазу ЭЭГ
+# значение `eeg_scale` результата (openapi): шкала только по покою, без задачи
+EEG_SCALE_SIMPLIFIED = "alpha"
+SIMPLIFY_AFTER = 2  # столько неудач задачи, и волонтёр может разрешить игру без неё
 TIMEOUT_FACTOR = 2.0
 TIMEOUT_EXTRA_S = 5.0
 TIMEOUT_MIN_S = 20.0
@@ -207,6 +212,16 @@ class CalibrationView:
     stage: str = "connecting"  # connecting | countdown | running | review
     sensors: tuple[SensorStatus, ...] = ()
     connect_error: str | None = None
+    can_simplify: bool = False  # задача не прошла дважды: можно разрешить упрощённую шкалу
+
+
+@dataclass
+class FocusRecord:
+    """Задача ЭЭГ в пределах одной сессии: переживает повторный заход на экран калибровки и
+    перезапуск моста."""
+
+    failures: int = 0
+    simplified: bool = False  # волонтёр разрешил играть по упрощённой шкале
 
 
 @dataclass
@@ -215,6 +230,7 @@ class _Sent:
     at: float  # последняя активность моста по шагу: тайм-аут считается от неё
     last: StepProgress | None = None
     started: float = 0.0  # когда шаг ушёл в мост: окно ЭЭГ отмеряется от этого момента
+    sensor_lost: bool = False  # датчик пропадал во время шага
 
 
 Key = tuple[str, str]  # (id шага, сигнал): у `eeg` два шага, покой и задача
@@ -251,8 +267,10 @@ class CalibrationRun:
         *,
         fresh: bool = True,
         titles: Mapping[str, str] = SENSOR_TITLES,
+        focus: FocusRecord | None = None,
     ) -> None:
         self.plan = plan
+        self.focus = focus or FocusRecord()
         self.fresh = fresh  # новая сессия участника: прежняя калибровка стирается командой `reset`
         self._titles = titles
         self._sent: dict[Key, _Sent] = {}
@@ -282,6 +300,9 @@ class CalibrationRun:
             s for s in self.plan if s.requires is None or features is None or s.requires in features
         )
 
+    def _skipped(self, step: PlanStep) -> bool:
+        return step.kind == "focus" and self.focus.simplified
+
     # --- шаг по времени ---
 
     def update(self, link: LinkView, now: float) -> list[Command]:
@@ -307,7 +328,7 @@ class CalibrationRun:
             return commands  # «Подключаем датчики…»: ни отсчёта, ни калибровки
         for step in self.steps(link):
             parts = [self._part(step, s, link, scales) for s in step.signals]
-            if all(p.status == "done" for p in parts):
+            if all(p.status in PASSED for p in parts):
                 continue
             if any(p.status in ("running", "failed") for p in parts):
                 break  # шаг идёт или ждёт повтора от волонтёра
@@ -325,6 +346,7 @@ class CalibrationRun:
         needed = {
             signal
             for step in self.steps(link)
+            if not self._skipped(step)
             for signal in step.signals
             if (step.id, signal) in self._redo or not scales.ready(step, signal)
         }
@@ -404,6 +426,8 @@ class CalibrationRun:
                     if progress.segment is not None:
                         seen = self._seen_segments.get(signal, 0)
                         self._seen_segments[signal] = max(seen, progress.segment)
+                if link.states.get(signal) not in READY_STATES:
+                    sent.sensor_lost = True
                 problem = self._eeg_problem(step, sent, progress, now)
                 if scales.ready(step, signal):  # `calibrate` стёр сигнал из списка: он вернулся
                     self._done_here.add(signal)
@@ -411,6 +435,10 @@ class CalibrationRun:
                     continue
                 if progress is not None and progress.status == "failed":
                     problem = progress.reason or _default_reason(step.kind)
+                    # в счёт идёт только неудача самой задачи: не молчание, не мгновенный отказ
+                    # моста (без `running`) и не потеря датчика
+                    if step.kind == "focus" and progress.ran and not sent.sensor_lost:
+                        self.focus.failures += 1
                 if problem is None and now - sent.at > step.timeout_s:
                     problem = BRIDGE_SILENT
                 if problem is not None:
@@ -433,6 +461,8 @@ class CalibrationRun:
 
     def _part(self, step: PlanStep, signal: str, link: LinkView, scales: _Scales) -> PartView:
         key = (step.id, signal)
+        if self._skipped(step):
+            return PartView(signal, "skipped", 0.0)
         if key in self._redo and key not in self._sent:
             if key in self._failed:  # повтор не дошёл до старта: сбой датчика на ожидании
                 return self._failed_part(key)
@@ -469,6 +499,37 @@ class CalibrationRun:
 
     # --- действия волонтёра ---
 
+    def can_simplify(self, link: LinkView) -> bool:
+        """Задача не прошла `SIMPLIFY_AFTER` раз, сейчас стоит с ошибкой и у моста нет успешной
+        шкалы задачи."""
+        if self.focus.simplified or self.focus.failures < SIMPLIFY_AFTER or link.link != "live":
+            return False
+        scales = _Scales(link.calibrated, link.focused)
+        return any(
+            self._part(step, signal, link, scales).status == "failed"
+            for step in self.steps(link)
+            if step.kind == "focus"
+            for signal in step.signals
+            if signal not in link.focused
+        )
+
+    def simplify(self, link: LinkView) -> bool:
+        """Пропустить задачу до конца сессии: остаётся шкала моста по покою. Покой и ЭМГ
+        проходят как обычно."""
+        if not self.can_simplify(link):
+            return False
+        self.focus.simplified = True
+        for step in self.plan:
+            if not self._skipped(step):
+                continue
+            self._countdown.pop(step.id, None)
+            for signal in step.signals:
+                key = (step.id, signal)
+                self._sent.pop(key, None)
+                self._failed.pop(key, None)
+                self._redo.discard(key)
+        return True
+
     def restart(self, link: LinkView, now: float) -> list[Command]:
         """«Всё заново»: калибровка стирается, подключение и шаги идут с начала."""
         self._now = now
@@ -500,7 +561,7 @@ class CalibrationRun:
         key = STEP_ALIASES.get(key, key)
         for step in self.plan:
             signals = step.signals if key == step.id else (key,) if key in step.signals else None
-            if signals is None:
+            if signals is None or self._skipped(step):
                 continue
             if link.link != "live":
                 return self._wait_again(now)
@@ -511,7 +572,11 @@ class CalibrationRun:
                 self._mark_redo(step, signal)
                 if step.kind == "baseline":
                     for task in self.plan:
-                        if task.kind == "focus" and signal in task.signals:
+                        if (
+                            task.kind == "focus"
+                            and signal in task.signals
+                            and not self._skipped(task)
+                        ):
                             self._mark_redo(task, signal)
             self._countdown.pop(step.id, None)  # отсчёт, если он шёл, начнётся заново
             return []
@@ -540,7 +605,7 @@ class CalibrationRun:
         if self.fresh and self._reset_gen != link.generation:
             scales = _Scales()  # сброс не подтверждён: прежняя калибровка не показывается
         steps = tuple(self._step_view(step, link, scales) for step in self.steps(link))
-        current = next((s for s in steps if s.status != "done"), None)
+        current = next((s for s in steps if s.status not in PASSED), None)
         stage = "review"
         if current is not None:
             if not self._connected:
@@ -554,6 +619,7 @@ class CalibrationRun:
             stage=stage,
             sensors=self._sensors(link),
             connect_error=CONNECT_TIMEOUT if self._connect_failed and not self._connected else None,
+            can_simplify=self.can_simplify(link),
         )
 
     def _sensors(self, link: LinkView) -> tuple[SensorStatus, ...]:
@@ -596,6 +662,8 @@ class CalibrationRun:
             status = "failed"
         elif statuses == {"done"}:
             status = "done"
+        elif statuses == {"skipped"}:
+            status = "skipped"
         else:
             status = "pending"
         running = [

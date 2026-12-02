@@ -241,6 +241,21 @@ describe('запросы на исправление и правка', () => {
     expect(await within(form).findByText('Действие уже недоступно')).toBeDefined()
   })
 
+  test('упрощённая шкала ЭЭГ помечена с пояснением, обычный результат без пометки', async () => {
+    const { server } = setup()
+    server.routes.set('GET /results', () =>
+      json({ total: 2, items: [stored({ eeg_scale: 'alpha' }), stored({ id: 6, eeg_scale: null })] }),
+    )
+    renderJudge(server)
+    await openTab('Поиск и правка')
+    fireEvent.click(await screen.findByRole('button', { name: 'Найти' }))
+    const marked = await screen.findByRole('form', { name: 'Правка 5' })
+    expect(within(marked).getByText('ЭЭГ: упрощённая шкала')).toBeDefined()
+    expect(within(marked).getByText(/шкалу по покою/)).toBeDefined()
+    const plain = screen.getByRole('form', { name: 'Правка 6' })
+    expect(within(plain).queryByText('ЭЭГ: упрощённая шкала')).toBeNull()
+  })
+
   test('заблокированный результат правится', async () => {
     const admin = setup('admin')
     admin.server.routes.set('GET /results', () => json({ total: 1, items: [stored({ status: 'locked' })] }))

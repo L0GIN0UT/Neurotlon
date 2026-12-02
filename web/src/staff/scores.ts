@@ -3,7 +3,7 @@ import { DISCIPLINES } from '../shared/types.ts'
 import type { Discipline, Section } from '../shared/types.ts'
 import { formatSets } from '../shared/rules.ts'
 import type { StoredResult } from './api.ts'
-import { AWAITING_TECHNICAL, lacksComponents } from './resultPatch.ts'
+import { AWAITING_TECHNICAL, SIMPLIFIED_EEG, lacksComponents } from './resultPatch.ts'
 
 export const SECTIONS: Section[] = ['bci', 'physical']
 
@@ -46,6 +46,18 @@ export function scoreCell(
 ): Cell {
   const result = results.get(keyOf(code, discipline, section))
   if (!result) return { text: '—', tone: 'none' }
+  const cell = resultCell(result, limit)
+  return result.eeg_scale ? markSimplified(cell) : cell
+}
+
+/** Пометка упрощённой шкалы поверх обычной ячейки: коротко в тексте, полностью в подсказке. */
+function markSimplified(cell: Cell): Cell {
+  const join = (text: string | undefined) => (text ? `${text}. ${SIMPLIFIED_EEG}` : SIMPLIFIED_EEG)
+  return { ...cell, text: `${cell.text} · упрощ.`, title: join(cell.title), note: join(cell.note) }
+}
+
+function resultCell(result: StoredResult, limit: number | undefined): Cell {
+  const { discipline } = result
   if (result.outcome === 'not_completed') {
     return { text: 'не пройдено', tone: 'warn', title: result.comment ?? undefined }
   }

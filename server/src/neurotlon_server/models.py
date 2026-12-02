@@ -234,6 +234,8 @@ class SectionResult(Base):
     # Pong technical win set by the admin; "before" is the row to restore on cancel
     # (null: the match was created by that action).
     technical: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    # "alpha": darts bci played on the simplified EEG scale (rest only); admin pages only.
+    eeg_scale: Mapped[str | None] = mapped_column(String)
     reason: Mapped[str | None] = mapped_column(String)
     comment: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String, default="entered", server_default="entered")

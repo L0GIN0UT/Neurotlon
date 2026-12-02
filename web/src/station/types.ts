@@ -78,7 +78,8 @@ export type SetupFields = Omit<SetupFormView, 'devices'> & {
   token: string
 }
 
-export type CalibrationStatus = 'pending' | 'running' | 'done' | 'failed'
+/** `skipped`: задачу ЭЭГ пропустили с разрешения волонтёра. */
+export type CalibrationStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 /** `tense`/`relax` у идущего шага ЭМГ; `countdown`/`waiting` ядро ставит до старта: читать только при `running`. */
 export type CalibrationPhase = 'tense' | 'relax' | 'countdown' | 'waiting'
 
@@ -145,6 +146,8 @@ export type StateView =
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean
+      /** Задача ЭЭГ не прошла дважды: можно разрешить игру по упрощённой шкале. */
+      can_simplify?: boolean
       /** Общая стадия; у старого ядра нет: тогда по `ready` и шагам. */
       stage?: CalibrationStage
       /** Запасной вариант: сейчас отсчёт лежит в `steps[].countdown_s` текущего шага. */
@@ -223,6 +226,7 @@ export type Command =
         | 'back'
         | 'calibration_continue'
         | 'calibration_restart'
+        | 'calibration_simplified'
         | 'dismiss_warnings'
         | 'show_rejected'
         | 'close_rejected'
