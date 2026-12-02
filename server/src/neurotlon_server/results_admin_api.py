@@ -111,8 +111,16 @@ def _invalid(detail: str) -> ProblemError:
     return ProblemError(422, "invalid_entries", "Invalid entries", detail)
 
 
-def _derive_from_details(changes: dict[str, Any], new: dict[str, Any]) -> None:
-    """New details define the points; points given together with them must agree."""
+def _sets_winner(sets: list[list[int]]) -> int:
+    """1 when the own side took more sets, else 0; a drawn match is refused."""
+    won, lost = sum(a > b for a, b in sets), sum(b > a for a, b in sets)
+    if won == lost:
+        raise _invalid("a match must have a winner: the sets are drawn")
+    return int(won > lost)
+
+
+def _derive_from_details(discipline: str, changes: dict[str, Any], new: dict[str, Any]) -> None:
+    """New details define the points (and the winner of pong sets); given values must agree."""
     for name in DETAIL_FIELDS:
         if name not in changes:
             continue
@@ -124,10 +132,11 @@ def _derive_from_details(changes: dict[str, Any], new: dict[str, Any]) -> None:
             total = sum(own for own, _ in changes[name])
         if "points" not in changes:
             new["points"] = total
-
-
-def _sets_winner(sets: list[list[int]]) -> int:
-    return int(sum(a > b for a, b in sets) > sum(b > a for a, b in sets))
+    if discipline == "pong" and "sets" in changes:
+        winner = _sets_winner(changes["sets"])
+        if "wins" in changes and changes["wins"] != winner:
+            raise _invalid("wins do not match the sets")
+        new["wins"] = winner
 
 
 def _apply(db: Db, row: SectionResult, patch: ResultPatch) -> dict[str, Any]:
@@ -150,7 +159,7 @@ def _apply(db: Db, row: SectionResult, patch: ResultPatch) -> dict[str, Any]:
     if new["comment"] == "":
         new["comment"] = None
     if outcome == "completed":
-        _derive_from_details(changes, new)
+        _derive_from_details(row.discipline, changes, new)
         if new["points"] is None or new["reason"] is not None:
             raise _invalid("completed needs points and no reason")
     elif new["reason"] is None or any(
@@ -183,14 +192,7 @@ def _mirrored_siblings(
     others: list[SectionResult], new: dict[str, Any], changes: set[str]
 ) -> list[Sibling]:
     """A match with sets: the opponent's sets, points and wins follow the edited row."""
-    if "sets" in changes:
-        winner = _sets_winner(new["sets"])
-        if sum(a > b for a, b in new["sets"]) == sum(b > a for a, b in new["sets"]):
-            raise _invalid("a match must have a winner: the sets are drawn")
-        if "wins" in changes and new["wins"] != winner:
-            raise _invalid("wins do not match the sets")
-        new["wins"] = winner
-    elif new["wins"] != _sets_winner(new["sets"]):
+    if "sets" not in changes and new["wins"] != _sets_winner(new["sets"]):
         raise _invalid("the winner of a match with sets changes only together with the sets")
     mirrored = [[theirs, mine] for mine, theirs in new["sets"]]
     values = {
@@ -218,6 +220,8 @@ def _pong_siblings(
     )
     completed = new["outcome"] == "completed"
     both = completed and bool(others) and all(o.outcome == "completed" for o in others)
+    if completed and "sets" in changes and not both:
+        return []  # the winner came from the sets and there is no finished opponent to follow
     if both and new["sets"] is not None:
         changed = _mirrored_siblings(others, new, changes)
     else:

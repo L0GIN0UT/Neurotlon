@@ -330,6 +330,45 @@ def test_winner_of_a_match_with_sets_changes_only_through_sets(
     assert admin.patch(url, json={"wins": 1, "change_reason": "r"}).status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("fields", "status", "wins"),
+    [
+        ({"sets": [[2, 5]]}, 200, 0),  # the winner follows the sets, nobody else can have it
+        ({"sets": [[2, 5]], "wins": 0}, 200, 0),
+        ({"sets": [[2, 5]], "wins": 1}, 422, 1),
+        ({"sets": [[5, 1]], "wins": 0}, 422, 1),
+        ({"sets": [[5, 2], [2, 5]]}, 422, 1),  # drawn
+    ],
+)
+def test_patch_sets_when_the_opponent_did_not_finish(
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    stations: Stations,
+    fields: dict[str, Any],
+    status: int,
+    wins: int,
+) -> None:
+    body = pong_body()
+    body["entries"] = [
+        {
+            "participant_code": "NT03",
+            "outcome": "completed",
+            "points": 5,
+            "wins": 1,
+            "sets": [[5, 2]],
+        },
+        {"participant_code": "NT04", "outcome": "not_completed", "reason": "health"},
+    ]
+    assert post(client, stations, body).status_code == 201
+    admin = admin_client(app, db)
+    url = f"{API}/results/{rows(db)[0].id}"
+    response = admin.patch(url, json={**fields, "change_reason": "r"})
+    assert response.status_code == status, response.text
+    first, second = rows(db)
+    assert (first.wins, second.version) == (wins, 1)
+
+
 def test_comment_edit_keeps_sets(
     app: FastAPI, client: TestClient, db: Session, stations: Stations
 ) -> None:
