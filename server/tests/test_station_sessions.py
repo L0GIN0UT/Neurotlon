@@ -1,5 +1,6 @@
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -99,6 +100,60 @@ def test_abandoned_session_does_not_block_while_station_keeps_heartbeating(
     client.post(f"{API}/stations/me/heartbeat", json=BEAT, headers=first)
     ok = client.post(f"{API}/sessions", json=start(["NT01"], SESSION_B), headers=second)
     assert ok.status_code == 201
+
+
+def _pong_match(client: TestClient, db: Session) -> tuple[dict[str, str], dict[str, str], int]:
+    """A pong match of NT03/NT04 is running; returns its station, a darts one and pong time."""
+    seed_people(db)
+    _, pong = make_station(db, "p1", "pong")
+    _, darts = make_station(db, "d1", "darts")
+    client.post(f"{API}/stations/me/heartbeat", json=BEAT, headers=pong)
+    body = start(["NT03", "NT04"], discipline="pong")
+    assert client.post(f"{API}/sessions", json=body, headers=pong).status_code == 201
+    settings = db.get(Discipline, "pong")
+    assert settings is not None
+    return pong, darts, settings.game_duration_s
+
+
+def _darts_start(client: TestClient, headers: dict[str, str]) -> int:
+    return client.post(
+        f"{API}/sessions", json=start(["NT03"], SESSION_B), headers=headers
+    ).status_code
+
+
+@pytest.mark.parametrize("state", ["calibrating", "playing"])
+def test_long_pong_match_keeps_the_players_busy(
+    client: TestClient, db: Session, clock: FakeClock, state: str
+) -> None:
+    pong, darts, duration = _pong_match(client, db)
+    beat = {**BEAT, "state": state}
+    clock.advance(seconds=duration + 3600)
+    client.post(f"{API}/stations/me/heartbeat", json=beat, headers=pong)
+    assert _darts_start(client, darts) == 409
+
+    clock.advance(seconds=3 * 3600)  # the emergency limit of a lost match
+    client.post(f"{API}/stations/me/heartbeat", json=beat, headers=pong)
+    assert _darts_start(client, darts) == 201
+
+
+def test_pong_session_the_station_left_ends_after_the_usual_slack(
+    client: TestClient, db: Session, clock: FakeClock
+) -> None:
+    pong, darts, duration = _pong_match(client, db)
+    clock.advance(seconds=duration + 301)
+    client.post(f"{API}/stations/me/heartbeat", json={**BEAT, "state": "idle"}, headers=pong)
+    assert _darts_start(client, darts) == 201
+
+
+def test_old_pong_session_is_not_revived_by_the_next_match(
+    client: TestClient, db: Session, clock: FakeClock
+) -> None:
+    pong, darts, duration = _pong_match(client, db)
+    clock.advance(seconds=duration + 301)
+    other = start(["NT01", "NT02"], "11111111-2222-4333-8444-555555555555", "pong")
+    assert client.post(f"{API}/sessions", json=other, headers=pong).status_code == 201
+    client.post(f"{API}/stations/me/heartbeat", json=BEAT, headers=pong)
+    assert _darts_start(client, darts) == 201
 
 
 def test_start_validation_and_wrong_discipline(client: TestClient, db: Session) -> None:
