@@ -2,9 +2,11 @@
 
 import json
 import time
+from itertools import combinations
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from neurotlon_bridge import __main__ as cli
 from neurotlon_bridge.config import ConfigError, load_config, required_devices
@@ -63,11 +65,53 @@ def test_other_signal_sets_are_rejected(profile: str, requested: list[str]) -> N
         resolve_signals(profile, requested)
 
 
-def test_signal_sets_match_the_launch_schema() -> None:
-    text = SCHEMA.read_text(encoding="utf-8")
-    json.loads(text)
-    flat = {name for sets in SIGNAL_SETS.values() for names in sets for name in names}
-    assert all(f'"{name}"' in text for name in flat)
+def launch_errors(discipline: str, signals: list[str]) -> list[object]:
+    """Ошибки схемы запуска для объекта с этими `signals`."""
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    validator = Draft202012Validator({"$ref": "#/$defs/Launch", "$defs": schema["$defs"]})
+    codes = ["NT03", "NT14"] if discipline == "pong" else ["NT03"]
+    people = [{"code": c, "display_name": None} for c in codes]
+    if discipline == "pong":
+        people = [p | {"side": s} for p, s in zip(people, ("left", "right"), strict=True)]
+    launch = {
+        "protocol": 1,
+        "session_id": "7b1d3e00-5a4f-4c2b-8e7a-91c0d2f3a4b5",
+        "discipline": discipline,
+        "duration_s": 60,
+        "participants": people,
+        "bridge": {"host": "127.0.0.1", "port": 8765},
+        "result_path": "result.json",
+        "signals": signals,
+    }
+    return list(validator.iter_errors(launch))
+
+
+@pytest.mark.parametrize(
+    ("discipline", "signals"),
+    [(d, list(names)) for d, sets in SIGNAL_SETS.items() for names in sets],
+)
+def test_every_signal_set_is_accepted_by_the_launch_schema(
+    discipline: str, signals: list[str]
+) -> None:
+    assert launch_errors(discipline, signals) == []
+    assert launch_errors(discipline, signals[::-1]) == []
+
+
+NAMES = ("eeg", "emg", "emg_left", "emg_right")
+EVERY_SUBSET = [list(c) for size in (1, 2, 3) for c in combinations(NAMES, size)]
+
+
+@pytest.mark.parametrize("discipline", sorted(SIGNAL_SETS))
+@pytest.mark.parametrize("signals", EVERY_SUBSET, ids=",".join)
+def test_bridge_and_schema_forbid_the_same_sets(discipline: str, signals: list[str]) -> None:
+    allowed = any(sorted(signals) == sorted(s) for s in SIGNAL_SETS[discipline])
+    assert (launch_errors(discipline, signals) == []) is allowed
+    if not allowed:
+        with pytest.raises(ValueError):
+            resolve_signals(discipline, signals)
+
+
+def test_default_set_of_each_profile_comes_first() -> None:
     assert set(SIGNAL_SETS) == set(PROFILES)
     assert all(PROFILES[p] == sets[0] for p, sets in SIGNAL_SETS.items())
 

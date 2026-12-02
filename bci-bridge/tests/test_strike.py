@@ -3,6 +3,8 @@
 import json
 import socket
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -312,3 +314,65 @@ def test_server_sends_strike_with_the_seq_of_its_burst() -> None:
                 assert 0.0 <= strike["force"] <= 1.0
     finally:
         thread.stop()
+
+
+class Queued(EmulatedSource):
+    """Эмулятор, чьи события резкого сокращения задаёт тест; `reset` очередь не чистит."""
+
+    def __init__(self) -> None:
+        super().__init__("darts", time.monotonic)
+        self.bursts: list[BurstEvent] = []
+        self.strikes: list[StrikeEvent] = []
+
+    def drain_bursts(self, signal: str) -> list[BurstEvent]:
+        if signal != "emg":
+            return []
+        out, self.bursts = self.bursts, []
+        return out
+
+    def drain_strikes(self, signal: str) -> list[StrikeEvent]:
+        if signal != "emg":
+            return []
+        out, self.strikes = self.strikes, []
+        return out
+
+
+@contextmanager
+def connected(source: Queued) -> Iterator[tuple[socket.socket, Any]]:
+    thread = BridgeThread(server := BridgeServer(source, port=0))
+    thread.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.port), timeout=5.0) as sock:
+            lines = sock.makefile("rb")
+            assert json.loads(lines.readline())["type"] == "hello"
+            yield sock, lines
+    finally:
+        thread.stop()
+
+
+def test_new_client_gets_no_strike_without_its_own_burst() -> None:
+    source = Queued()
+    source.bursts = [BurstEvent(time.monotonic(), 0.5, key=7)]  # до подключения
+    with connected(source) as (_, lines):
+        source.strikes = [StrikeEvent(time.monotonic(), 0.9, key=7)]  # окно закрылось после
+        time.sleep(0.2)
+        source.bursts = [BurstEvent(time.monotonic(), 0.5, key=8)]
+        time.sleep(0.2)
+        source.strikes = [StrikeEvent(time.monotonic(), 0.6, key=8)]
+        burst, strike = read_messages(lines, "strike")
+        assert (burst["type"], burst["seq"]) == ("burst", 1)
+        assert (strike["seq"], strike["force"]) == (1, 0.6)
+
+
+def test_reset_forgets_bursts_waiting_for_a_strike() -> None:
+    source = Queued()
+    with connected(source) as (sock, lines):
+        source.bursts = [BurstEvent(time.monotonic(), 0.5, key=1)]
+        (first,) = read_messages(lines, "burst")
+        sock.sendall(b'{"type":"reset"}\n')
+        time.sleep(0.2)
+        source.strikes = [StrikeEvent(time.monotonic(), 0.9, key=1)]
+        time.sleep(0.2)
+        source.bursts = [BurstEvent(time.monotonic(), 0.5, key=2)]
+        (second,) = read_messages(lines, "burst")  # strike прежнего сокращения не пришёл
+        assert (first["seq"], second["seq"]) == (1, 2)

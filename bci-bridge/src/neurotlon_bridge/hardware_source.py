@@ -178,6 +178,9 @@ class _Channel:
     def is_calibrated(self) -> bool:
         raise NotImplementedError
 
+    def is_focused(self) -> bool:
+        return False
+
     def export_scale(self) -> Scale | None:
         """Шкала для сохранения на диск; нет готовой или метод не умеет - None."""
         raise NotImplementedError
@@ -318,6 +321,11 @@ class _EegChannel(_Channel):
     def is_calibrated(self) -> bool:
         with self._lock:
             return self._proc.calibrated
+
+    def is_focused(self) -> bool:
+        with self._lock:
+            bounds = self._proc.export_calibration()
+        return bounds is not None and bounds.ratio is not None and bounds.ratio.task is not None
 
     def export_scale(self) -> Scale | None:
         with self._lock:
@@ -552,6 +560,9 @@ class HardwareSource:
 
     def is_calibrated(self, signal: str) -> bool:
         return self._channel(signal).is_calibrated()
+
+    def is_focused(self, signal: str) -> bool:
+        return self._channel(signal).is_focused()
 
     # --- для окна ---
     def battery(self, signal: str) -> int | None:

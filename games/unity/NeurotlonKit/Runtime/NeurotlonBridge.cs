@@ -32,6 +32,7 @@ namespace Neurotlon
         public string[] features;
         public string eeg_method;
         public string[] calibrated;
+        public string[] focused;
     }
 
     [Serializable]

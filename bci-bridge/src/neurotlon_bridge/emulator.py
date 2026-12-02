@@ -259,6 +259,10 @@ class EmulatedSource:
         self._check(signal)
         return False  # калибровка не нужна: сигналы эмулятора действительны всегда
 
+    def is_focused(self, signal: str) -> bool:
+        self._check(signal)
+        return False  # как `is_calibrated`
+
     def reset(self) -> None:
         with self._lock:
             self._runs.clear()

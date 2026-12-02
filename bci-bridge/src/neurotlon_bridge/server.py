@@ -133,11 +133,16 @@ class BridgeServer:
             for name in names:  # события до подключения этой игры ей не нужны
                 await asyncio.to_thread(self._source.drain_strikes, name)
                 await asyncio.to_thread(self._source.drain_bursts, name)
+            features = features_for(names, self._eeg_method)
+            focused = None
+            if "eeg_focus" in features:
+                focused = await asyncio.to_thread(self._focused_signals, names)
             hello = protocol.Hello(
                 tuple((n, self._source.state(n)) for n in names),
-                features=features_for(names, self._eeg_method),
+                features=features,
                 eeg_method=self._eeg_method if "eeg" in names else None,
                 calibrated=await asyncio.to_thread(self._calibrated_signals, names),
+                focused=focused,
             )
             await self._write(writer, protocol.encode(hello))
             tracking = _Tracking(
@@ -168,6 +173,10 @@ class BridgeServer:
     def _calibrated_signals(self, names: tuple[str, ...]) -> tuple[str, ...]:
         """Сигналы с готовой шкалой; блокирует (замки обработчиков): не в цикле событий."""
         return tuple(n for n in names if self._source.is_calibrated(n))
+
+    def _focused_signals(self, names: tuple[str, ...]) -> tuple[str, ...]:
+        """Сигналы с двухфазной шкалой; блокирует, как `_calibrated_signals`."""
+        return tuple(n for n in names if self._source.is_focused(n))
 
     async def _receive_loop(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tracking: _Tracking

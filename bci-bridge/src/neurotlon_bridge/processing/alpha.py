@@ -31,7 +31,12 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import signal as sps
 
-from ..source import BASELINE_FIRST_REASON, CalibrationRefused, Clock
+from ..source import (
+    BASELINE_FIRST_REASON,
+    NO_REST_RATIO_REASON,
+    CalibrationRefused,
+    Clock,
+)
 from .eeg import EegBounds, EegResult, RatioScale
 from .trace import TraceRow, TraceSink
 
@@ -99,6 +104,8 @@ class AlphaConfig:
             raise ValueError("calib_min_values должно быть не меньше 1")
         if not 0 < self.beta_low_hz < self.beta_high_hz:
             raise ValueError("beta_low_hz должна быть больше нуля и меньше beta_high_hz")
+        if self.beta_high_hz > self.band_high_hz:
+            raise ValueError("beta_high_hz не может быть выше band_high_hz: фильтр срежет бету")
         if not 0 < self.theta_low_hz < self.theta_high_hz:
             raise ValueError("theta_low_hz должна быть больше нуля и меньше theta_high_hz")
         if not (0 <= self.focus_rest_pct <= 100 and 0 <= self.focus_task_pct <= 100):
@@ -312,8 +319,10 @@ class AlphaEngine:
         self._focus_failure = None
 
     def start_focus(self, duration_s: float) -> None:
-        if self._bounds is None or self._ratio is None:
+        if self._bounds is None:
             raise CalibrationRefused(BASELINE_FIRST_REASON)
+        if self._ratio is None:
+            raise CalibrationRefused(NO_REST_RATIO_REASON)
         self._ratio = RatioScale(self._ratio.rest, self._ratio.spread)  # прежняя задача отменена
         self._focus = _FocusRun(max(1, round(duration_s * self._fs)))
         self._focus_failure = None

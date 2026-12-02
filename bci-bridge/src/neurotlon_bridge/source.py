@@ -76,6 +76,7 @@ class CalibrationRefused(Exception):
 
 
 BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: покой с открытыми глазами"
+NO_REST_RATIO_REASON = "в baseline не измерено отношение бета/альфа: повторите baseline"
 FOCUS_UNSUPPORTED_REASON = "метод emotions не умеет шаг focus: выберите в настройках метод alpha"
 
 
@@ -167,6 +168,10 @@ class SignalSource(Protocol):
         Эмулятору калибровка не нужна (его значения действительны всегда): он отвечает False,
         а игра различает такой сигнал по `state: emulated`.
         """
+        ...
+
+    def is_focused(self, signal: str) -> bool:
+        """Действует шкала по двум фазам (`baseline` и `focus`); у эмулятора False."""
         ...
 
     def reset(self) -> None: ...

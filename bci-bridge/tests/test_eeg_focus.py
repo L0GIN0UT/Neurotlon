@@ -2,12 +2,15 @@
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import numpy as np
 import pytest
+from jsonschema import Draft202012Validator
 from numpy.typing import NDArray
 
+from neurotlon_bridge import protocol
 from neurotlon_bridge.calibration_store import (
     FILE_NAME,
     CalibrationRecord,
@@ -18,7 +21,11 @@ from neurotlon_bridge.calibration_store import (
     record_problem,
     same_scale,
 )
+from neurotlon_bridge.client import BridgeClient
+from neurotlon_bridge.config import BridgeConfig, ConfigError, parse_config
+from neurotlon_bridge.devices.fakes import FakeBackend, FakeRawSensor
 from neurotlon_bridge.emulator import EmulatedSource
+from neurotlon_bridge.hardware_source import HardwareSource
 from neurotlon_bridge.processing.alpha import (
     AlphaConfig,
     AlphaEngine,
@@ -29,11 +36,17 @@ from neurotlon_bridge.processing.alpha import (
 )
 from neurotlon_bridge.processing.eeg import EegBounds, EegProcessor, EegResult, RatioScale
 from neurotlon_bridge.processing.trace import HEADER, CsvTraceWriter, TraceRow
-from neurotlon_bridge.server import BridgeServer
-from neurotlon_bridge.source import CalibrationRefused
+from neurotlon_bridge.server import BridgeServer, BridgeThread
+from neurotlon_bridge.source import CalibrationRefused, CalibrationStep, EegMethod
+from neurotlon_contracts.sensor_devices import DeviceRef
 
 FS = 250
 BATCH = 50
+BRIDGE_SCHEMA = json.loads(
+    (Path(__file__).resolve().parents[2] / "shared" / "bridge-protocol.schema.json").read_text(
+        encoding="utf-8"
+    )
+)
 
 
 def brain(seconds: float, alpha_uv: float, beta_uv: float, seed: int = 1) -> NDArray[np.float64]:
@@ -408,3 +421,131 @@ def test_engine_traces_the_focus_phase() -> None:
     last = rows[-1]
     assert last.beta_alpha > last.rest_ratio and last.task_ratio > last.rest_ratio
     assert np.isfinite(last.theta) and np.isfinite(last.beta_alpha_theta)
+
+
+# --- hello.focused ---
+
+
+@pytest.mark.parametrize("focused", [(), ("eeg",)])
+def test_hello_focused_roundtrip_matches_schema(focused: tuple[str, ...]) -> None:
+    hello = protocol.Hello((("eeg", "connected"),), features=("eeg_focus",), focused=focused)
+    data = protocol.to_dict(hello)
+    Draft202012Validator(BRIDGE_SCHEMA).validate(data)
+    assert data["focused"] == list(focused)
+    assert protocol.decode(protocol.encode(hello)) == hello
+
+
+def test_hello_without_focused_has_no_field() -> None:
+    assert "focused" not in protocol.to_dict(protocol.Hello((("emg", "connected"),)))
+    line = (
+        '{"type":"hello","protocol":1,"signals":[{"name":"eeg","state":"connected"}],'
+        '"focused":["gaze","eeg"]}'
+    )
+    decoded = protocol.decode(line)
+    assert isinstance(decoded, protocol.Hello) and decoded.focused == ("eeg",)
+
+
+class FocusedSource(EmulatedSource):
+    def is_focused(self, signal: str) -> bool:
+        return signal == "eeg"
+
+
+@pytest.mark.parametrize(("method", "expected"), [("alpha", ("eeg",)), ("emotions", None)])
+def test_client_learns_focused_from_hello(
+    method: EegMethod, expected: tuple[str, ...] | None
+) -> None:
+    server = BridgeServer(FocusedSource("darts", time.monotonic), port=0, eeg_method=method)
+    thread = BridgeThread(server)
+    thread.start()
+    client = BridgeClient(port=server.port)
+    try:
+        deadline = time.monotonic() + 5
+        while not client.features and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert client.focused("eeg") is (expected is not None)
+        assert not client.focused("emg")
+        client.reset()
+        assert not client.focused("eeg")
+    finally:
+        client.close()
+        thread.stop()
+
+
+def test_baseline_without_ratio_has_its_own_refusal_reason() -> None:
+    rig = Rig()
+    assert rig.proc.restore_calibration(EegBounds(0.1, 0.4))
+    with pytest.raises(CalibrationRefused, match="бета/альфа"):
+        rig.proc.start_calibration("focus", 20)
+
+
+def test_beta_above_the_filter_band_is_a_config_error() -> None:
+    with pytest.raises(ConfigError, match="band_high_hz"):
+        parse_config({"alpha": {"band_high_hz": 25.0}})
+    with pytest.raises(ConfigError, match="band_high_hz"):
+        parse_config({"alpha": {"beta_high_hz": 45.0}})
+
+
+# --- HardwareSource: запись файла на focus ---
+
+
+def test_hardware_source_saves_focus_result_and_keeps_baseline_time(tmp_path: Path) -> None:
+    raws = [FakeRawSensor("brainbit", "BB-1"), FakeRawSensor("callibri", "C-1")]
+    now = [10.0]
+    wall = [1_000_000.0]
+    config = BridgeConfig(devices={"eeg": DeviceRef(serial="BB-1"), "emg": DeviceRef(serial="C-1")})
+    store = FileCalibrationStore(tmp_path)
+
+    def start() -> HardwareSource:
+        source = HardwareSource(
+            "darts",
+            config,
+            FakeBackend(raws),
+            lambda: now[0],
+            threaded=False,
+            store=store,
+            wall_clock=lambda: wall[0],
+        )
+        source.start()
+        deadline = time.monotonic() + 3
+        while source.state("eeg") != "connected" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return source
+
+    source = start()
+
+    def run(step: CalibrationStep, mix: tuple[float, float]) -> None:
+        source.start_calibration("eeg", step, duration_s=10)
+        data = brain(11, *mix)
+        for i in range(0, len(data), BATCH):
+            now[0] += BATCH / FS
+            raws[0].emit_samples(data[i : i + BATCH].tolist())
+            source.step()
+
+    def saved() -> Stamped:
+        record = store.load()
+        assert record is not None
+        return record.signals["eeg"]
+
+    def task() -> float | None:
+        scale = saved().scale
+        assert isinstance(scale, EegScale) and scale.ratio is not None
+        return scale.ratio.task
+
+    run("baseline", REST)
+    measured_at = saved().at
+    assert task() is None and not source.is_focused("eeg")
+    wall[0] += 100
+    run("focus", TASK)
+    assert task() is not None and source.is_focused("eeg")
+    assert saved().at == measured_at  # срок годности считается от baseline
+    source.close()
+    source = start()  # перезапуск моста: двухфазная шкала восстановлена
+    assert source.is_focused("eeg") and source.is_calibrated("eeg")
+    assert not source.is_focused("emg")
+    wall[0] += 100
+    run("focus", REST)
+    status = source.calibration_status("eeg")
+    assert status is not None and status.status == "failed"
+    assert task() is None and not source.is_focused("eeg") and source.is_calibrated("eeg")
+    assert saved().at == measured_at
+    source.close()

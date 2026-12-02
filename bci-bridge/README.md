@@ -133,5 +133,5 @@ uv run neurotlon-bridge --scan
 
 ## Для игр
 
-Игры импортируют только `neurotlon_bridge.client.BridgeClient`: `latest(signal)`, `bursts()`, `strikes()`, `calibrate(signal, step)`, `reset()`, `close()`.
+Игры импортируют только `neurotlon_bridge.client.BridgeClient`: `latest(signal)`, `calibrated(signal)`, `focused(signal)`, `bursts()`, `strikes()`, `calibrate(signal, step)`, `reset()`, `close()`.
 Данные старше 500 мс приходят как `valid=False, reason="stale"`.

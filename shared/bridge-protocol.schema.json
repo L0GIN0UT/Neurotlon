@@ -73,6 +73,11 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/SignalName" }
+        },
+        "focused": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/SignalName" }
         }
       },
       "dependentSchemas": {
