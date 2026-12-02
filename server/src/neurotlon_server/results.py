@@ -1,7 +1,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -39,9 +39,12 @@ IssueCode = Literal[
     "no_pair_assigned",
     "not_opponents",
 ]
+# A receipt may also report a score of sets that differs from the pong settings.
+SETS_OFF_RULES = "sets_off_rules"
+WarningCode = IssueCode | Literal["sets_off_rules"]
 Reason = Literal["participant_refused", "health", "equipment", "no_show", "other"]
 DETAIL_FIELDS = ("components", "sets")
-SetPoints = Annotated[int, Field(ge=0, le=99)]
+SetPoints = Annotated[int, Field(ge=0, le=99, strict=True)]
 SetScore = Annotated[list[SetPoints], Field(min_length=2, max_length=2)]
 Sets = Annotated[list[SetScore], Field(min_length=1, max_length=9)]
 
@@ -49,7 +52,7 @@ Sets = Annotated[list[SetScore], Field(min_length=1, max_length=9)]
 class Components(BaseModel):
     """Football: points for the snake and for the goal (`ResultComponents`)."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     snake: int = Field(ge=0, le=SNAKE_MAX)
     goal: int = Field(ge=0, le=10)
@@ -97,7 +100,7 @@ class ReceiptResult(BaseModel):
 
 class ReceiptWarning(BaseModel):
     participant_code: str
-    code: IssueCode
+    code: WarningCode
 
 
 class ResultReceipt(BaseModel):
@@ -246,6 +249,22 @@ def points_over_limit(discipline: str, points: int | None, limit: int) -> str | 
     return f"points must not exceed {limit} for {discipline}"
 
 
+def sets_wins_problem(wins: int | None, sets: list[list[int]]) -> str | None:
+    """`wins` is 1 exactly when the own side took more sets, also with an unfinished opponent."""
+    won = sum(a > b for a, b in sets) > sum(b > a for a, b in sets)
+    return None if (wins == 1) == won else "wins do not match the sets"
+
+
+def sets_off_rules(sets: list[list[int]], rules: dict[str, Any], whole_match: bool) -> bool:
+    """The score does not fit the settings. Such results are kept: they may come from the
+    offline buffer, or be played before the settings changed."""
+    target, needed = rules["points_to_win"], rules["sets"] // 2 + 1
+    if len(sets) > rules["sets"] or any(max(s) != target or min(s) >= target for s in sets):
+        return True
+    taken = max(sum(a > b for a, b in sets), sum(b > a for a, b in sets))
+    return whole_match and taken != needed
+
+
 def _validate_entries(body: ResultSubmission) -> None:
     expected = 2 if body.discipline == "pong" else 1
     distinct = {e.participant_code for e in body.entries}
@@ -270,6 +289,9 @@ def _validate_entries(body: ResultSubmission) -> None:
     problem = entry_details_problem(
         body.discipline, [e.model_dump(exclude_none=True) for e in body.entries]
     )
+    for entry in body.entries:
+        if entry.sets is not None:
+            problem = problem or sets_wins_problem(entry.wins, entry.sets)
     if problem:
         raise ProblemError(422, "invalid_entries", "Invalid entries", problem)
 
@@ -337,6 +359,18 @@ def _audit_after(body: ResultSubmission, warnings: list[dict[str, str]]) -> dict
     }
 
 
+def _set_warnings(db: Session, body: ResultSubmission) -> list[dict[str, str]]:
+    discipline = db.get(Discipline, body.discipline)
+    assert discipline is not None
+    rules = effective_rules(discipline.code, discipline.rules)
+    whole = all(e.outcome == "completed" for e in body.entries)
+    return [
+        {"participant_code": e.participant_code, "code": SETS_OFF_RULES}
+        for e in body.entries
+        if e.sets is not None and sets_off_rules(e.sets, rules, whole)
+    ]
+
+
 def submit_result(
     db: Session, caller: Caller, body: ResultSubmission, now: datetime
 ) -> tuple[ResultReceipt, bool]:
@@ -393,6 +427,8 @@ def submit_result(
         first, second = people.values()
         if not are_opponents(db, first, second):  # a warning only: offline results are kept
             warnings.extend({"participant_code": code, "code": "not_opponents"} for code in people)
+    if body.discipline == "pong":
+        warnings.extend(_set_warnings(db, body))
     # Station results: the game counts points and the participant confirmed «Это я».
     # Volunteer results: pressing «Записать» is the confirmation (decisions 9, 19).
     status = "confirmed"

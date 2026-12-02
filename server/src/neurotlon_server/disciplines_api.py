@@ -18,7 +18,8 @@ Editor = Annotated[User, Depends(require_role("superuser", "admin"))]
 
 
 class DisciplinePatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Unknown keys are refused in the handler, which does not echo their names.
+    model_config = ConfigDict(extra="allow")
 
     game_duration_s: int | None = Field(default=None, ge=10, le=3600)
     physical_duration_s: int | None = Field(default=None, ge=10, le=3600)
@@ -57,6 +58,8 @@ def patch_discipline(code: str, body: DisciplinePatch, db: Db, user: Editor) -> 
     discipline = db.get(Discipline, code)
     if discipline is None:
         raise not_found("Discipline not found")
+    if body.model_extra:
+        raise ProblemError(422, "invalid_request", "Invalid request", "unknown field")
     changes = body.model_dump(exclude_none=True)
     if not changes:
         raise ProblemError(422, "invalid_request", "Invalid request", "Nothing to change")

@@ -1373,6 +1373,12 @@ components:
         - no_pair_assigned
         - not_opponents
 
+    WarningCode:
+      description: Проблема, найденная при приёме результата; результат при этом принят.
+      oneOf:
+        - $ref: "#/components/schemas/IssueCode"
+        - const: sets_off_rules
+
     Eligibility:
       type: object
       required: [code, team, issues, has_photo, photo_version]
@@ -1493,7 +1499,9 @@ components:
             Только понг, необязательно: по сетам `[свои очки, очки соперника]`.
             `wins` по-прежнему 0 или 1 (победитель матча). `points` равен сумме своих
             очков по сетам; у двух завершивших `sets` зеркальны, `wins: 1` у выигравшего
-            больше сетов.
+            больше сетов. Сервер требует соответствия `wins` сетам и у единственного
+            доигравшего. Сеты не по настройкам понга (лишние, не до `points_to_win`,
+            незаконченный матч) принимаются с предупреждением `sets_off_rules`.
         reason:
           $ref: "#/components/schemas/NotCompletedReason"
         comment:
@@ -1574,7 +1582,7 @@ components:
               participant_code:
                 $ref: "#/components/schemas/ParticipantCode"
               code:
-                $ref: "#/components/schemas/IssueCode"
+                $ref: "#/components/schemas/WarningCode"
 
     CorrectionStatus:
       type: string
@@ -1790,6 +1798,7 @@ components:
         - finished_at
         - version
         - voided
+        - warnings
       additionalProperties: false
       properties:
         id:
@@ -1832,6 +1841,11 @@ components:
           minimum: 1
         voided:
           type: boolean
+        warnings:
+          type: array
+          description: Предупреждения этого участника из квитанции приёма.
+          items:
+            $ref: "#/components/schemas/WarningCode"
 
     StoredResultPage:
       type: object

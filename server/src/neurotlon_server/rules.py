@@ -60,9 +60,17 @@ def merge_rules(code: str, stored: dict[str, Any] | None, patch: dict[str, Any])
         merged = {**effective_rules(code, stored), **patch}
         return RULE_MODELS[code].model_validate(merged).model_dump()
     except (ValidationError, ValueError) as exc:
-        # the input values are not echoed back, only the names of the offending fields
+        # nothing submitted is echoed back: only names of known fields
         fields = (
-            ", ".join(sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]}))
+            ", ".join(
+                sorted(
+                    {
+                        "unknown field" if e["type"] == "extra_forbidden" else str(e["loc"][0])
+                        for e in exc.errors()
+                        if e["loc"]
+                    }
+                )
+            )
             if isinstance(exc, ValidationError)
             else "rules"
         )

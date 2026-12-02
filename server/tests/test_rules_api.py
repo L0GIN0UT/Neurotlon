@@ -593,3 +593,133 @@ def test_stored_results_match_openapi(
         validate("StoredResult", item)
     for body in (football_body(), sets_body()):
         validate("ResultSubmission", body)
+
+
+# --- review follow-ups ----------------------------------------------------------------------
+
+
+def walkover_body(wins: int | None, sets: list[list[int]]) -> dict[str, Any]:
+    body = pong_body()
+    first: dict[str, Any] = {"participant_code": "NT03", "outcome": "completed", "sets": sets}
+    first["points"] = sum(own for own, _ in sets)
+    if wins is not None:
+        first["wins"] = wins
+    body["entries"] = [
+        first,
+        {"participant_code": "NT04", "outcome": "not_completed", "reason": "health"},
+    ]
+    return body
+
+
+@pytest.mark.parametrize(
+    ("wins", "sets", "status"),
+    [
+        (1, [[5, 2]], 201),
+        (0, [[2, 5]], 201),
+        (None, [[2, 5]], 201),
+        (1, [[2, 5]], 422),
+        (0, [[5, 2]], 422),
+        (None, [[5, 2]], 422),
+        (1, [[5, 2], [2, 5]], 422),
+    ],
+)
+def test_single_entry_with_sets_has_matching_wins(
+    client: TestClient, stations: Stations, wins: int | None, sets: list[list[int]], status: int
+) -> None:
+    assert post(client, stations, walkover_body(wins, sets)).status_code == status
+
+
+def test_wins_alone_cannot_contradict_the_sets_of_a_walkover(
+    app: FastAPI, client: TestClient, db: Session, stations: Stations
+) -> None:
+    post(client, stations, walkover_body(1, [[5, 2]]))
+    admin = admin_client(app, db)
+    url = f"{API}/results/{rows(db)[0].id}"
+    assert admin.patch(url, json={"wins": 0, "change_reason": "r"}).status_code == 422
+    assert admin.patch(url, json={"comment": "ok", "change_reason": "r"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"components": {"snake": True, "goal": 2}, "points": 3},
+        {"components": {"snake": 4, "goal": "2"}},
+        {"components": {"snake": 4.0, "goal": 2}},
+    ],
+)
+def test_components_are_strict_integers(
+    app: FastAPI, client: TestClient, db: Session, stations: Stations, change: dict[str, Any]
+) -> None:
+    assert post(client, stations, football_body(**change)).json()["code"] == "invalid_request"
+    post(client, stations, football_body())
+    url = f"{API}/results/{rows(db)[0].id}"
+    patch = {"components": change["components"], "change_reason": "r"}
+    assert admin_client(app, db).patch(url, json=patch).json()["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("bad", [True, "5", 5.0])
+def test_set_points_are_strict_integers(
+    app: FastAPI, client: TestClient, db: Session, stations: Stations, bad: object
+) -> None:
+    body = sets_body()
+    body["entries"][0]["sets"][0][0] = bad
+    assert post(client, stations, body).json()["code"] == "invalid_request"
+    post(client, stations, sets_body())
+    url = f"{API}/results/{rows(db)[0].id}"
+    patch = {"sets": [[bad, 3]], "change_reason": "r"}
+    assert admin_client(app, db).patch(url, json=patch).json()["code"] == "invalid_request"
+
+
+def match_body(sets: list[list[int]]) -> dict[str, Any]:
+    body = pong_body()
+    mirrored = [[b, a] for a, b in sets]
+    won = sum(a > b for a, b in sets) > sum(b > a for a, b in sets)
+    for entry, own, wins in zip(body["entries"], (sets, mirrored), (won, not won), strict=True):
+        entry.update(points=sum(a for a, _ in own), wins=int(wins), sets=own)
+    return body
+
+
+@pytest.mark.parametrize(
+    ("rules", "sets", "off"),
+    [
+        ({}, [[5, 3]], False),
+        ({"points_to_win": 7, "sets": 3}, [[7, 3], [7, 6]], False),
+        ({}, [[5, 3], [5, 1], [5, 0]], True),  # more sets than configured
+        ({}, [[4, 3]], True),  # the winner of the set is short of the points
+        ({}, [[11, 7]], True),
+        ({}, [[5, 5], [5, 1], [5, 0]], True),
+        ({"sets": 3}, [[5, 3]], True),  # the match stopped before the majority
+    ],
+)
+def test_sets_off_the_settings_are_kept_with_a_warning(
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    stations: Stations,
+    rules: dict[str, int],
+    sets: list[list[int]],
+    off: bool,
+) -> None:
+    admin = admin_client(app, db)
+    if rules:
+        assert admin.patch(f"{API}/disciplines/pong", json={"rules": rules}).status_code == 200
+    response = post(client, stations, match_body(sets))
+    assert response.status_code == 201, response.text
+    validate("ResultReceipt", response.json())
+    flagged = {w["participant_code"] for w in response.json()["warnings"]}
+    assert flagged == ({"NT03", "NT04"} if off else set())
+    assert post(client, stations, match_body(sets)).json() == response.json()
+    for item in admin.get(f"{API}/results").json()["items"]:
+        validate("StoredResult", item)
+        assert item["warnings"] == (["sets_off_rules"] if off else [])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"secret_key": 1}, {"rules": {"secret_key": 1}}, {"win_points": 1, "secret_key": 1}],
+)
+def test_unknown_setting_is_not_echoed(app: FastAPI, db: Session, body: dict[str, Any]) -> None:
+    response = admin_client(app, db).patch(f"{API}/disciplines/pong", json=body)
+    assert (response.status_code, response.json()["code"]) == (422, "invalid_request")
+    assert "unknown field" in response.text
+    assert "secret_key" not in response.text

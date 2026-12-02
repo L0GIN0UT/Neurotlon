@@ -16,6 +16,7 @@ from neurotlon_server.errors import ProblemError, conflict, not_found
 from neurotlon_server.models import (
     CorrectionRequest,
     Discipline,
+    GameSession,
     Participant,
     SectionResult,
     User,
@@ -29,6 +30,7 @@ from neurotlon_server.results import (
     Sets,
     goal_over_limit,
     points_over_limit,
+    sets_wins_problem,
 )
 from neurotlon_server.scoring import COUNTED_STATUSES
 
@@ -59,6 +61,8 @@ class ResultOut(BaseModel):
     finished_at: datetime
     version: int
     voided: bool
+    # Found when the result was received (the same codes as in the receipt).
+    warnings: list[str]
 
 
 class ResultPage(BaseModel):
@@ -81,8 +85,10 @@ class ResultPatch(BaseModel):
     ]
 
 
-def _out(row: SectionResult, code: str) -> ResultOut:
+def _out(row: SectionResult, code: str, session: GameSession | None) -> ResultOut:
+    found = (session.warnings or []) if session else []
     return ResultOut(
+        warnings=[w["code"] for w in found if w["participant_code"] == code],
         id=row.id,
         session_id=row.session_id,
         participant_code=code,
@@ -168,6 +174,10 @@ def _apply(db: Db, row: SectionResult, patch: ResultPatch) -> dict[str, Any]:
         raise _invalid("not_completed needs reason and no points, wins or details")
     if row.discipline != "pong" and new["wins"] is not None:
         raise _invalid("wins are only for pong")
+    if outcome == "completed" and new["sets"] is not None and row.discipline == "pong":
+        mismatch = sets_wins_problem(new["wins"], new["sets"])
+        if mismatch:
+            raise _invalid(mismatch)
     entry = {"participant_code": "player", **{k: v for k, v in new.items() if v is not None}}
     # one entry only: the match of two players is checked in `_pong_siblings`
     problem = entry_details_problem(row.discipline, [entry])
@@ -275,8 +285,14 @@ def list_results(
     if session_id:
         query = query.where(SectionResult.session_id == session_id)
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
-    rows = db.execute(query.limit(limit).offset(offset))
-    return ResultPage(total=total, items=[_out(row, code) for row, code in rows])
+    rows = db.execute(query.limit(limit).offset(offset)).all()
+    ids = {row.session_id for row, _ in rows}
+    sessions = {
+        s.session_id: s
+        for s in db.scalars(select(GameSession).where(GameSession.session_id.in_(ids)))
+    }
+    items = [_out(row, code, sessions.get(row.session_id)) for row, code in rows]
+    return ResultPage(total=total, items=items)
 
 
 class LockRequest(BaseModel):
@@ -432,4 +448,4 @@ def patch_result(result_id: int, body: ResultPatch, db: Db, user: Staff) -> Resu
     )
     db.commit()
     db.refresh(row)
-    return _out(row, code)
+    return _out(row, code, db.get(GameSession, row.session_id))
