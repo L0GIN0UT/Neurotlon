@@ -69,6 +69,7 @@ class ResultOut(BaseModel):
     awaiting_technical_win: bool  # wins=1 without a finished opponent: not counted yet
     # Found when the result was received (the same codes as in the receipt).
     warnings: list[str]
+    eeg_scale: str | None  # "alpha": the simplified EEG scale; admin pages only
 
 
 class ResultPage(BaseModel):
@@ -137,6 +138,7 @@ def _out(row: SectionResult, code: str, session: GameSession | None, finished: b
         version=row.version,
         voided=row.voided_at is not None,
         technical_win=row.technical is not None,
+        eeg_scale=row.eeg_scale,
         match_finished=finished,
         awaiting_technical_win=(
             row.discipline == "pong"

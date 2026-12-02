@@ -47,6 +47,8 @@ SETS_OFF_RULES = "sets_off_rules"
 WarningCode = IssueCode | Literal["sets_off_rules"]
 Reason = Literal["participant_refused", "health", "equipment", "no_show", "other"]
 DETAIL_FIELDS = ("components", "sets")
+# optional fields added after the first release: absent ones stay out of the hash and the audit
+OPTIONAL_FIELDS = (*DETAIL_FIELDS, "eeg_scale")
 SetPoints = Annotated[int, Field(ge=0, le=99, strict=True)]
 SetScore = Annotated[list[SetPoints], Field(min_length=2, max_length=2)]
 Sets = Annotated[list[SetScore], Field(min_length=1, max_length=9)]
@@ -72,6 +74,8 @@ class ResultEntry(BaseModel):
     sets: Sets | None = None
     reason: Reason | None = None
     comment: str | None = Field(default=None, max_length=200)
+    # The game ran on the simplified EEG scale (rest only). Shown to admins, never published.
+    eeg_scale: Literal["alpha"] | None = None
 
     @model_validator(mode="after")
     def _fields_match_outcome(self) -> Self:
@@ -122,9 +126,9 @@ def payload_hash(body: ResultSubmission) -> str:
     data = body.model_dump(mode="json", exclude={"finished_at"})
     data["finished_at"] = body.finished_at.astimezone(UTC).isoformat()
     data["entries"] = sorted(data["entries"], key=lambda e: e["participant_code"])
-    # Absent details stay out of the hash: sessions stored before them must still replay.
+    # Absent optional fields stay out of the hash: sessions stored before them must still replay.
     for entry in data["entries"]:
-        for name in DETAIL_FIELDS:
+        for name in OPTIONAL_FIELDS:
             if entry[name] is None:
                 del entry[name]
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -306,6 +310,11 @@ def _validate_entries(body: ResultSubmission) -> None:
         raise ProblemError(
             422, "invalid_entries", "Invalid entries", "Wins do not match the discipline rules"
         )
+    simplified = any(e.eeg_scale for e in body.entries)
+    if simplified and (body.discipline, body.section) != ("darts", "bci"):
+        raise ProblemError(
+            422, "invalid_entries", "Invalid entries", "eeg_scale is only for darts bci"
+        )
     problem = entry_details_problem(
         body.discipline, [e.model_dump(exclude_none=True) for e in body.entries]
     )
@@ -367,7 +376,7 @@ def _audit_after(body: ResultSubmission, warnings: list[dict[str, str]]) -> dict
                 "outcome": e.outcome,
                 "points": e.points,
                 "wins": e.wins,
-                **e.model_dump(include=set(DETAIL_FIELDS), exclude_none=True),
+                **e.model_dump(include=set(OPTIONAL_FIELDS), exclude_none=True),
                 "reason": e.reason,
             }
             for e in body.entries
@@ -466,6 +475,7 @@ def submit_result(
                 sets=entry.sets,
                 reason=entry.reason,
                 comment=entry.comment,
+                eeg_scale=entry.eeg_scale,
                 status=status,
                 source=caller.kind,
                 station_id=caller.station_id,

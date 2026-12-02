@@ -154,6 +154,32 @@ def test_parse_hello_tolerates_old_and_odd_bridges() -> None:
     ).features == ("burst",)
 
 
+def test_failure_remembers_whether_the_attempt_was_running(
+    bridge: FakeBridge, link: SocketBridgeLink
+) -> None:
+    bridge.send(HELLO)
+    assert wait_for(lambda: link.view().link == "live")
+
+    def say(status: str) -> None:
+        bridge.send(line(type="calibration", signal="eeg", step="focus", status=status))
+        assert wait_for(
+            lambda: (
+                (found := link.view().progress.get("eeg")) is not None and found.status == status
+            )
+        )
+
+    assert link.calibrate("eeg", "focus")
+    say("failed")  # отказ сразу
+    assert not link.view().progress["eeg"].ran
+    assert link.calibrate("eeg", "focus")
+    say("running")
+    say("failed")
+    assert link.view().progress["eeg"].ran
+    assert link.calibrate("eeg", "focus")  # новая попытка начинает заново
+    say("failed")
+    assert not link.view().progress["eeg"].ran
+
+
 def test_parse_progress_defaults_and_clamps() -> None:
     parsed = parse_progress({"signal": "emg", "step": "cycle", "status": "done"})
     assert parsed is not None and parsed[1].progress == 1.0

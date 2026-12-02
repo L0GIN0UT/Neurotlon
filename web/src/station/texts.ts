@@ -223,6 +223,13 @@ export const CALIB = {
   statusRunning: 'Идёт',
   statusDone: 'Готово',
   statusFailed: 'Не удалось',
+  statusSkipped: 'Пропущен',
+  simplify: 'Играть по упрощённой шкале',
+  simplifyTitle: 'Играть по упрощённой шкале?',
+  simplifyLead:
+    'Задачу на сосредоточение пропустим: сигнал ЭЭГ будет считаться по покою. Игра и очки как обычно. У следующего участника калибровка снова полная.',
+  simplifyConfirm: 'Да, разрешить',
+  simplifyCancel: 'Отмена',
   failedDefault: 'Шаг не пройден',
   failedTitle: 'Калибровка не удалась',
   retry: 'Повторить',

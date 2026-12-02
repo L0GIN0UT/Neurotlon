@@ -30,6 +30,13 @@ describe('баллы участника', () => {
     expect(scoreCell(index, 'NT01', 'football', 'bci', 8).text).toBe('4 из 8')
   })
 
+  test('упрощённая шкала ЭЭГ помечена в ячейке и подсказке', () => {
+    const cell = scoreCell(indexResults([result({ eeg_scale: 'alpha' })]), 'NT01', 'darts', 'bci', 10)
+    expect(cell.text).toBe('7 из 10 · упрощ.')
+    expect(cell.title).toBe('ЭЭГ: упрощённая шкала')
+    expect(cell.note).toBe('ЭЭГ: упрощённая шкала')
+  })
+
   test('без известного лимита показывает только баллы', () => {
     const index = indexResults([result({})])
     expect(scoreCell(index, 'NT01', 'darts', 'bci', undefined).text).toBe('7')

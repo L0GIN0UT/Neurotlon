@@ -104,6 +104,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
             "steps": [],
             "current": None,
             "ready": False,
+            "can_simplify": False,
         }
     link = screen.link
     return {
@@ -118,6 +119,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
         "steps": [_step_view(step) for step in screen.run.steps],
         "current": screen.run.current,
         "ready": screen.run.ready,
+        "can_simplify": screen.run.can_simplify,
     }
 
 

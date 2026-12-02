@@ -18,7 +18,7 @@ import socket
 import threading
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,7 @@ class StepProgress:
     segment: int | None = None
     phase: str | None = None
     phase_left_s: float | None = None
+    ran: bool = False  # в этой попытке мост присылал `running`: шаг действительно шёл
 
 
 @dataclass(frozen=True)
@@ -189,6 +190,12 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
         phase if isinstance(phase, str) else None,
         _number(data.get("phase_left_s")),
     )
+
+
+def follow_progress(previous: StepProgress | None, progress: StepProgress) -> StepProgress:
+    """Новое сообщение шага с памятью о прежних: `calibrate` стирает `previous`."""
+    ran_before = previous is not None and previous.step == progress.step and previous.ran
+    return replace(progress, ran=progress.status == "running" or ran_before)
 
 
 def parse_sample(data: dict[str, Any], seq: int) -> SampleRecord | None:
@@ -411,7 +418,7 @@ class SocketBridgeLink:
                 pass
 
     def _apply_progress(self, signal: str, progress: StepProgress) -> None:
-        self._progress[signal] = progress
+        self._progress[signal] = follow_progress(self._progress.get(signal), progress)
         if progress.step == STEP_FOCUS:  # неудача `focus` не стирает результат `baseline`
             if progress.status == "done":
                 self._focused.add(signal)

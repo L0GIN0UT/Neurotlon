@@ -55,6 +55,7 @@ PLAIN_ACTIONS = frozenset(
         "export_rejected",
         "calibration_continue",
         "calibration_restart",
+        "calibration_simplified",
         "dismiss_warnings",
     }
 )

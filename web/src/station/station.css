@@ -2337,6 +2337,20 @@ body:has(.station) {
   justify-content: center;
 }
 
+.calib-fail[role='alertdialog']:focus {
+  outline: none;
+}
+
+/* вопрос, а не сбой: рамка без красного */
+.calib-fail .calib-question {
+  border-color: var(--warn);
+}
+
+.ring-skipped {
+  border: 3px dashed var(--warn);
+  border-radius: 50%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .big-digit {
     animation: none;
