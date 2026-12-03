@@ -267,7 +267,7 @@ def test_uncalibrated_test_can_be_turned_off() -> None:
 
 
 PLANS: list[tuple[str, tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ...]]] = [
-    ("darts", ("eeg", "emg"), (("cycle", ("emg",)), ("baseline", ("eeg",)), ("focus", ("eeg",)))),
+    ("darts", ("eeg", "emg"), (("cycle", ("emg",)), ("blocks", ("eeg",)))),
     ("football", ("emg_left", "emg_right"), (("cycle", ("emg_left",)), ("cycle", ("emg_right",)))),
     ("football", ("emg",), (("cycle", ("emg",)),)),
     ("pong", ("emg_left", "emg_right"), (("cycle", ("emg_left", "emg_right")),)),
