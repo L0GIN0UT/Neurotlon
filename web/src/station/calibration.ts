@@ -8,7 +8,7 @@ export type CalibratingState = Extract<StateView, { kind: 'calibrating' }>
 export const WINDOW_MS = 10_000
 /** Сколько мс после последнего кадра линия «едет» сама, пока не пришёл следующий (кадр раз в 100 мс). */
 export const EXTRAPOLATE_MS = 250
-/** Длительность взгляда на точку, с: если лаунчер не прислал остаток. */
+/** Длительность шага ЭЭГ (покой и задача), с: для подсказок и если лаунчер не прислал остаток. */
 export const BASELINE_S = 20
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
@@ -121,7 +121,7 @@ export function stepNumber(state: CalibratingState, step: CalibrationStepView): 
 export function nextTaskHint(state: CalibratingState, step: CalibrationStepView): string | null {
   if (step.step !== 'baseline') return null
   const coming = state.steps.some((s) => s.step === 'focus' && !isPassed(s))
-  return coming ? t.CALIB.focus[eegTask(state)].next : null
+  return coming ? t.CALIB.focus[eegTask(state)].next(BASELINE_S) : null
 }
 
 /** Шаги, где участник смотрит и не двигается (оба шага ЭЭГ). */

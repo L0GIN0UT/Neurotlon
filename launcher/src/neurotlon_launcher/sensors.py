@@ -234,6 +234,8 @@ class BridgeProcess:
         self._wait = sleep or self._stop.wait
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
+        self._stopping: subprocess.Popen[str] | None = None  # кого попросили выйти
+        self._asked_at = 0.0
         self._error: str | None = None
         self._thread: threading.Thread | None = None
 
@@ -249,12 +251,21 @@ class BridgeProcess:
         )
         self._thread.start()
 
-    def stop(self) -> None:
+    def request_stop(self) -> None:
+        """Попросить мост отпустить датчики, не дожидаясь: ждёт `stop()`."""
         self._stop.set()
         with self._lock:
             proc = self._proc
-        if proc is not None and proc.poll() is None:
-            self._shutdown(proc)
+            if self._stopping is not None or proc is None or proc.poll() is not None:
+                return
+            self._stopping, self._asked_at = proc, time.monotonic()
+        self._close_input(proc)
+
+    def stop(self) -> None:
+        self.request_stop()
+        if self._stopping is not None:
+            self._await_exit(self._stopping)
+            self._stopping = None
         if self._thread is not None:
             self._thread.join(timeout=5)
 
@@ -266,14 +277,12 @@ class BridgeProcess:
             except (OSError, ValueError):
                 log.debug("bridge stdin already closed")
 
-    def _shutdown(self, proc: subprocess.Popen[str]) -> None:
-        """Попросить мост отпустить датчики; не вышел вовремя — завершить принудительно."""
-        started = time.monotonic()
-        self._close_input(proc)
+    def _await_exit(self, proc: subprocess.Popen[str]) -> None:
+        """Дождаться выхода по просьбе; не вышел за срок от просьбы — завершить принудительно."""
         try:
-            proc.wait(timeout=STOP_WAIT_S)
+            proc.wait(timeout=max(0.0, STOP_WAIT_S - (time.monotonic() - self._asked_at)))
         except subprocess.TimeoutExpired:
-            waited = time.monotonic() - started
+            waited = time.monotonic() - self._asked_at
             log.warning("мост не остановился за %.1f с, завершаем принудительно", waited)
             proc.kill()
             try:
@@ -281,7 +290,7 @@ class BridgeProcess:
             except subprocess.TimeoutExpired:
                 log.error("мост не завершается")
         else:
-            log.info("мост остановился сам за %.1f с", time.monotonic() - started)
+            log.info("мост остановился сам за %.1f с", time.monotonic() - self._asked_at)
 
     def _supervise(self) -> None:
         failures = 0

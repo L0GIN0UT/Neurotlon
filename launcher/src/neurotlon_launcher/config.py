@@ -56,6 +56,7 @@ class LauncherConfig:
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: что делает участник в фазе `focus`
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
+    retired_eeg_method: bool = False  # в файле прежний метод `emotions`: сказать в журнале
 
     def read_token(self) -> str:
         try:
@@ -92,12 +93,17 @@ def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
     return value
 
 
-def _check_eeg_method(value: object) -> None:
-    """Метод ЭЭГ на стенде один. Прежний выбор `emotions` в сохранённом файле не ошибка."""
-    if value == RETIRED_EEG_METHOD:
-        log.info('[bridge] eeg_method = "emotions" не используется: мост запускается с alpha')
-    elif value != EEG_METHOD:
+def _check_eeg_method(value: object) -> bool:
+    """Метод ЭЭГ на стенде один. Прежний выбор `emotions` в файле не ошибка: вернёт `True`."""
+    if value not in (EEG_METHOD, RETIRED_EEG_METHOD):
         raise ConfigError(f'в [bridge] eeg_method — только "{EEG_METHOD}"')
+    return value == RETIRED_EEG_METHOD
+
+
+def log_replaced_settings(config: LauncherConfig) -> None:
+    """Сказать, что из файла настроек заменено. Звать, когда журнал уже настроен."""
+    if config.retired_eeg_method:
+        log.info('[bridge] eeg_method = "emotions" не используется: мост запускается с alpha')
 
 
 def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
@@ -136,7 +142,7 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     mode = bridge.get("mode", "external")
     if mode not in ("external", "hardware", "emulate"):
         raise ConfigError("в [bridge] mode — external, hardware или emulate")
-    _check_eeg_method(bridge.get("eeg_method", EEG_METHOD))
+    retired = _check_eeg_method(bridge.get("eeg_method", EEG_METHOD))
     camera = data.get("camera_index", 0)
     if not isinstance(camera, int) or isinstance(camera, bool) or camera < 0:
         raise ConfigError("camera_index должен быть целым числом, не меньше 0")
@@ -189,4 +195,5 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         fallback_duration_s=fallback,
         eeg_task=eeg_task,
         single_sensor=single,
+        retired_eeg_method=retired,
     )

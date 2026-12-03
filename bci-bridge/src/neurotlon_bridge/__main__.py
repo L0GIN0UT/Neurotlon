@@ -32,6 +32,8 @@ from .source import EEG_METHODS, PROFILES, EegMethod, resolve_signals
 EXIT_OK = 0
 EXIT_CONFIG = 2
 EXIT_DEVICES = 3
+EXIT_SERVER = 4  # сервер моста упал: лаунчер запустит мост заново
+SERVER_CHECK_S = 0.2
 SCAN_SECONDS = 15.0  # BLE находит датчики не сразу: 10 секунд бывало мало
 SCAN_JSON_MARK = "NEUROTLON_SCAN_JSON="
 
@@ -212,22 +214,42 @@ def _own_stdin() -> TextIO | None:
     return os.fdopen(pipe, encoding="utf-8", errors="replace")
 
 
-def _serve_headless(server: BridgeServer, args: argparse.Namespace, stdin: TextIO | None) -> None:
-    """Без окна: до Ctrl+C, а с `--stop-on-stdin-eof` ещё и до закрытия stdin."""
+def _serve_headless(server: BridgeServer, args: argparse.Namespace, stdin: TextIO | None) -> int:
+    """Без окна: до Ctrl+C, а с `--stop-on-stdin-eof` ещё и до закрытия stdin. Код выхода."""
     channel = (stdin or _own_stdin()) if args.stop_on_stdin_eof else None
     with contextlib.suppress(KeyboardInterrupt):
         if channel is None:
             asyncio.run(server.serve_forever())
-            return
+            return EXIT_OK
         thread = BridgeThread(server)
         thread.start()
+        try:
+            return _wait_for_eof(channel, thread)
+        finally:
+            thread.stop()
+    return EXIT_OK
+
+
+def _wait_for_eof(channel: TextIO, server: BridgeThread) -> int:
+    """Ждать конца канала, присматривая за потоком сервера: без него мост бесполезен."""
+    ended = threading.Event()
+
+    def read() -> None:
         try:
             with contextlib.suppress(OSError, ValueError):
                 while channel.readline():
                     pass  # команд по этому каналу нет: важен только его конец
-            logging.getLogger(__name__).info("stdin закрыт: останавливаемся")
         finally:
-            thread.stop()
+            ended.set()
+
+    threading.Thread(target=read, name="stdin-eof", daemon=True).start()
+    log = logging.getLogger(__name__)
+    while not ended.wait(SERVER_CHECK_S):
+        if not server.alive:
+            log.error("сервер моста остановился сам: %s", server.error)
+            return EXIT_SERVER
+    log.info("stdin закрыт: останавливаемся")
+    return EXIT_OK
 
 
 def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
@@ -238,8 +260,7 @@ def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
 
         ScriptedInput(source, args.profile).start()
     if args.headless:
-        _serve_headless(server, args, None)
-        return EXIT_OK
+        return _serve_headless(server, args, None)
     from .window import run_window
 
     thread = BridgeThread(server)
@@ -299,9 +320,10 @@ def _hardware(
         return EXIT_DEVICES
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
     source.start()
+    code = EXIT_OK
     try:
         if args.headless:
-            _serve_headless(server, args, stdin)
+            code = _serve_headless(server, args, stdin)
         else:
             from .window import run_window
 
@@ -315,7 +337,7 @@ def _hardware(
         started = time.monotonic()
         source.close()
         logging.getLogger(__name__).info("датчики отпущены за %.1f с", time.monotonic() - started)
-    return EXIT_OK
+    return code
 
 
 if __name__ == "__main__":

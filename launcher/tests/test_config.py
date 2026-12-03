@@ -29,16 +29,12 @@ def test_parse_defaults_and_relative_paths(tmp_path: Path) -> None:
     assert (config.bridge_host, config.bridge_port, config.camera_index) == ("127.0.0.1", 8765, 0)
 
 
-def test_a_saved_emotions_method_is_replaced_with_alpha_and_logged(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_saved_emotions_method_is_replaced_with_alpha_and_reported(tmp_path: Path) -> None:
     for bridge in ({}, {"eeg_method": "alpha"}):
-        parse_config({**VALID, "bridge": bridge}, tmp_path)
-    assert "emotions" not in caplog.text
-    with caplog.at_level(logging.INFO):
-        config = parse_config({**VALID, "bridge": {"eeg_method": "emotions"}}, tmp_path)
+        assert not parse_config({**VALID, "bridge": bridge}, tmp_path).retired_eeg_method
+    config = parse_config({**VALID, "bridge": {"eeg_method": "emotions"}}, tmp_path)
+    assert config.retired_eeg_method  # в журнал пишет тот, кто его уже настроил
     assert not hasattr(config, "eeg_method")  # выбора больше нет
-    assert 'eeg_method = "emotions" не используется' in caplog.text
     for bad in ("fft", "", 3):
         with pytest.raises(ConfigError, match="eeg_method"):
             parse_config({**VALID, "bridge": {"eeg_method": bad}}, tmp_path)

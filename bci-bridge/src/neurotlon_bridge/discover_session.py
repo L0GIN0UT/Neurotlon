@@ -138,6 +138,7 @@ class DiscoverySession:
         with self._queued_lock:
             self._queued.clear()  # ожидающие подключения не начинать
         self._jobs.put(None)
+        self._service.release_connected()  # подключённые не ждут чужого подключения
         if self._worker is not None:
             self._worker.join(JOIN_S)
         self._service.close(max(CLOSE_MIN_S, left()))

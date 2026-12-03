@@ -3,8 +3,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CalibrationScreen } from './CalibrationScreen.tsx'
 import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
+import { BASELINE_S } from './calibration.ts'
 import type { CalibratingState } from './calibration.ts'
 import { SetupScreen } from './SetupScreen.tsx'
+import * as t from './texts.ts'
 import type { CalibrationStepView, SensorEntry, StateView } from './types.ts'
 
 type SetupState = Extract<StateView, { kind: 'setup' }>
@@ -190,5 +192,12 @@ describe('calibration steps are named', () => {
       'football',
     )
     expect(number()).toBe('Шаг 1 из 2 · Датчик 1 (влево)')
+  })
+})
+
+describe('the announced task length', () => {
+  it('comes from the one constant of the EEG step', () => {
+    expect(t.CALIB.focus.count.next(7)).toBe('Дальше: счёт в уме, 7 с')
+    expect(t.CALIB.focus.gaze.next(BASELINE_S)).toBe('Дальше: прицеливание взглядом, 20 с')
   })
 })
