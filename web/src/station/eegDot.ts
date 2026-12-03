@@ -5,15 +5,38 @@
 export const BLOCK_S = 15
 export const BLOCKS_TOTAL = 4
 
-/** Радиус круга вокруг центра, внутри которого движется точка. */
-export const AREA_RADIUS = 0.15
-/** Наибольшая скорость точки, высот окна в секунду. */
-export const MAX_SPEED = 0.16
-/** Частоты двух синусов по каждой оси, Гц: несоизмеримы, путь не повторяется за блок. */
-export const MOTION_HZ = { x: [0.0831, 0.1733], y: [0.1307, 0.0971] } as const
+export const DOT_SPEEDS = ['calm', 'fast', 'very_fast'] as const
+/** Настройка стенда «Скорость точки»: те же значения в `config.py` лаунчера (сверяется его тестом). */
+export type DotSpeed = (typeof DOT_SPEEDS)[number]
+export const DEFAULT_DOT_SPEED: DotSpeed = 'fast'
+
+/** Наибольший радиус круга движения: дальше точка наезжает на тексты. Под него размечен экран. */
+export const MAX_AREA_RADIUS = 0.18
+
+export interface DotMotion {
+  /** Радиус круга вокруг центра, внутри которого движется точка. */
+  radius: number
+  /** Предел скорости точки, высот окна в секунду. */
+  maxSpeed: number
+  /** Во сколько раз частоты траектории выше исходных: чем выше, тем чаще смены направления. */
+  rate: number
+  /** Плавный старт из центра, с. */
+  rampS: number
+}
+
+export const DOT_MOTIONS: Record<DotSpeed, DotMotion> = {
+  calm: { radius: 0.15, maxSpeed: 0.16, rate: 1, rampS: 3 },
+  fast: { radius: MAX_AREA_RADIUS, maxSpeed: 0.32, rate: 1.7, rampS: 1 },
+  very_fast: { radius: MAX_AREA_RADIUS, maxSpeed: 0.48, rate: 2.55, rampS: 1 },
+}
+
+/** Значение из снимка ядра; незнакомое или отсутствующее: скорость по умолчанию. */
+export const dotMotion = (value: string | undefined): DotSpeed =>
+  DOT_SPEEDS.find((speed) => speed === value) ?? DEFAULT_DOT_SPEED
+
+/** Исходные частоты двух синусов по каждой оси, Гц: несоизмеримы, путь не повторяется за блок. */
+const BASE_HZ = { x: [0.0831, 0.1733], y: [0.1307, 0.0971] } as const
 const WEIGHTS = [0.65, 0.35] as const
-/** Плавный старт из центра, с. */
-const RAMP_S = 3
 
 const wave = (hz: readonly [number, number], t: number): number =>
   WEIGHTS[0] * Math.sin(2 * Math.PI * hz[0] * t) + WEIGHTS[1] * Math.sin(2 * Math.PI * hz[1] * t)
@@ -24,11 +47,12 @@ const ease = (x: number): number => {
 }
 
 /** Смещение точки от центра через `t` секунд после начала задачи. */
-export function dotPosition(t: number): { x: number; y: number } {
+export function dotPosition(t: number, speed: DotSpeed = DEFAULT_DOT_SPEED): { x: number; y: number } {
   if (t <= 0) return { x: 0, y: 0 }
-  const x = wave(MOTION_HZ.x, t)
-  const y = wave(MOTION_HZ.y, t)
-  const scale = AREA_RADIUS * ease(t / RAMP_S)
+  const { radius, rate, rampS } = DOT_MOTIONS[speed]
+  const x = wave(BASE_HZ.x, t * rate)
+  const y = wave(BASE_HZ.y, t * rate)
+  const scale = radius * ease(t / rampS)
   // квадрат [-1, 1] гладко переносится в круг: точка не выходит за радиус и не упирается в край
   return { x: scale * x * Math.sqrt(1 - (y * y) / 2), y: scale * y * Math.sqrt(1 - (x * x) / 2) }
 }

@@ -8,7 +8,7 @@ import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from neurotlon_contracts.eeg_blocks import EegTask
 
@@ -20,6 +20,9 @@ DEFAULT_BRIDGE_PORT = 8765
 RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
 EEG_TASKS: tuple[EegTask, ...] = ("attention", "count")  # задача шага ЭЭГ `blocks`
 DEFAULT_EEG_TASK: EegTask = "attention"
+DotSpeed = Literal["calm", "fast", "very_fast"]  # скорость точки калибровки ЭЭГ
+DOT_SPEEDS: tuple[DotSpeed, ...] = ("calm", "fast", "very_fast")  # те же в `eegDot.ts`
+DEFAULT_DOT_SPEED: DotSpeed = "fast"
 RETIRED_GAZE_TASK = "gaze"  # был в настройках до 0.7.0
 # версия `launcher.toml`: без неё файл записан до 0.7.0, и `count` там был значением по умолчанию
 SETTINGS_VERSION = 2
@@ -64,6 +67,7 @@ class LauncherConfig:
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
     eeg_task: EegTask = DEFAULT_EEG_TASK  # дартс: задача участника на калибровке ЭЭГ
     replaced_eeg_task: str | None = None  # прежняя задача из файла, заменённая на `eeg_task`
+    dot_speed: DotSpeed = DEFAULT_DOT_SPEED  # дартс: скорость точки в задаче на внимание
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
@@ -133,6 +137,14 @@ def _eeg_task(station: dict[str, Any], version: int) -> tuple[EegTask, str | Non
         if saved == task:
             return task, None
     raise ConfigError(f"в [station] eeg_task — одно из: {', '.join(EEG_TASKS)}")
+
+
+def _dot_speed(station: dict[str, Any]) -> DotSpeed:
+    saved = station.get("dot_speed", DEFAULT_DOT_SPEED)
+    for speed in DOT_SPEEDS:
+        if saved == speed:
+            return speed
+    raise ConfigError(f"в [station] dot_speed — одно из: {', '.join(DOT_SPEEDS)}")
 
 
 def is_reach_force(value: object) -> bool:
@@ -238,6 +250,7 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         fallback_duration_s=fallback,
         eeg_task=eeg_task,
         replaced_eeg_task=replaced_task,
+        dot_speed=_dot_speed(station),
         single_sensor=single,
         record_signals=record,
         reach_force=float(reach),

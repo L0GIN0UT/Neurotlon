@@ -160,6 +160,8 @@ export const SETUP = {
     attention: 'Участник следит глазами за движущейся точкой.',
     count: 'Участник молча отнимает по 3, не шевеля губами.',
   } as Record<string, string>,
+  dotSpeed: 'Скорость точки',
+  dotSpeeds: { calm: 'Спокойная', fast: 'Быстрая', very_fast: 'Очень быстрая' },
   recordSignals: 'Записывать сигналы (для отладки)',
   recordSignalsWarning: 'Файлы содержат биосигналы участников: после отладки удалите',
   recordSignalsFolder: 'Папка записей',
