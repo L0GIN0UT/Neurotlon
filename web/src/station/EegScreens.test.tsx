@@ -4,15 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CalibrationScreen } from './CalibrationScreen.tsx'
 import type { CalibratingState } from './calibration.ts'
 import { calibrating, eegStep, step } from './calibrationFixtures.ts'
-import { ringTimes } from './eegDot.ts'
 import { commandForKey } from './flow.ts'
 import type { CalibrationStepView, Command } from './types.ts'
 
 const done = { status: 'done' as const }
-type Task = { eeg_task?: string; attention_dot?: string }
-const MOVING: Task = { eeg_task: 'attention', attention_dot: 'moving' }
-const STILL: Task = { eeg_task: 'attention', attention_dot: 'still' }
-const COUNT: Task = { eeg_task: 'count', attention_dot: 'moving' }
+type Task = { eeg_task?: string }
+const MOVING: Task = { eeg_task: 'attention' }
+const COUNT: Task = { eeg_task: 'count' }
 
 const intro = (task: Task) =>
   calibrating({ ...task, stage: 'intro', current: 'eeg', steps: [step(done), eegStep({ stage: 'intro' })] })
@@ -62,12 +60,6 @@ describe('the explanation before the EEG step', () => {
         COMMON_END,
     ],
     [
-      'still dot',
-      STILL,
-      'Будет четыре коротких шага, всего около минуты. Отдыхайте и спокойно смотрите на точку. Когда начнётся задание, точка будет иногда превращаться в кольцо — внимательно замечайте это, не отрывая взгляда. ' +
-        COMMON_END,
-    ],
-    [
       'counting',
       COUNT,
       'Будет четыре коротких шага, всего около минуты. Когда на экране только точка — отдыхайте и смотрите на неё. Когда над точкой появится число — считайте в уме: отнимайте от него по 3, снова и снова. Например: 100, 97, 94, 91… Считайте молча, губы не двигаются. Сбились — начните снова с числа на экране.',
@@ -97,7 +89,7 @@ describe('the countdown of a block', () => {
   it.each([
     ['rest', prep(MOVING, 1, 2.4), 'Сейчас: отдых · 3'],
     ['moving task', prep(MOVING, 2, 3), 'Сейчас: следите за точкой · 3'],
-    ['still task', prep(STILL, 4, 1.2), 'Сейчас: замечайте кольцо · 2'],
+    ['second moving task', prep(MOVING, 4, 1.2), 'Сейчас: следите за точкой · 2'],
     ['counting task', prep(COUNT, 2, 3, 100), 'Сейчас: считайте от 100 · 3'],
     ['second counting task', prep(COUNT, 4, 0.2, 92), 'Сейчас: считайте от 92 · 1'],
     ['rest before the second task', prep(COUNT, 3, 3, 92), 'Сейчас: отдых · 3'],
@@ -124,7 +116,7 @@ describe('the countdown of a block', () => {
 })
 
 describe('rest and task', () => {
-  it.each([MOVING, STILL, COUNT])('rests with the dot (%o)', (task) => {
+  it.each([MOVING, COUNT])('rests with the dot (%o)', (task) => {
     render(view(rest(task)))
     expect(text()).toContain('Отдыхайте и смотрите на точку')
     expect(text()).toContain('Лицо расслаблено')
@@ -133,7 +125,6 @@ describe('rest and task', () => {
 
   it.each([
     [MOVING, 'Следите за точкой глазами', 'Голова неподвижна'],
-    [STILL, 'Замечайте, когда точка станет кольцом', 'Смотрите в центр'],
     [COUNT, 'Отнимайте по 3 в уме', 'Молча, губы не двигаются'],
   ])('names the task (%o)', (task, word, hint) => {
     render(view(work(task, { count_start: task === COUNT ? 100 : null })))
@@ -182,7 +173,6 @@ describe('the dot itself', () => {
   const frames = (seconds: number) => act(() => void vi.advanceTimersByTime(seconds * 1000))
   const animate = () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
-    vi.spyOn(Math, 'random').mockReturnValue(0)
   }
 
   it('moves in the moving task and returns to the centre for the rest', () => {
@@ -201,26 +191,10 @@ describe('the dot itself', () => {
   })
 
   it.each([
-    ['moving', MOVING],
-    ['still', STILL],
-  ] as const)('turns into a ring on schedule (%s)', (variant, task) => {
-    animate()
-    render(view(work(task)))
-    const [ring] = ringTimes(variant, () => 0)
-    frames(ring!.at - 0.2)
-    expect(dot().classList.contains('calm-dot-ring')).toBe(false)
-    frames(0.35)
-    expect(dot().classList.contains('calm-dot-ring')).toBe(true)
-    frames(ring!.s)
-    expect(dot().classList.contains('calm-dot-ring')).toBe(false)
-    if (variant === 'still') expect(dot().style.transform).toBe('')
-  })
-
-  it.each([
-    ['rest', rest(STILL)],
+    ['rest', rest(MOVING)],
     ['countdown', prep(MOVING, 2, 2)],
     ['counting', work(COUNT, { count_start: 100 })],
-  ])('never moves or changes outside the attention task (%s)', (_name, state) => {
+  ])('never moves outside the attention task (%s)', (_name, state) => {
     animate()
     render(view(state))
     for (let second = 0; second < 15; second += 0.25) {

@@ -21,8 +21,6 @@ RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
 EEG_TASKS: tuple[EegTask, ...] = ("attention", "count")  # задача шага ЭЭГ `blocks`
 DEFAULT_EEG_TASK: EegTask = "attention"
 RETIRED_GAZE_TASK = "gaze"  # был в настройках до 0.7.0
-ATTENTION_DOTS = ("moving", "still")  # задача на внимание: точка движется или меняется на месте
-DEFAULT_ATTENTION_DOT = "moving"
 # версия `launcher.toml`: без неё файл записан до 0.7.0, и `count` там был значением по умолчанию
 SETTINGS_VERSION = 2
 EEG_METHOD = "alpha"  # единственный метод ЭЭГ стенда: мосту уходит `--eeg-method alpha`
@@ -65,7 +63,6 @@ class LauncherConfig:
     allow_insecure_http: bool = False
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
     eeg_task: EegTask = DEFAULT_EEG_TASK  # дартс: задача участника на калибровке ЭЭГ
-    attention_dot: str = DEFAULT_ATTENTION_DOT  # только для окна: мосту это безразлично
     replaced_eeg_task: str | None = None  # прежняя задача из файла, заменённая на `eeg_task`
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
@@ -215,9 +212,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     if not isinstance(version, int) or isinstance(version, bool):
         raise ConfigError("settings_version должен быть целым числом")
     eeg_task, replaced_task = _eeg_task(station, version)
-    dot = station.get("attention_dot", DEFAULT_ATTENTION_DOT)
-    if dot not in ATTENTION_DOTS:
-        raise ConfigError(f"в [station] attention_dot — одно из: {', '.join(ATTENTION_DOTS)}")
     single = station.get("single_sensor", False)
     if not isinstance(single, bool):
         raise ConfigError("в [station] single_sensor — true или false")
@@ -243,7 +237,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         allow_insecure_http=insecure,
         fallback_duration_s=fallback,
         eeg_task=eeg_task,
-        attention_dot=dot,
         replaced_eeg_task=replaced_task,
         single_sensor=single,
         record_signals=record,

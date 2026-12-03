@@ -305,7 +305,6 @@ function same(a: SetupFields, b: SetupFields): boolean {
     a.camera === b.camera &&
     a.sensors === b.sensors &&
     a.eeg_task === b.eeg_task &&
-    a.attention_dot === b.attention_dot &&
     a.single_sensor === b.single_sensor &&
     a.record_signals === b.record_signals &&
     a.reach_force === b.reach_force

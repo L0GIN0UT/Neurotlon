@@ -196,7 +196,6 @@ def test_defaults_are_empty_without_config(tmp_path: Path) -> None:
         "sensors": "",
         "devices": {},
         "eeg_task": "attention",
-        "attention_dot": "moving",
         "single_sensor": False,
         "record_signals": False,
         "reach_force": 0.6,

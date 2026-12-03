@@ -291,35 +291,31 @@ describe('station settings on the setup screen', () => {
     expect(sent().at(-1)).toMatchObject({ action: 'setup_form', value: { single_sensor: false } })
   })
 
-  const darts = (eeg_task: string, attention_dot = 'moving') => {
+  const darts = (eeg_task: string) => {
     const base = setup({ discipline: 'darts', roles: ['eeg', 'emg'] })
-    return { ...base, form: { ...base.form, eeg_task, attention_dot } }
+    return { ...base, form: { ...base.form, eeg_task } }
   }
   const choose = (field: string, option: string) => {
     fireEvent.click(screen.getByRole('combobox', { name: field }))
     fireEvent.click(screen.getByRole('option', { name: option }))
   }
 
-  it('offers attention to the dot by default and the way the dot behaves', async () => {
+  it('offers attention to the moving dot by default, without a choice of the dot', async () => {
     await show(darts('attention'), '')
     expect((await screen.findByRole('combobox', { name: 'Задача ЭЭГ' })).textContent).toContain(
       'Внимание к точке (по умолчанию)',
     )
-    expect(screen.getByRole('combobox', { name: 'Точка на экране' }).textContent).toContain('Точка движется')
-    choose('Точка на экране', 'Точка неподвижна и меняется')
+    expect(screen.queryByRole('combobox', { name: 'Точка на экране' })).toBeNull()
+    expect(screen.getByTestId('eeg-task').textContent).toContain('Участник следит глазами за движущейся точкой.')
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
-    expect(sent().at(-1)).toMatchObject({
-      action: 'setup_check',
-      value: { eeg_task: 'attention', attention_dot: 'still' },
-    })
+    expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { eeg_task: 'attention' } })
     expect(screen.queryByTestId('single-sensor')).toBeNull()
   })
 
-  it('has no dot choice for counting and no trace of the old gaze task', async () => {
+  it('switches to counting, with no trace of the old gaze task', async () => {
     await show(darts('attention'), '')
     await screen.findByRole('combobox', { name: 'Задача ЭЭГ' })
     choose('Задача ЭЭГ', 'Счёт в уме')
-    expect(screen.queryByTestId('attention-dot')).toBeNull()
     expect(document.body.textContent).not.toMatch(/взгляд|мишен|100 −/i)
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
     expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { eeg_task: 'count' } })

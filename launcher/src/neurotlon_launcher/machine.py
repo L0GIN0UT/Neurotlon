@@ -44,7 +44,7 @@ from .calibration import (
 )
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
-from .config import DEFAULT_ATTENTION_DOT, DEFAULT_EEG_TASK
+from .config import DEFAULT_EEG_TASK
 from .disciplines import (
     DEFAULT_DURATION_S,
     DEFAULT_REACH_FORCE,
@@ -62,7 +62,6 @@ from .game import (
     GameRunner,
     Player,
 )
-from .game_marks import dot_mark
 from .outbox import ActiveSession, ResultQueue
 
 log = logging.getLogger(__name__)
@@ -252,9 +251,7 @@ class StationMachine:
         bridge_link: BridgeLinkFactory | None = None,
         single_sensor: bool = False,
         eeg_task: EegTask = DEFAULT_EEG_TASK,
-        attention_dot: str = DEFAULT_ATTENTION_DOT,
         reach_force: float = DEFAULT_REACH_FORCE,
-        mark: Callable[[str], None] | None = None,
     ) -> None:
         self.discipline = discipline
         self.state: State = Idle()
@@ -269,8 +266,6 @@ class StationMachine:
         # режим одного датчика футбола: только настройка стенда
         self._single_sensor = discipline == "football" and single_sensor
         self.eeg_task: EegTask = eeg_task
-        self.attention_dot = attention_dot
-        self._mark = mark  # отметка для записи сигналов в мосте
         self.reach_force = reach_force  # порог долёта: игре в `rules`, окну в проверку рывка
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(
@@ -644,8 +639,6 @@ class StationMachine:
                     sent = link.reset()
                 case Calibrate(signal=signal, step=step, task=task):
                     sent = link.calibrate(signal, step, task)
-                    if sent and task == "attention" and self._mark is not None:
-                        self._mark(dot_mark(self.attention_dot))
             if not sent:  # связь оборвалась между проверкой и отправкой
                 run.command_failed(command)
 

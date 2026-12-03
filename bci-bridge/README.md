@@ -132,14 +132,14 @@ uv run neurotlon-bridge --scan
 | `emg.csv` | `t_s,emg_V` |
 | `emg_envelope.csv` | `t_s,rms_uv,level`: RMS каждые 20 мс и уровень 0…1 (пусто без калибровки) |
 | `eeg_metrics.csv` | те же колонки, что у `eeg-trace.csv` (метод `alpha`): `phase,s,emg,z,value,valid,reason,label` |
-| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `strike` (`force`), `game_start`, `game_end`, `dot_moving`, `dot_still` (вариант точки в задаче на внимание), `dropped` |
+| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `strike` (`force`), `game_start`, `game_end`, `dropped` |
 
 В понге и футболе файлы называются по сигналам: `emg_left`, `emg_right`. `t_s` — секунды от запуска записи, общие для всех файлов. Пауза в данных дольше 2 с начинает следующий файл EDF/BDF (`_002`).
 
 - Пишет отдельный поток: обработка сигнала не ждёт диск. Очередь переполнена — блок пропускается, в журнале и `events.csv` (`dropped`) остаётся отметка. Диск полон или недоступен — запись отключается, мост работает.
 - Общий размер ограничен `--record-limit-mb`: папка не больше четверти предела, самые старые папки записей удаляются. Другие файлы в каталоге не трогаются. Ориентир: около 200 МБ в час на стенде дартса, большая часть — CSV.
 - После принудительного завершения файлы читаются: EDF/BDF обновляется раз в секунду (теряется неполная последняя секунда), CSV сбрасывается на каждой пачке. При обычной остановке (в том числе по закрытию stdin) последний блок дополняется нулями с аннотацией `padding`.
-- `game_start`, `game_end`, `dot_moving` и `dot_still` приходят строками в stdin от лаунчера (`--stop-on-stdin-eof`); при ручном запуске без него их нет.
+- `game_start` и `game_end` приходят строками в stdin от лаунчера (`--stop-on-stdin-eof`); при ручном запуске без него их нет.
 - Участников, категорий, токенов и серийных номеров в именах и содержимом нет; поля пациента EDF — `X X X X`.
 
 ## Запуск на стенде

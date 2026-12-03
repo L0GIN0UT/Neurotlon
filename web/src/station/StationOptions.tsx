@@ -10,10 +10,6 @@ const EEG_TASKS = [
   { value: 'attention', label: t.SETUP.eegTaskAttention },
   { value: 'count', label: t.SETUP.eegTaskCount },
 ]
-const ATTENTION_DOTS = [
-  { value: 'moving', label: t.SETUP.attentionDotMoving },
-  { value: 'still', label: t.SETUP.attentionDotStill },
-]
 
 type OptionProps = {
   state: SetupState
@@ -69,38 +65,21 @@ export function ReachOption({ state, fields, setFields }: OptionProps) {
   )
 }
 
-/** Задача калибровки ЭЭГ; у задачи на внимание ещё и вид точки. */
+/** Задача калибровки ЭЭГ. */
 function EegOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
-  const dot = fields.attention_dot ?? 'moving'
   return (
-    <>
-      <div className="setup-field" data-testid="eeg-task">
-        <span className="setup-label" id="setup-eeg-task-label">
-          {t.SETUP.eegTask}
-        </span>
-        <Select
-          labelId="setup-eeg-task-label"
-          value={fields.eeg_task}
-          options={EEG_TASKS}
-          onChange={(eeg_task) => setFields((f) => ({ ...f, eeg_task }))}
-        />
-        <span className="setup-hint">{t.SETUP.eegTaskHint[fields.eeg_task] ?? ''}</span>
-      </div>
-      {fields.eeg_task === 'attention' && (
-        <div className="setup-field" data-testid="attention-dot">
-          <span className="setup-label" id="setup-attention-dot-label">
-            {t.SETUP.attentionDot}
-          </span>
-          <Select
-            labelId="setup-attention-dot-label"
-            value={dot}
-            options={ATTENTION_DOTS}
-            onChange={(attention_dot) => setFields((f) => ({ ...f, attention_dot }))}
-          />
-          <span className="setup-hint">{t.SETUP.attentionDotHint[dot] ?? ''}</span>
-        </div>
-      )}
-    </>
+    <div className="setup-field" data-testid="eeg-task">
+      <span className="setup-label" id="setup-eeg-task-label">
+        {t.SETUP.eegTask}
+      </span>
+      <Select
+        labelId="setup-eeg-task-label"
+        value={fields.eeg_task}
+        options={EEG_TASKS}
+        onChange={(eeg_task) => setFields((f) => ({ ...f, eeg_task }))}
+      />
+      <span className="setup-hint">{t.SETUP.eegTaskHint[fields.eeg_task] ?? ''}</span>
+    </div>
   )
 }
 

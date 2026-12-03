@@ -205,16 +205,6 @@ def test_recorder_writes_raw_envelope_metrics_and_events(tmp_path: Path) -> None
     assert "NT07" not in (folder / "events.csv").read_text(encoding="utf-8")
 
 
-def test_the_dot_variant_of_the_attention_task_gets_into_events(tmp_path: Path) -> None:
-    rec = recorder(tmp_path, Tick())
-    for line in ("dot_moving", "dot_still", "dot_spinning"):
-        rec.mark(f"{line}\n")
-    rec.close()
-    [folder] = own_folders(tmp_path)
-    events = [row["event"] for row in table(folder / "events.csv")]
-    assert events == ["recording_start", "dot_moving", "dot_still", "recording_end"]
-
-
 def test_a_pause_in_the_data_starts_a_new_edf_file(tmp_path: Path) -> None:
     clock = Tick()
     rec = recorder(tmp_path, clock)

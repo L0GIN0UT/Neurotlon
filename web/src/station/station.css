@@ -2697,18 +2697,12 @@ body:has(.station) {
   margin-bottom: -9vh;
 }
 
-/* точка: цвета дисциплины, без свечения; кольцо того же размера */
+/* точка: цвета дисциплины, без свечения */
 .calm-dot {
-  box-sizing: border-box;
   width: var(--dot);
   height: var(--dot);
-  border: calc(var(--dot) / 6) solid var(--accent);
   border-radius: 50%;
   background: var(--accent);
-}
-
-.calm-dot-ring {
-  background: transparent;
 }
 
 /* пока участник смотрит на точку, фон не движется: экран вокруг неподвижен */

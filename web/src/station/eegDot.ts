@@ -1,4 +1,4 @@
-// Точка калибровки ЭЭГ в задаче на внимание: траектория и моменты, когда она становится кольцом.
+// Точка калибровки ЭЭГ в задаче на внимание: траектория движения.
 // Чистые функции без React и DOM. Длины и скорости заданы в долях высоты окна.
 
 /** Длительность блока и их число: `neurotlon_contracts.eeg_blocks` (сверяется тестом лаунчера). */
@@ -32,52 +32,3 @@ export function dotPosition(t: number): { x: number; y: number } {
   // квадрат [-1, 1] гладко переносится в круг: точка не выходит за радиус и не упирается в край
   return { x: scale * x * Math.sqrt(1 - (y * y) / 2), y: scale * y * Math.sqrt(1 - (x * x) / 2) }
 }
-
-export type DotVariant = 'moving' | 'still'
-
-export interface Ring {
-  /** Начало, с от начала блока. */
-  at: number
-  /** Длительность, с. */
-  s: number
-}
-
-interface RingPlan {
-  count: readonly [number, number]
-  duration: readonly [number, number]
-  /** Раньше этого времени колец нет, с. */
-  from: number
-  /** Наименьшая пауза между кольцами, с. */
-  gap: number
-}
-
-const RING_PLANS: Record<DotVariant, RingPlan> = {
-  moving: { count: [2, 3], duration: [0.5, 0.5], from: 3, gap: 3 },
-  still: { count: [4, 6], duration: [0.3, 0.5], from: 1, gap: 1 },
-}
-/** Запас до конца блока, с. */
-const TAIL_S = 0.5
-
-/** Случайное расписание колец одного блока задачи. `random` — как `Math.random`. */
-export function ringTimes(variant: DotVariant, random: () => number = Math.random): Ring[] {
-  const plan = RING_PLANS[variant]
-  const [low, high] = plan.count
-  const count = Math.min(high, low + Math.floor(random() * (high - low + 1)))
-  const durations = Array.from(
-    { length: count },
-    () => plan.duration[0] + random() * (plan.duration[1] - plan.duration[0]),
-  )
-  const busy = durations.reduce((sum, s) => sum + s, 0) + plan.gap * (count - 1)
-  const free = Math.max(0, BLOCK_S - TAIL_S - plan.from - busy)
-  // свободное время делится случайными отметками: порядок и паузы сохраняются
-  const shifts = Array.from({ length: count }, () => random() * free).sort((a, b) => a - b)
-  let before = plan.from
-  return durations.map((s, i) => {
-    const at = before + (shifts[i] as number)
-    before += s + plan.gap
-    return { at, s }
-  })
-}
-
-export const isRing = (rings: readonly Ring[], t: number): boolean =>
-  rings.some((ring) => t >= ring.at && t < ring.at + ring.s)

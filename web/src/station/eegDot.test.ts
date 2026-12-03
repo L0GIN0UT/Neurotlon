@@ -4,23 +4,12 @@ import {
   BLOCK_S,
   BLOCKS_TOTAL,
   dotPosition,
-  isRing,
   MAX_SPEED,
   MOTION_HZ,
-  ringTimes,
 } from './eegDot.ts'
 
 const STEP = 0.01
 const times = (seconds: number) => Array.from({ length: Math.round(seconds / STEP) + 1 }, (_, i) => i * STEP)
-
-/** Повторяемые «случайные» числа для расписания колец. */
-function seeded(seed: number): () => number {
-  let state = (seed * 7_919_113) % 2147483647
-  return () => {
-    state = (state * 48271) % 2147483647
-    return state / 2147483647
-  }
-}
 
 describe('moving dot trajectory', () => {
   it('starts in the centre and eases out of it', () => {
@@ -66,58 +55,8 @@ describe('moving dot trajectory', () => {
   })
 })
 
-describe('ring moments', () => {
-  const runs = Array.from({ length: 300 }, (_, i) => i + 1)
-
+describe('the schedule of the blocks', () => {
   it('plans four blocks of 15 s', () => {
     expect([BLOCK_S, BLOCKS_TOTAL]).toEqual([15, 4])
-  })
-
-  it('turns the moving dot into a ring 2-3 times, not early and far apart', () => {
-    const counts = new Set<number>()
-    for (const seed of runs) {
-      const rings = ringTimes('moving', seeded(seed))
-      counts.add(rings.length)
-      expect(rings[0]!.at).toBeGreaterThanOrEqual(3)
-      for (const [i, ring] of rings.entries()) {
-        expect(ring.s).toBe(0.5)
-        expect(ring.at + ring.s).toBeLessThanOrEqual(BLOCK_S)
-        const before = rings[i - 1]
-        if (before) expect(ring.at - (before.at + before.s)).toBeGreaterThanOrEqual(3 - 1e-9)
-      }
-    }
-    expect([...counts].sort()).toEqual([2, 3])
-  })
-
-  it('changes the still dot 4-6 times for 0.3-0.5 s', () => {
-    const counts = new Set<number>()
-    for (const seed of runs) {
-      const rings = ringTimes('still', seeded(seed))
-      counts.add(rings.length)
-      for (const [i, ring] of rings.entries()) {
-        expect(ring.s).toBeGreaterThanOrEqual(0.3)
-        expect(ring.s).toBeLessThanOrEqual(0.5)
-        expect(ring.at).toBeGreaterThanOrEqual(1)
-        expect(ring.at + ring.s).toBeLessThanOrEqual(BLOCK_S)
-        const before = rings[i - 1]
-        if (before) expect(ring.at - (before.at + before.s)).toBeGreaterThanOrEqual(1 - 1e-9)
-      }
-    }
-    expect([...counts].sort()).toEqual([4, 5, 6])
-  })
-
-  it('copes with the extremes of the random source', () => {
-    for (const value of [0, 0.999999]) {
-      for (const variant of ['moving', 'still'] as const) {
-        const rings = ringTimes(variant, () => value)
-        expect(rings.at(-1)!.at + rings.at(-1)!.s).toBeLessThanOrEqual(BLOCK_S)
-      }
-    }
-  })
-
-  it('tells whether the dot is a ring at a moment', () => {
-    const rings = [{ at: 3, s: 0.5 }]
-    expect([2.99, 3, 3.49, 3.5].map((t) => isRing(rings, t))).toEqual([false, true, true, false])
-    expect(isRing([], 4)).toBe(false)
   })
 })

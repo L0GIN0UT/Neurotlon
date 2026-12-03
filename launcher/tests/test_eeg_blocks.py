@@ -363,27 +363,17 @@ def machine_to_intro(rig: Rig) -> None:
     rig.tick()
 
 
-@pytest.mark.parametrize(
-    ("task", "dot", "marks"),
-    [
-        ("attention", "moving", ["dot_moving"]),
-        ("attention", "still", ["dot_still"]),
-        ("count", "moving", []),
-    ],
-)
-def test_begin_command_starts_the_blocks_and_marks_the_dot(
-    task: str, dot: str, marks: list[str]
-) -> None:
-    seen: list[str] = []
-    rig = Rig("darts", eeg_task=task, attention_dot=dot, mark=seen.append)
+@pytest.mark.parametrize("task", ["attention", "count"])
+def test_begin_command_starts_the_blocks(task: str) -> None:
+    rig = Rig("darts", eeg_task=task)
     machine_to_intro(rig)
     view = state_view(rig.machine)
-    assert (view["stage"], view["eeg_task"], view["attention_dot"]) == ("intro", task, dot)
+    assert (view["stage"], view["eeg_task"]) == ("intro", task)
+    assert "attention_dot" not in view
     station = Station(rig.machine, lambda: StationStatus(0, 0, True, ()))
     assert station.command("calibration_begin", None)
     assert rig.link.calls[-1] == ("calibrate", "eeg", "blocks")
     assert rig.link.tasks["eeg"] == task
-    assert seen == marks
     rig.link.running("eeg", "blocks", 0.1, segment=2, phase="task", prep_left_s=1.0)
     step = state_view(rig.machine)["steps"][1]
     assert (step["step"], step["prep_left_s"]) == ("blocks", 1.0)
@@ -397,9 +387,14 @@ def test_begin_command_starts_the_blocks_and_marks_the_dot(
 BASE: dict[str, Any] = {"server_url": "https://x", "token_file": "t", "game": {"command": ["g"]}}
 
 
-def test_new_stand_defaults_to_attention_with_a_moving_dot(tmp_path: Path) -> None:
-    config = parse_config(BASE, tmp_path)
-    assert (config.eeg_task, config.attention_dot) == ("attention", "moving")
+def test_new_stand_defaults_to_attention(tmp_path: Path) -> None:
+    assert parse_config(BASE, tmp_path).eeg_task == "attention"
+
+
+@pytest.mark.parametrize("saved", ["still", "moving", "spinning", 1])
+def test_the_retired_dot_setting_is_ignored(tmp_path: Path, saved: object) -> None:
+    config = parse_config({**BASE, "station": {"attention_dot": saved}}, tmp_path)
+    assert config.eeg_task == "attention"
 
 
 @pytest.mark.parametrize(
@@ -433,7 +428,6 @@ def test_old_tasks_move_to_attention_with_a_log_line(
     "broken",
     [
         {"station": {"eeg_task": "sleep"}},
-        {"station": {"attention_dot": "spinning"}},
         {"settings_version": "2"},
     ],
 )
@@ -451,33 +445,26 @@ def test_saved_choice_of_counting_is_respected(tmp_path: Path) -> None:
         token="t" * 32,
         game_path=str(game),
         eeg_task="count",
-        attention_dot="still",
     )
     service.save(form)
     written = tomllib.loads((tmp_path / "launcher.toml").read_text(encoding="utf-8"))
     assert written["settings_version"] == SETTINGS_VERSION
     config = load_config(tmp_path / "launcher.toml")
-    assert (config.eeg_task, config.attention_dot) == ("count", "still")
-    defaults = service.defaults()
-    assert (defaults["eeg_task"], defaults["attention_dot"]) == ("count", "still")
-    with pytest.raises(ConfigError):
-        service.save(SetupForm(**{**form.__dict__, "attention_dot": "spinning"}))
+    assert "attention_dot" not in written["station"]
+    assert config.eeg_task == "count"
+    assert service.defaults()["eeg_task"] == "count"
 
 
-def test_form_from_the_window_carries_the_dot() -> None:
-    form = form_from({"eeg_task": "attention", "attention_dot": "still"})
-    assert form is not None and form.attention_dot == "still"
-    assert form_from({"attention_dot": 1}) is None
-    default = form_from({})
-    assert default is not None
-    assert (default.eeg_task, default.attention_dot) == ("attention", "moving")
+def test_the_window_form_defaults_to_attention() -> None:
+    form = form_from({"attention_dot": "still"})  # поле прежнего окна пропускается
+    assert form is not None and form.eeg_task == "attention"
 
 
 def test_example_settings_are_current() -> None:
     example = Path(__file__).resolve().parents[1] / "launcher.example.toml"
     config = load_config(example)
     assert config.replaced_eeg_task is None
-    assert (config.eeg_task, config.attention_dot) == ("attention", "moving")
+    assert config.eeg_task == "attention"
 
 
 def test_the_window_counts_blocks_like_the_contract() -> None:

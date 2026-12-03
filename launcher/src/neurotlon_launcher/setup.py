@@ -26,8 +26,6 @@ from .api import (
     Unauthorized,
 )
 from .config import (
-    ATTENTION_DOTS,
-    DEFAULT_ATTENTION_DOT,
     DEFAULT_BRIDGE_HOST,
     DEFAULT_BRIDGE_PORT,
     DEFAULT_EEG_TASK,
@@ -58,7 +56,6 @@ SENSORS_MODE = "Режим датчиков: настоящие датчики �
 NO_BRIDGE_IN_BUILD = "Мост датчиков не входит в эту установку: выберите «запускаю мост отдельно»"
 SENSORS_DUPLICATE = "Один и тот же датчик назначен двум сигналам"
 EEG_TASK_BAD = "Задача ЭЭГ: выберите одну из предложенных"
-ATTENTION_DOT_BAD = "Точка на экране: выберите один из предложенных вариантов"
 REACH_BAD = "Порог долёта: выберите значение из списка"
 
 URL_REQUIRED = "Введите адрес сервера, например https://192.168.1.10"
@@ -103,7 +100,6 @@ class SetupForm:
     # сигнал -> датчик; из окна не приходит: назначение ведёт ядро (`SensorSession`)
     devices: dict[str, DeviceRef] = field(default_factory=dict)
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача калибровки ЭЭГ, attention | count
-    attention_dot: str = DEFAULT_ATTENTION_DOT  # для задачи на внимание: moving | still
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
@@ -173,7 +169,6 @@ class SetupService:
             # для прежнего окна: сигнал -> серийный номер; назначение ведёт `state.sensors`
             "devices": {r: d.serial for r, d in self.sensors.saved_devices().items() if d.serial},
             "eeg_task": DEFAULT_EEG_TASK,
-            "attention_dot": DEFAULT_ATTENTION_DOT,
             "single_sensor": False,
             "record_signals": False,
             "reach_force": DEFAULT_REACH_FORCE,
@@ -191,7 +186,6 @@ class SetupService:
         form["ca_file"] = str(config.ca_file) if config.ca_file else ""
         form["camera"] = config.camera_name or ""
         form["eeg_task"] = config.eeg_task
-        form["attention_dot"] = config.attention_dot
         form["single_sensor"] = config.single_sensor
         form["record_signals"] = config.record_signals
         form["reach_force"] = config.reach_force
@@ -238,8 +232,6 @@ class SetupService:
         url = form.server_url.strip().rstrip("/")
         if not is_reach_force(form.reach_force):
             return url, "", None, REACH_BAD
-        if form.attention_dot not in ATTENTION_DOTS:
-            return url, "", None, ATTENTION_DOT_BAD
         if not url:
             return url, "", None, URL_REQUIRED
         if not url.startswith("https://"):
@@ -364,7 +356,6 @@ class SetupService:
             "",
             "[station]",
             f"eeg_task = {_toml(form.eeg_task)}",
-            f"attention_dot = {_toml(form.attention_dot)}",
             f"single_sensor = {'true' if form.single_sensor else 'false'}",
             f"record_signals = {'true' if form.record_signals else 'false'}",
             f"reach_force = {float(form.reach_force)}",

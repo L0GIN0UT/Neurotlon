@@ -65,10 +65,8 @@ class StationRuntime:
             self.api.close()
             self.outbox.close()
             raise
-        mark = None
         if config.record_signals and config.bridge_mode == "hardware" and self.bridge:
-            mark = self.bridge.mark
-            runner = MarkedRunner(runner, mark)  # начало и конец игры в записи
+            runner = MarkedRunner(runner, self.bridge.mark)  # начало и конец игры в записи
         self.machine = StationMachine(
             discipline,
             self.api,
@@ -79,8 +77,6 @@ class StationRuntime:
             bridge_link=self._link_factory(config),
             single_sensor=config.single_sensor,
             eeg_task=config.eeg_task,
-            attention_dot=config.attention_dot,
-            mark=mark,
             reach_force=config.reach_force,
         )
         self.heartbeat = HeartbeatLoop(

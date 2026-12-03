@@ -1,6 +1,5 @@
 // Модель экрана «Калибровка»: чистые функции и буфер сигналов. Без React и без DOM.
 import { BLOCKS_TOTAL } from './eegDot.ts'
-import type { DotVariant } from './eegDot.ts'
 import * as t from './texts.ts'
 import type { CalibrationPartView, CalibrationStage, CalibrationStepView, SensorView, StateView } from './types.ts'
 
@@ -105,15 +104,8 @@ export type EegTask = 'attention' | 'count'
 
 export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task === 'count' ? 'count' : 'attention')
 
-export const attentionDot = (state: CalibratingState): DotVariant =>
-  state.attention_dot === 'still' ? 'still' : 'moving'
-
-/** Чем занят участник в блоках задачи. */
-const taskKind = (state: CalibratingState): DotVariant | 'count' =>
-  eegTask(state) === 'count' ? 'count' : attentionDot(state)
-
 /** Объяснение перед шагом ЭЭГ. */
-export const eegIntro = (state: CalibratingState): string => t.CALIB.eeg.intro[taskKind(state)]
+export const eegIntro = (state: CalibratingState): string => t.CALIB.eeg.intro[eegTask(state)]
 
 export interface EegScene {
   /** Идёт отсчёт перед блоком. */
@@ -123,32 +115,27 @@ export interface EegScene {
   hint: string
   /** Крупное число над точкой: от него считают. */
   countFrom: number | null
-  /** Как оживает точка; null — стоит и не меняется. */
-  dot: DotVariant | null
+  /** Точка движется; иначе стоит в центре. */
+  moving: boolean
 }
 
 /** Что в центре экрана прямо сейчас: по ходу шага от моста. */
 export function eegScene(state: CalibratingState, step: CalibrationStepView): EegScene {
-  const calm = { prep: false, countFrom: null, dot: null }
+  const calm = { prep: false, countFrom: null, moving: false }
   if (step.status !== 'running' || (step.phase !== 'rest' && step.phase !== 'task')) {
     return { ...calm, word: t.CALIB.getReady, hint: t.CALIB.readyHint }
   }
-  const kind = taskKind(state)
+  const kind = eegTask(state)
   const task = step.phase === 'task'
   const texts = task ? t.CALIB.eeg.task[kind] : t.CALIB.eeg.rest
   const from = step.count_start ?? null
   const left = step.prep_left_s
   if (typeof left === 'number') {
     const now = t.CALIB.eeg.nowTask
-    const what = !task ? t.CALIB.eeg.nowRest : kind === 'count' ? now.count(from) : now[kind]
+    const what = !task ? t.CALIB.eeg.nowRest : kind === 'count' ? now.count(from) : now.attention
     return { ...calm, prep: true, word: t.CALIB.eeg.now(what, Math.max(1, Math.ceil(left))), hint: texts.hint }
   }
-  return {
-    prep: false,
-    ...texts,
-    countFrom: task && kind === 'count' ? from : null,
-    dot: task && kind !== 'count' ? kind : null,
-  }
+  return { ...calm, ...texts, countFrom: task && kind === 'count' ? from : null, moving: task && kind === 'attention' }
 }
 
 /** «Шаг 2 из 4» на ЭЭГ: номер блока; пока мост его не назвал — null. */

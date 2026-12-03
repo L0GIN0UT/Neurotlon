@@ -25,6 +25,5 @@ port = 8765
 [station]
 reach_force = 0.6                         # дартс и футбол: сила рывка, с которой долетает (0.35…0.9)
 eeg_task = "attention"                    # дартс, задача ЭЭГ: attention (внимание к точке) или count (счёт в уме)
-attention_dot = "moving"                  # для attention: moving (точка движется) или still (на месте, меняется)
 single_sensor = false                     # футбол: запасной режим с одним датчиком emg
 record_signals = false                    # отладка: мост пишет сигналы датчиков в data_dir/recordings

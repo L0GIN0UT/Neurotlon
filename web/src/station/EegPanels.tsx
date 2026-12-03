@@ -36,7 +36,7 @@ export function IntroPanel({ state, send }: { state: CalibratingState; send: Sen
  * остатка времени: таймер и номер шага стоят в списке этапов. */
 export function CalmPanel({ step, state, send }: { step: CalibrationStepView; state: CalibratingState; send: Send }) {
   const scene = eegScene(state, step)
-  const dot = useCalmDot(scene.dot, step.segment)
+  const dot = useCalmDot(scene.moving, step.segment)
   return (
     <div className="calib-running" data-testid="calib-eeg">
       <div className="phase phase-calm">
