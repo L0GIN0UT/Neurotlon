@@ -46,6 +46,17 @@ const ease = (x: number): number => {
   return k * k * (3 - 2 * k)
 }
 
+/** За сколько секунд точка после блока задачи приезжает в центр: во время отсчёта перед
+ * следующим блоком, до записываемой части. */
+export const RETURN_S = 0.9
+
+/** Смещение точки через `t` секунд после конца задачи: по прямой из `from` в центр, с плавными
+ * разгоном и торможением. */
+export function returnPosition(from: { x: number; y: number }, t: number): { x: number; y: number } {
+  const left = 1 - ease(t / RETURN_S)
+  return left > 0 ? { x: from.x * left, y: from.y * left } : { x: 0, y: 0 }
+}
+
 /** Смещение точки от центра через `t` секунд после начала задачи. */
 export function dotPosition(t: number, speed: DotSpeed = DEFAULT_DOT_SPEED): { x: number; y: number } {
   if (t <= 0) return { x: 0, y: 0 }

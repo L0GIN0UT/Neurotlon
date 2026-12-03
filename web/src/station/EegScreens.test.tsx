@@ -193,8 +193,10 @@ describe('the dot itself', () => {
     frames(1)
     expect(dot().style.transform).not.toBe(first)
     rerender(view(rest(MOVING, { segment: 3 })))
+    expect(dot().style.transform).not.toBe('') // не прыгает: едет в центр
+    frames(1)
     expect(dot().style.transform).toBe('')
-    frames(5)
+    frames(4)
     expect(dot().style.transform).toBe('')
   })
 

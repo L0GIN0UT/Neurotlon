@@ -8,6 +8,8 @@ import {
   dotMotion,
   dotPosition,
   MAX_AREA_RADIUS,
+  RETURN_S,
+  returnPosition,
 } from './eegDot.ts'
 import type { DotSpeed } from './eegDot.ts'
 
@@ -96,6 +98,30 @@ describe('moving dot trajectory', () => {
       expect(Math.max(...path.map((p) => p[axis]))).toBeGreaterThan(0.04)
       expect(Math.min(...path.map((p) => p[axis]))).toBeLessThan(-0.04)
     }
+  })
+})
+
+describe('the way back to the centre after a task block', () => {
+  const from = { x: 0.12, y: -0.13 }
+
+  it('starts where the dot stopped, arrives in under a second and stays', () => {
+    expect(RETURN_S).toBeGreaterThanOrEqual(0.8)
+    expect(RETURN_S).toBeLessThanOrEqual(1)
+    expect(returnPosition(from, 0)).toEqual(from)
+    expect(returnPosition(from, -1)).toEqual(from)
+    for (const t of [RETURN_S, RETURN_S + 5]) {
+      expect(returnPosition(from, t)).toEqual({ x: 0, y: 0 })
+    }
+  })
+
+  it('goes straight, eases in and out and never jumps', () => {
+    const path = times(RETURN_S).map((t) => returnPosition(from, t))
+    const steps = path.slice(1).map((p, i) => Math.hypot(p.x - path[i]!.x, p.y - path[i]!.y))
+    const peak = Math.max(...steps)
+    expect(peak / STEP).toBeLessThanOrEqual((1.5 * Math.hypot(from.x, from.y)) / RETURN_S + 1e-9)
+    expect(steps[0]).toBeLessThan(peak * 0.1)
+    expect(steps.at(-2)).toBeLessThan(peak * 0.1)
+    for (const p of path) expect(p.x * from.y).toBeCloseTo(p.y * from.x, 12)
   })
 })
 
