@@ -51,7 +51,6 @@ STEP_EMG = "emg"
 STEP_EEG = "eeg"
 STEP_FOCUS = "eeg_focus"
 TITLE_EMG = "Калибровка ЭМГ"
-TITLE_EEG = "Калибровка ЭЭГ"
 TITLE_EEG_REST = "Калибровка ЭЭГ: покой"
 TITLE_EEG_TASK = "Калибровка ЭЭГ: задача"
 # прежние имена шагов: команда `calibration_retry` их ещё понимает
@@ -107,20 +106,6 @@ class PlanStep:
     def timeout_s(self) -> float:
         """Сколько ждать завершения шага, прежде чем счесть мост молчащим."""
         return max(TIMEOUT_MIN_S, self.duration_s * TIMEOUT_FACTOR + TIMEOUT_EXTRA_S)
-
-
-def plan_for(discipline: str) -> tuple[PlanStep, ...]:
-    """Прежний набор шагов (до `docs/rules.md`).
-
-    Стенд берёт `station_plan`; на эту функцию ссылается только `neurotlon-game-check`
-    (`games/`): убрать вместе с переводом проверки игр на новые шаги.
-    """
-    if discipline == "pong":
-        return station_plan("pong", ("emg_left", "emg_right"))
-    return (
-        _cycle(STEP_EMG, ("emg",), TITLE_EMG),
-        PlanStep(STEP_EEG, "baseline", ("eeg",), BASELINE_DURATION_S, None, TITLE_EEG),
-    )
 
 
 def _cycle(step_id: str, signals: tuple[str, ...], title: str) -> PlanStep:

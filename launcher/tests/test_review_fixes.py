@@ -31,7 +31,6 @@ from neurotlon_launcher.calibration import (
     Calibrate,
     CalibrationRun,
     Reset,
-    plan_for,
 )
 from neurotlon_launcher.config import parse_config
 from neurotlon_launcher.machine import Calibrating, Checking, StationMachine, TechnicalProblem
@@ -45,6 +44,7 @@ from neurotlon_launcher.testing import (
     Ids,
     SyncExecutor,
     Time,
+    default_plan,
 )
 from neurotlon_launcher.web_bridge import BridgeServer, LiveState
 
@@ -73,7 +73,7 @@ def apply(run: CalibrationRun, link: FakeLink, now: float) -> list[Any]:
 def test_lost_reset_is_repeated_and_old_calibration_is_not_counted() -> None:
     link = FakeLink()
     link.go_live(DARTS, calibrated=("emg", "eeg"))
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     commands = run.update(link.view(), 0.0)
     assert commands[0] == Reset()
     for command in commands:  # связь оборвалась между view() и отправкой
@@ -88,7 +88,7 @@ def test_lost_reset_is_repeated_and_old_calibration_is_not_counted() -> None:
 def test_clean_hello_after_a_lost_reset_confirms_it() -> None:
     link = FakeLink()
     link.go_live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     for command in run.update(link.view(), 0.0):
         run.command_failed(command)
     link.go_live(DARTS)  # новый hello: у моста ничего нет
@@ -99,7 +99,7 @@ def test_clean_hello_after_a_lost_reset_confirms_it() -> None:
 def test_own_results_survive_a_bridge_restart_but_foreign_ones_do_not() -> None:
     link = FakeLink()
     link.go_live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=True)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
     apply(run, link, 0.0)
     apply(run, link, CD)
     link.finish("emg", "cycle")
@@ -130,7 +130,7 @@ def test_machine_does_not_launch_on_a_stale_file_after_reconnect() -> None:
 def test_only_pending_signals_start_when_the_other_is_restored() -> None:
     link = FakeLink()
     link.go_live(PONG, calibrated=("emg_left",))
-    run = CalibrationRun(plan_for("pong"), fresh=False)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
     assert apply(run, link, 0.0) == []
     assert apply(run, link, CD) == [Calibrate("emg_right", "cycle")]
     parts = run.view(link.view()).steps[0].parts
@@ -140,7 +140,7 @@ def test_only_pending_signals_start_when_the_other_is_restored() -> None:
 def test_sensor_that_never_connects_fails_the_step_with_a_reason() -> None:
     link = FakeLink()
     link.go_live({"eeg": "connected", "emg": "disconnected"})
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     assert apply(run, link, 0.0) == []
     apply(run, link, CONNECT_WAIT_S - 1)
     assert run.view(link.view()).connect_error is None
@@ -165,7 +165,7 @@ def test_sensor_that_never_connects_fails_the_step_with_a_reason() -> None:
 def test_silence_timeout_is_extended_by_every_bridge_message() -> None:
     link = FakeLink()
     link.go_live(DARTS)
-    run = CalibrationRun(plan_for("darts"), fresh=False)
+    run = CalibrationRun(default_plan("darts"), fresh=False)
     apply(run, link, 0.0)
     now = 0.0
     for second in range(1, 61):  # в bridge.toml шаг длится 30 с и 6 сегментов
