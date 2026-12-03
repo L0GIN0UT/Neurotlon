@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol, get_args
 
 from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask
+from neurotlon_contracts.electrodes import Electrode
 
 SensorState = Literal["connecting", "connected", "disconnected", "emulated"]
 InvalidReason = Literal["artifact", "no_contact", "disconnected", "stale", "not_calibrated"]
@@ -204,6 +205,10 @@ class SignalSource(Protocol):
 
     def eeg_task(self) -> EegTask | None:
         """Задача действующей шкалы по блокам (в том числе запасной)."""
+        ...
+
+    def electrodes(self) -> tuple[Electrode, ...] | None:
+        """Посадка электродов BrainBit; None - в наборе нет `eeg`."""
         ...
 
     def calibration_status(self, signal: str) -> CalibrationProgress | None: ...

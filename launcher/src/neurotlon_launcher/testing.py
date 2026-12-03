@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
+from neurotlon_contracts.electrodes import Electrode
 from neurotlon_launcher.api import DisciplineConfig, Eligibility, ReceiptWarning, Team
 from neurotlon_launcher.bridge_link import (
     BurstRecord,
@@ -209,6 +210,7 @@ class FakeLink:
         self.samples: list[SampleRecord] = []
         self.bursts: list[BurstRecord] = []
         self.strikes: list[StrikeRecord] = []
+        self.electrodes: tuple[Electrode, ...] = ()
 
     def view(self) -> LinkView:
         return LinkView(
@@ -221,6 +223,7 @@ class FakeLink:
             self.generation,
             frozenset(self.focused),
             dict(self.quality),
+            self.electrodes,
         )
 
     def calibrate(self, signal: str, step: str, task: str | None = None) -> bool:

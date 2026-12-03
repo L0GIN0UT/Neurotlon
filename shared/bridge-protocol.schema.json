@@ -11,7 +11,8 @@
     { "$ref": "#/$defs/Strike" },
     { "$ref": "#/$defs/Calibrate" },
     { "$ref": "#/$defs/Reset" },
-    { "$ref": "#/$defs/Trial" }
+    { "$ref": "#/$defs/Trial" },
+    { "$ref": "#/$defs/Electrodes" }
   ],
   "$defs": {
     "SignalName": {
@@ -57,6 +58,34 @@
         "eeg_blocks",
         "eeg_trial"
       ]
+    },
+    "ElectrodeName": {
+      "enum": ["O1", "O2", "T3", "T4"]
+    },
+    "Electrode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "quality"],
+      "properties": {
+        "name": { "$ref": "#/$defs/ElectrodeName" },
+        "quality": { "enum": ["good", "unstable", "bad", "none"] },
+        "reason": { "enum": ["flat", "rail", "offset", "mains", "noise"] }
+      }
+    },
+    "ElectrodeList": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/Electrode" }
+    },
+    "Electrodes": {
+      "type": "object",
+      "required": ["type", "signal", "items"],
+      "properties": {
+        "type": { "const": "electrodes" },
+        "signal": { "const": "eeg" },
+        "items": { "$ref": "#/$defs/ElectrodeList" }
+      }
     },
     "Segment": {
       "type": "object",

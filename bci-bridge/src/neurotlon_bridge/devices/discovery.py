@@ -20,8 +20,10 @@ from typing import Any
 
 import numpy as np
 
+from neurotlon_contracts.electrodes import NO_DATA, to_items
 from neurotlon_contracts.sensor_devices import MAX_ADDRESS, MAX_NAME, clean_text
 
+from ..processing.contact import ContactConfig, ContactMonitor
 from ..processing.link import EmgLink, LinkConfig
 from ..source import Clock
 from .base import (
@@ -52,6 +54,7 @@ LEVEL_FULL_V = 3e-4  # RMS, которой соответствует урове
 LEVEL_WINDOW_S = 0.25
 DELIVERY_STEP = 0.05  # сдвиг доли дошедших пакетов, который считается изменением
 SAMPLE_BUFFER = 4000
+BRAINBIT_HZ = 250  # до ответа SDK о частоте
 PROBE_STEP_S = 0.05
 CLOSE_TIMEOUT_S = 9.0  # лаунчер ждёт выхода поиска 10 с (`launcher/discovery.py`)
 
@@ -75,7 +78,9 @@ class _Seen:
 class _Link:
     """Подключение к одному датчику; поля читает и пишет разные потоки, поэтому под замком."""
 
-    def __init__(self, address: str, kind: DeviceKind, clock: Clock) -> None:
+    def __init__(
+        self, address: str, kind: DeviceKind, clock: Clock, contact: ContactConfig
+    ) -> None:
         self.address = address
         self.kind: DeviceKind = kind
         self._clock = clock
@@ -86,7 +91,11 @@ class _Link:
         self._state = "connecting"
         self._serial = ""
         self._battery: int | None = None
-        self._contact: bool | None = None
+        self._contact: bool | None = None  # контакт Callibri, как его сообщает датчик
+        self._contact_cfg = contact
+        self._electrodes = (
+            ContactMonitor(BRAINBIT_HZ, contact, clock) if kind == "brainbit" else None
+        )
         self._error = ""
         self._hz = 1000
         self._quality = EmgLink(LinkConfig(), clock)  # только Callibri
@@ -103,13 +112,18 @@ class _Link:
     ) -> None:
         try:
             values = [float(row[0]) for row in rows]
+            block = None if self._electrodes is None else np.asarray(rows, dtype=float)
             with self._lock:
+                now = self._clock()
+                self._samples.extend(values)
                 now = self._clock()
                 self._samples.extend(values)
                 self._last_data = now
                 if self.kind == "callibri":
                     microvolts = np.asarray(values, dtype=float) * 1e6
                     self._quality.ingest(microvolts, packets, now, self._hz)
+                if block is not None and self._electrodes is not None:
+                    self._electrodes.push(block)
         except Exception:
             log.debug("битый пакет отсчётов", exc_info=True)
 
@@ -133,6 +147,8 @@ class _Link:
         battery = raw.battery()
         with self._lock:
             self.raw = raw
+            if self._electrodes is not None and hz != BRAINBIT_HZ:
+                self._electrodes = ContactMonitor(hz, self._contact_cfg, self._clock)
             self._hz = hz
             self._serial = serial
             if battery is not None and self._battery is None:
@@ -178,6 +194,9 @@ class _Link:
                         message["delivery"] = round(status.delivery, 2)
             if self._error:
                 message["error"] = self._error
+            if self._electrodes is not None and self._state in ("connected", "lost"):
+                found = self._electrodes.read() if self._state == "connected" else NO_DATA
+                message["electrodes"] = to_items(found)
             return message
 
     def _level(self) -> float | None:
@@ -234,8 +253,10 @@ class DiscoveryService:
         *,
         connect_timeout_s: float = CONNECT_TIMEOUT_S,
         probe_wait_s: float = PROBE_WAIT_S,
+        contact: ContactConfig | None = None,
     ) -> None:
         self._scanner = scanner
+        self._contact_cfg = contact or ContactConfig()
         self._clock = clock
         self._sleep = sleep
         self._connect_timeout_s = connect_timeout_s
@@ -313,7 +334,7 @@ class DiscoveryService:
             if problem is not None:
                 self._outbox.append(_failed(device_id, problem))
                 return
-            link = _Link(device_id, kind, self._clock)
+            link = _Link(device_id, kind, self._clock, self._contact_cfg)
             self._links[device_id] = link
             self._paused += 1
             self._refresh_aging()
@@ -603,6 +624,8 @@ class DiscoveryService:
         )
         delivery = message.get("delivery")
         key += (None if delivery is None else round(delivery / DELIVERY_STEP),)
+        electrodes = message.get("electrodes", [])
+        key += (tuple((e["name"], e["quality"], e.get("reason")) for e in electrodes),)
         level = message["level"]
         previous = None if force else self._sent.links.get(link.address)
         if previous is not None:

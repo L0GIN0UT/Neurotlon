@@ -9,6 +9,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
 from .processing.burst import BurstConfig, BurstDetector
 from .processing.cycle import CycleTimeline, default_segments
@@ -54,6 +55,29 @@ BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: пок
 BLOCKS_FS = 1000.0  # расписание `blocks` у эмулятора с точностью до миллисекунды
 NO_TRIAL_REASON = "эмулятор: шкала по пробе не уточняется"
 FAIL_KEY = "calib_fail"  # клавиша: идущая калибровка завершается сбоем
+CONTACT_KEY = "eeg_contact"  # клавиша: следующий набор посадки электродов
+CONTACT_PRESETS: dict[str, tuple[Electrode, ...]] = {
+    "good": (
+        Electrode("O1", "good"),
+        Electrode("O2", "good"),
+        Electrode("T3", "good"),
+        Electrode("T4", "good"),
+    ),
+    "mixed": (
+        Electrode("O1", "good"),
+        Electrode("O2", "unstable", "mains"),
+        Electrode("T3", "good"),
+        Electrode("T4", "bad", "mains"),
+    ),
+    "bad": (
+        Electrode("O1", "unstable", "noise"),
+        Electrode("O2", "bad", "mains"),
+        Electrode("T3", "bad", "flat"),
+        Electrode("T4", "bad", "rail"),
+    ),
+    "none": NO_DATA,
+}
+"""Состояния для проверки интерфейса без головной повязки."""
 
 
 @dataclass
@@ -86,7 +110,11 @@ class EmulatedSource:
         emg: EmgConfig | None = None,
         signals: Collection[str] | None = None,
         link: LinkConfig | None = None,
+        contact: str = "good",
     ) -> None:
+        if contact not in CONTACT_PRESETS:
+            raise ValueError(f"unknown contact preset: {contact}")
+        self._contact = contact
         self._signals = resolve_signals(profile, signals)
         self._clock = clock
         self._speed = speed
@@ -113,6 +141,9 @@ class EmulatedSource:
 
     def set_keys(self, pressed: set[str]) -> None:
         with self._lock:
+            if CONTACT_KEY in pressed and CONTACT_KEY not in self._keys:
+                names = list(CONTACT_PRESETS)
+                self._contact = names[(names.index(self._contact) + 1) % len(names)]
             self._keys = frozenset(pressed)
             if FAIL_KEY in self._keys:
                 for run in self._runs.values():
@@ -188,6 +219,16 @@ class EmulatedSource:
                 rising = level > self._values[name]
                 return level, EMG_PARTIAL_RISE_TAU_S if rising else EMG_DECAY_TAU_S
         return 0.0, EMG_DECAY_TAU_S
+
+    def set_contact(self, preset: str) -> None:
+        with self._lock:
+            self._contact = preset
+
+    def electrodes(self) -> tuple[Electrode, ...] | None:
+        if "eeg" not in self._signals:
+            return None
+        with self._lock:
+            return CONTACT_PRESETS[self._contact]
 
     def drain_strikes(self, signal: str) -> list[StrikeEvent]:
         self._check(signal)

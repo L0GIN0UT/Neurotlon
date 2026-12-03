@@ -21,6 +21,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
+from neurotlon_contracts.electrodes import Electrode, parse_items
+
 log = logging.getLogger(__name__)
 
 LinkState = Literal["connecting", "live", "lost"]
@@ -118,6 +120,7 @@ class LinkView:
     generation: int = 0  # растёт с каждым новым `hello` (мост перезапускался или переподключились)
     focused: frozenset[str] = frozenset()  # сигналы ЭЭГ со шкалой с пройденной задачей
     quality: Mapping[str, SignalQuality] = field(default_factory=dict)  # только с замечаниями
+    electrodes: tuple[Electrode, ...] = ()  # посадка BrainBit; пусто: мост не сообщал
 
     @property
     def emulated(self) -> bool:
@@ -259,6 +262,7 @@ class SocketBridgeLink:
         self._calibrated: set[str] = set()
         self._focused: set[str] = set()
         self._progress: dict[str, StepProgress] = {}
+        self._electrodes: tuple[Electrode, ...] = ()
         self._generation = 0
         self._seq = 0
         self._burst_n = 0
@@ -283,6 +287,7 @@ class SocketBridgeLink:
                 self._generation,
                 frozenset(self._focused),
                 dict(self._quality),
+                self._electrodes,
             )
 
     def recent(
@@ -362,6 +367,7 @@ class SocketBridgeLink:
             finally:
                 with self._lock:
                     self._sock = None
+                    self._electrodes = ()
                     if self._hello is not None:
                         self._link = "lost"
                 with contextlib.suppress(OSError):
@@ -409,6 +415,7 @@ class SocketBridgeLink:
                 self._calibrated = set(hello.calibrated)
                 self._focused = set(hello.focused)
                 self._progress = {}
+                self._electrodes = ()
                 self._bursts.clear()
                 self._strikes.clear()
             case "sample":
@@ -444,6 +451,10 @@ class SocketBridgeLink:
                     self._strike_n += 1
                     force = min(1.0, max(0.0, force))
                     self._strikes.append(StrikeRecord(self._strike_n, signal, int(t_ms), force))
+            case "electrodes":
+                found = parse_items(data.get("items"))
+                if data.get("signal") == "eeg" and found is not None:
+                    self._electrodes = found
             case _:
                 pass
 

@@ -2659,6 +2659,165 @@ body:has(.station) {
   line-height: 1.55;
 }
 
+.eeg-intro-row {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 1.6rem;
+  width: 100%;
+  min-height: 0;
+}
+
+/* со схемой посадки ряд занимает всё, что осталось над кнопками, а схема сжимается по высоте */
+.calib-intro-contact .eeg-intro-row {
+  flex: 1;
+}
+
+.eeg-intro-row.with-contact .eeg-intro {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 2rem 2.4rem;
+}
+
+.eeg-intro-row.with-contact .eeg-intro h2 {
+  font-size: 2.8rem;
+}
+
+.eeg-intro-row.with-contact .eeg-intro p {
+  font-size: 2rem;
+}
+
+.eeg-contact {
+  flex: 0 0 48rem;
+  display: flex;
+  min-height: 0;
+  padding: 1.2rem 1.4rem;
+}
+
+.eeg-contact .contact-head {
+  flex: 1 1 0;
+  min-height: 0;
+  max-width: none;
+}
+
+.contact-warning {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0;
+  padding: 0.8rem 1.4rem;
+  border: 2px solid var(--warn);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--warn) 14%, var(--surface));
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+.contact-warning svg {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  color: var(--warn);
+}
+
+/* схема посадки электродов: в настройке и перед калибровкой */
+.contact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.contact-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.contact-head {
+  width: 100%;
+  max-width: 38rem;
+  height: auto;
+}
+
+.contact-head .head-shape,
+.contact-head .head-line {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.electrode {
+  --tone: #7d89a8;
+}
+
+.electrode-good {
+  --tone: var(--good);
+}
+
+.electrode-unstable {
+  --tone: var(--warn);
+}
+
+.electrode-bad {
+  --tone: var(--bad);
+}
+
+.electrode circle {
+  fill: var(--tone);
+}
+
+.electrode path {
+  fill: none;
+  stroke: #0b0f1a;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.electrode text {
+  fill: var(--text);
+  font-size: 20px;
+}
+
+.electrode .electrode-name {
+  font-weight: 700;
+}
+
+.electrode .electrode-state {
+  fill: var(--tone);
+  font-weight: 700;
+}
+
+.electrode-bad .electrode-state {
+  fill: #ff8b88;
+}
+
+.electrode-forehead circle {
+  opacity: 0.6;
+}
+
+.electrode-forehead text {
+  fill: var(--muted);
+  font-size: 16px;
+}
+
+.contact-hint {
+  min-height: 4.4rem;
+  text-align: center;
+  font-size: 1.6rem;
+  line-height: 1.35;
+}
+
+.contact-hint p {
+  margin: 0 0 0.3rem;
+}
+
 /* три строки с равными краями: центр точки стоит на одном месте на отсчёте, покое и задаче.
    Середина вмещает наибольший круг движения (`MAX_AREA_RADIUS`, 0,18 высоты окна) и саму точку (0,07) */
 .phase-calm {

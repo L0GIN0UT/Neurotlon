@@ -2,7 +2,10 @@
 import { BackButton } from './BackButton.tsx'
 import { eegIntro, eegScene } from './calibration.ts'
 import type { CalibratingState } from './calibration.ts'
+import { ContactMap } from './ContactMap.tsx'
 import { dotMotion } from './eegDot.ts'
+import { badBack } from './electrodes.ts'
+import { Icon } from './Icon.tsx'
 import * as t from './texts.ts'
 import type { CalibrationStepView, Command } from './types.ts'
 import { useCalmDot } from './useCalmDot.ts'
@@ -12,12 +15,25 @@ type Send = (command: Command) => void
 /** Объяснение перед шагом ЭЭГ: калибровку начинает волонтёр кнопкой «Начать». */
 export function IntroPanel({ state, send }: { state: CalibratingState; send: Send }) {
   return (
-    <div className="calib-running" data-testid="calib-intro">
-      <div className="eeg-intro card">
-        <h2>{t.CALIB.eeg.introTitle}</h2>
-        <p data-testid="eeg-intro-text">{eegIntro(state)}</p>
+    <div className={`calib-running${state.electrodes ? ' calib-intro-contact' : ''}`} data-testid="calib-intro">
+      <div className={`eeg-intro-row${state.electrodes ? ' with-contact' : ''}`}>
+        <div className="eeg-intro card">
+          <h2>{t.CALIB.eeg.introTitle}</h2>
+          <p data-testid="eeg-intro-text">{eegIntro(state)}</p>
+        </div>
+        {state.electrodes && (
+          <div className="eeg-contact card">
+            <ContactMap electrodes={state.electrodes} />
+          </div>
+        )}
       </div>
       <div className="calib-actions calib-actions-end">
+        {state.electrodes && badBack(state.electrodes) && (
+          <p className="contact-warning" role="status" data-testid="contact-warning">
+            <Icon name="x" />
+            {t.CONTACT.warning}
+          </p>
+        )}
         <BackButton send={send} />
         <button
           type="button"

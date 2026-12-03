@@ -43,6 +43,16 @@ export interface SetupFormView {
   reach_force: number
 }
 
+export type ElectrodeName = 'O1' | 'O2' | 'T3' | 'T4'
+export type ElectrodeQuality = 'good' | 'unstable' | 'bad' | 'none'
+
+/** Посадка одного электрода повязки (оценивает мост); `reason` у `unstable` и `bad`. */
+export interface ElectrodeView {
+  name: ElectrodeName
+  quality: ElectrodeQuality
+  reason?: 'flat' | 'rail' | 'offset' | 'mains' | 'noise'
+}
+
 export type SensorLinkState = 'connecting' | 'connected' | 'failed' | 'lost'
 
 /** Устройство из фонового поиска ядра. Назначенные идут первыми, остальные по времени обнаружения. */
@@ -67,6 +77,8 @@ export interface SensorEntry {
   quality?: string | null
   /** Доля дошедших пакетов 0…1. */
   delivery?: number | null
+  /** Только подключённый BrainBit; у старого ядра поля нет. */
+  electrodes?: ElectrodeView[] | null
 }
 
 export interface SensorsView {
@@ -157,6 +169,8 @@ export type StateView =
       players: CandidateView[]
       link: 'connecting' | 'live' | 'lost'
       sensors: SensorView[]
+      /** Посадка электродов ЭЭГ вживую; null или нет поля: мост не оценивает. */
+      electrodes?: ElectrodeView[] | null
       /** Настройка стенда: задача ЭЭГ, `attention` или `count`. */
       eeg_task?: string
       /** Настройка стенда: скорость точки; у старого ядра нет. */
