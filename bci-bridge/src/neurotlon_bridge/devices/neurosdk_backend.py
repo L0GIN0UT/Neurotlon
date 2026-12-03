@@ -44,6 +44,7 @@ SDK_HINT = (
     "(uv sync) или проверьте, что нативные библиотеки SDK не блокирует антивирус"
 )
 NOT_FOUND_HINT = "Устройство не найдено: включите датчик и подождите, пока оно появится в списке"
+STOPPING = "мост останавливается"
 BLUETOOTH_HINT = (
     "Bluetooth-адаптер не найден или выключен: вставьте USB-адаптер и включите Bluetooth в Windows"
 )
@@ -70,6 +71,7 @@ class NeuroSdkBackend:
         self._known: dict[str, tuple[DeviceInfo, Any]] = {}  # адрес -> (инфо, SensorInfo SDK)
         self._claimed: set[str] = set()
         self._streaming = False  # scanner.start() вызван, stop() ещё нет
+        self._closing = threading.Event()  # мост останавливается
         try:
             from neurosdk.cmn_types import SensorFamily
 
@@ -149,6 +151,7 @@ class NeuroSdkBackend:
     def open_sensor(
         self, serial: str, kind: DeviceKind, handlers: SensorHandlers, address: str = ""
     ) -> RawSensor:
+        self._refuse_when_closing()
         wanted = serial.strip().lower()
         by_address = address.strip()
         # С адресом сначала ищем только его: безымянные датчики не пробуем подключением.
@@ -157,9 +160,13 @@ class NeuroSdkBackend:
             # Нужного датчика нет в списке: ищем один раз и выходим, как только он появился.
             # Поиск идёт под своим замком и не мешает подключению других датчиков.
             with self._scan_lock:
+                self._refuse_when_closing()  # пока ждали замок, могли попросить остановиться
                 if not self._knows(wanted, by_address, kind):
                     self._scan_locked(
-                        self._scan_s, until=lambda: self._knows(wanted, by_address, kind)
+                        self._scan_s,
+                        until=lambda: (
+                            self._closing.is_set() or self._knows(wanted, by_address, kind)
+                        ),
                     )
             sensor = self._open_known(wanted, by_address, kind, handlers, probe=True)
         if sensor is None:
@@ -169,6 +176,13 @@ class NeuroSdkBackend:
                 else f"{kind} с адресом {address} не найден"
             )
         return sensor
+
+    def begin_close(self) -> None:
+        self._closing.set()
+
+    def _refuse_when_closing(self) -> None:
+        if self._closing.is_set():
+            raise DeviceError(STOPPING)
 
     def close(self) -> None:
         with self._scan_lock:
@@ -287,6 +301,7 @@ class NeuroSdkBackend:
             if address in self._claimed:
                 return None
             sdk_info = self._known[address][1]
+        self._refuse_when_closing()
         sdk_sensor = self._ensure_scanner().create_sensor(sdk_info)
         try:
             if sdk_sensor.state != SensorState.StateInRange:

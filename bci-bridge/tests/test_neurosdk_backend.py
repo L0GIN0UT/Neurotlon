@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from neurotlon_bridge.config import BridgeConfig
 from neurotlon_bridge.devices.base import (
     BluetoothUnavailableError,
     DeviceError,
@@ -19,6 +20,8 @@ from neurotlon_bridge.devices.base import (
 )
 from neurotlon_bridge.devices.neurosdk_backend import NeuroSdkBackend
 from neurotlon_bridge.devices.sdk_sensor import SdkSensor as Wrapper
+from neurotlon_bridge.hardware_source import HardwareSource
+from neurotlon_contracts.sensor_devices import DeviceRef
 
 
 def _enum(name: str, *members: str) -> Any:
@@ -531,3 +534,69 @@ def test_serial_after_connect_is_cleaned(sdk: type[SdkScanner]) -> None:
     backend = make_backend()
     backend.sensors()
     assert backend.connect("A1", "callibri", Collector().handlers()).serial_number() == "CA-1"
+
+
+def test_stopping_interrupts_a_running_search_and_starts_no_new_one(sdk: type[SdkScanner]) -> None:
+    backend = NeuroSdkBackend(30.0, sleep=lambda _s: time.sleep(0.02))
+    errors: list[Exception] = []
+
+    def open_missing(address: str) -> None:
+        try:
+            backend.open_sensor("", "callibri", Collector().handlers(), address=address)
+        except DeviceError as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=open_missing, args=(a,)) for a in ("A1", "A2")]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + 3
+    while sdk.start_calls == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    started = time.monotonic()
+    backend.begin_close()
+    for thread in threads:
+        thread.join(5)
+    assert time.monotonic() - started < 1.5
+    assert len(errors) == 2
+    assert sdk.start_calls == 1 and sdk.stop_calls == 1  # второй поиск не начинался
+    with pytest.raises(DeviceError, match="останавливается"):
+        backend.open_sensor("", "callibri", Collector().handlers(), address="A1")
+    assert sdk.start_calls == 1
+
+
+def test_no_sensor_is_created_once_the_bridge_is_stopping(sdk: type[SdkScanner]) -> None:
+    sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "", "A1")]
+    sdk.sensors_by_address = {"A1": SdkSensor("CA-1")}
+    backend = make_backend()
+    backend.sensors()
+    backend.begin_close()
+    with pytest.raises(DeviceError, match="останавливается"):
+        backend.open_sensor("", "callibri", Collector().handlers(), address="A1")
+    assert "StartSignal" not in sdk.sensors_by_address["A1"].log
+    assert "disconnect" not in sdk.sensors_by_address["A1"].log
+
+
+def test_the_bridge_stops_quickly_while_the_second_sensor_is_still_searched(
+    sdk: type[SdkScanner],
+) -> None:
+    sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "CAL-L", "A1")]
+    found = SdkSensor("CAL-L")
+    sdk.sensors_by_address = {"A1": found}
+    backend = NeuroSdkBackend(30.0, sleep=lambda _s: time.sleep(0.02))
+    config = BridgeConfig(
+        devices={
+            "emg_left": DeviceRef(address="A1", kind="callibri"),
+            "emg_right": DeviceRef(address="A2", kind="callibri"),
+        }
+    )
+    source = HardwareSource("pong", config, backend)
+    source.start()
+    deadline = time.monotonic() + 5
+    while source.state("emg_left") != "connected" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert source.state("emg_left") == "connected"
+    assert source.state("emg_right") == "connecting"  # ищется
+    started = time.monotonic()
+    source.close()
+    assert time.monotonic() - started < 3
+    assert "disconnect" in found.log

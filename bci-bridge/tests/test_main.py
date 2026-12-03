@@ -239,3 +239,39 @@ def test_bridge_process_exits_cleanly_when_the_pipe_closes() -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_a_dead_server_thread_ends_the_process_so_that_the_launcher_restarts_it() -> None:
+    code = (
+        "import asyncio, sys\n"
+        "from neurotlon_bridge import server\n"
+        "from neurotlon_bridge.__main__ import main\n"
+        "async def broken(self):\n"
+        "    await self._server.start()\n"
+        "    self._ready.set()\n"
+        "    await asyncio.sleep(0.3)\n"
+        "    raise RuntimeError('server died')\n"
+        "server.BridgeThread._main = broken\n"
+        "sys.exit(main(['--emulate', '--headless', '--port', '0', '--stop-on-stdin-eof']))\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdin=subprocess.PIPE,  # остаётся открытым: выйти мост должен сам
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    try:
+        assert proc.wait(timeout=30) == 4
+        assert proc.stderr is not None
+        assert "server died" in proc.stderr.read()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for stream in (proc.stdin, proc.stderr):
+            if stream is not None:
+                stream.close()

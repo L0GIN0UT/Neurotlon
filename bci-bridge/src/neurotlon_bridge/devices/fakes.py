@@ -88,6 +88,7 @@ class FakeBackend:
         self.sensors = {s.serial: s for s in sensors}
         self.check_error: DeviceError | None = None
         self.open_calls: list[str] = []
+        self.closing = False
         self.closed = False
         self.scan_seconds: float | None = None
 
@@ -112,6 +113,9 @@ class FakeBackend:
         sensor.handlers = handlers
         sensor.closed = False
         return sensor
+
+    def begin_close(self) -> None:
+        self.closing = True
 
     def close(self) -> None:
         self.closed = True

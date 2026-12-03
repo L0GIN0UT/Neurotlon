@@ -230,6 +230,7 @@ class DiscoveryService:
         self._serials: dict[str, str] = {}  # адрес -> серийный номер, узнанный после подключения
         self._links: dict[str, _Link] = {}
         self._opening: list[threading.Thread] = []  # вызовы `scanner.connect`, ещё не вернулись
+        self._releases: list[threading.Thread] = []  # идущие отключения при выходе
         self._outbox: list[Message] = []
         self._scanning = False  # поиск включён лаунчером (может быть на паузе)
         self._paused = 0  # сколько подключений идут сейчас
@@ -331,6 +332,28 @@ class DiscoveryService:
         link.cancelled = True  # подключение в разгаре: отпустит само по окончании
         link.close()
 
+    def release_connected(self) -> None:
+        """Выход начался: сразу отключать то, что уже подключено, и больше не искать.
+
+        Начатое подключение не отменяется: его дожидаются отдельно, потом зовут `close()`.
+        """
+        with self._lock:
+            self._scanning = False
+            self._refresh_aging()
+            ready = [a for a, link in self._links.items() if link.state != "connecting"]
+            links = [self._links.pop(address) for address in ready]
+        self._start_releases(links)
+
+    def _start_releases(self, links: Sequence[_Link]) -> None:
+        for link in links:
+            link.cancelled = True
+            thread = threading.Thread(
+                target=link.close, name=f"release-{link.address}", daemon=True
+            )
+            thread.start()
+            with self._lock:
+                self._releases.append(thread)
+
     def close(self, timeout_s: float = CLOSE_TIMEOUT_S) -> None:
         """Отпустить все датчики и сканер.
 
@@ -343,16 +366,10 @@ class DiscoveryService:
             self._links.clear()
             self._scanning = False
             self._refresh_aging()
-            opening = list(self._opening)
-        for link in links:
-            link.cancelled = True
-        releases = [
-            threading.Thread(target=link.close, name=f"release-{link.address}", daemon=True)
-            for link in links
-        ]
-        for thread in releases:
-            thread.start()
-        for thread in releases + opening:
+        self._start_releases(links)
+        with self._lock:
+            pending = self._releases + self._opening
+        for thread in pending:
             thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 log.warning("%s не завершилось за %.1f с", thread.name, timeout_s)

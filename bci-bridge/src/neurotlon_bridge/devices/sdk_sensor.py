@@ -28,7 +28,7 @@ RESTART_INTERVAL_S = 3.0
 RETRY_INTERVAL_S = 3.0
 BACKOFF_FACTORS = (1, 2, 4, 10)  # 3, 6, 12, 30 с при базовых 3 с
 FAST_RETRY_S = 1.5  # пауза после неудачи, пока идёт быстрое окно после старта
-JOIN_TIMEOUT_S = 20.0
+JOIN_TIMEOUT_S = 8.0  # начатое подключение при остановке; лаунчер ждёт мост 10 с
 BUFFER_BATCHES = 20000
 
 

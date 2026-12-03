@@ -289,8 +289,12 @@ class SetupStation(LiveState):
             just_saved = self._save(form)
             self._publish()
         if just_saved:
-            self._session.close()  # без замка станции: датчики отпускаются до 10 с
-            self.saved.set()
+            try:
+                self._session.close()  # без замка станции: датчики отпускаются до 10 с
+            except Exception:
+                log.exception("поиск датчиков не закрылся, всё равно перезапускаем")
+            finally:
+                self.saved.set()  # настройки записаны: стенд должен перезапуститься
         return True
 
     def _plan_probe(self, form: SetupForm) -> None:
@@ -388,11 +392,11 @@ class SetupStation(LiveState):
             self._publish()
 
     def _check(self, form: SetupForm, version: int) -> None:
-        if form.sensors != "hardware":
-            # Режим сменили на эмулятор: Bluetooth не держим. Отключение датчиков занимает
-            # секунды, поэтому оно здесь, а не под замком станции.
-            self._session.halt()
         try:
+            if form.sensors != "hardware":
+                # Режим сменили на эмулятор: Bluetooth не держим. Отключение датчиков занимает
+                # секунды, поэтому оно здесь, а не под замком станции.
+                self._session.halt()
             result = self._service.check(form)
         except Exception:
             log.exception("setup check failed")

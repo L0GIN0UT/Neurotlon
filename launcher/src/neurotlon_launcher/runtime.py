@@ -157,6 +157,8 @@ class StationRuntime:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
+        if self.bridge:
+            self.bridge.request_stop()  # датчики отпускаются, пока закрывается остальное
         self.machine.close()
         if self.bridge:
             self.bridge.stop()

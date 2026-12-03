@@ -257,7 +257,7 @@ def test_stop_waits_ten_seconds_for_the_bridge_and_only_then_kills_it(
 
     class Stuck(FakeProc):
         def wait(self, timeout: float | None = None) -> int:
-            if timeout == sensors.STOP_WAIT_S and not self.terminated:
+            if timeout is not None and timeout > 5 and not self.terminated:
                 waits.append(timeout)
                 raise subprocess.TimeoutExpired("bridge", timeout)
             return super().wait(timeout)
@@ -276,7 +276,8 @@ def test_stop_waits_ten_seconds_for_the_bridge_and_only_then_kills_it(
     wait_until(lambda: bridge.status().ok)
     bridge.stop()
     assert sensors.STOP_WAIT_S == 10.0
-    assert waits == [10.0] and proc.stdin.closed and proc.terminated
+    assert len(waits) == 1 and waits[0] is not None and 9.0 < waits[0] <= 10.0
+    assert proc.stdin.closed and proc.terminated
     assert "принудительно" in caplog.text
 
 
@@ -590,3 +591,46 @@ def wait_dead(pid: int, timeout: float = 10.0) -> bool:
             return True
         time.sleep(0.1)
     return False
+
+
+def test_request_stop_closes_the_pipe_at_once_and_stop_only_waits_for_the_rest(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    block = threading.Event()
+    proc = FakeProc(0, "", block)
+    started = threading.Event()
+
+    def popen(args: Sequence[str]) -> Any:
+        started.set()
+        return proc
+
+    bridge = BridgeProcess(["bridge.exe"], "hardware", popen)
+    bridge.start()
+    assert started.wait(5)
+    wait_until(lambda: bridge.status().ok)
+    bridge.request_stop()
+    assert proc.stdin.closed and not proc.terminated
+    with caplog.at_level(logging.INFO):
+        bridge.stop()
+    assert "мост остановился сам" in caplog.text
+
+
+def test_leaving_the_runtime_asks_the_bridge_to_stop_before_anything_else() -> None:
+    calls: list[str] = []
+
+    class Spy:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def __getattr__(self, method: str) -> Any:
+            def call() -> bool:
+                calls.append(f"{self.name}.{method}")
+                return True
+
+            return call
+
+    runtime = StationRuntime.__new__(StationRuntime)
+    for name in ("machine", "bridge", "heartbeat", "sender", "api", "outbox"):
+        setattr(runtime, name, Spy(name))
+    runtime.__exit__(None, None, None)
+    assert calls[:3] == ["bridge.request_stop", "machine.close", "bridge.stop"]

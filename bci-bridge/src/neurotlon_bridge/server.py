@@ -356,6 +356,15 @@ class BridgeThread:
         if self._error is not None:
             raise self._error
 
+    @property
+    def alive(self) -> bool:
+        return self._thread.is_alive()
+
+    @property
+    def error(self) -> BaseException | None:
+        """Из-за чего поток сервера закончился сам."""
+        return self._error
+
     def stop(self) -> None:
         if self._thread.ident is None:
             return

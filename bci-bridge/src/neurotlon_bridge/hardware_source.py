@@ -526,6 +526,7 @@ class HardwareSource:
     def close(self) -> None:
         # Сначала всем сообщаем о закрытии, затем освобождаем параллельно:
         # остановка не должна быть суммой времён отдельных датчиков.
+        self._backend.begin_close()  # идущий поиск прерывается, новых не будет
         for channel in self._channels.values():
             channel.begin_close()
         threads = [

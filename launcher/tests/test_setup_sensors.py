@@ -801,3 +801,34 @@ def test_releasing_bluetooth_for_the_emulator_does_not_freeze_the_screen(rig: Ri
     released.set()
     wait_until(lambda: rig.state()["phase"] != "checking")
     assert rig.spawner.last.killed
+
+
+def test_a_failure_while_closing_the_search_still_restarts_the_station(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    ready_to_save(rig)
+    real_close = rig.session.close
+
+    def broken() -> None:
+        rig.session.close = real_close  # type: ignore[method-assign]
+        raise RuntimeError("SDK упал при отключении")
+
+    rig.session.close = broken  # type: ignore[method-assign]
+    assert rig.station.command("setup_save", rig.form())
+    assert rig.station.saved.is_set()
+    assert rig.state()["phase"] == "saved"
+    assert "SDK упал при отключении" in caplog.text
+
+
+def test_a_failure_while_releasing_for_the_emulator_does_not_stick_on_checking(rig: Rig) -> None:
+    rig.start()
+
+    def broken(final: bool = False) -> None:
+        raise RuntimeError("SDK упал при отключении")
+
+    real_halt = rig.session.halt
+    rig.session.halt = broken  # type: ignore[method-assign]
+    assert rig.station.command("setup_check", rig.form(sensors="emulate"))
+    wait_until(lambda: rig.state()["phase"] != "checking")
+    assert rig.state()["phase"] == "form" and rig.state()["error"]
+    rig.session.halt = real_halt  # type: ignore[method-assign]

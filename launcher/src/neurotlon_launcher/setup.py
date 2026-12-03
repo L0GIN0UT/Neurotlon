@@ -33,6 +33,7 @@ from .config import (
     EEG_TASKS,
     ConfigError,
     load_config,
+    log_replaced_settings,
 )
 from .sensors import SensorService, duplicate_devices, missing_roles, roles_for
 
@@ -168,6 +169,7 @@ class SetupService:
             config = load_config(self._path)
         except ConfigError:
             return form
+        log_replaced_settings(config)
         form["server_url"] = config.server_url
         saved_game = config.game_command[0]
         # Игра из установщика не запоминается как выбор админа: её подбирают заново по станции.
