@@ -43,7 +43,8 @@ VOLTS_TO_MICROVOLTS = 1e6
 EEG_CHANNELS = ("O1", "O2", "T3", "T4")
 EEG_RANGE_UV = 500_000  # BDF, 24 бита: шаг 0,06 мкВ
 EMG_RANGE_UV = 20_000  # EDF, 16 бит: шаг 0,61 мкВ
-MARKS = frozenset({"game_start", "game_end"})
+# отметки лаунчера: игра и вариант точки на экране в задаче на внимание
+MARKS = frozenset({"game_start", "game_end", "dot_moving", "dot_still"})
 EVENT_NUMBERS = (
     *("rest", "peak", "spread", "force", "rise"),  # ЭМГ
     *("k", "m_rest", "sd_rest", "emg_med", "emg_sd", "z_b_p90", "z_hi", "focused", "auc"),  # ЭЭГ
@@ -86,7 +87,7 @@ class SignalRecorder(Protocol):
         ...
 
     def mark(self, line: str) -> None:
-        """Отметка лаунчера из stdin: начало и конец игры; прочее игнорируется."""
+        """Отметка лаунчера из stdin (`MARKS`); прочее игнорируется."""
         ...
 
     def close(self) -> None: ...
