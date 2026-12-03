@@ -37,6 +37,7 @@ import { CalmPanel, IntroPanel } from './EegPanels.tsx'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
 import { playerName } from './model.ts'
+import { signalWarning } from './sensorModel.ts'
 import { SignalChart } from './SignalChart.tsx'
 import * as t from './texts.ts'
 import type { CalibrationStepView, CandidateView, Command } from './types.ts'
@@ -559,6 +560,25 @@ function TopChips({ state }: { state: CalibratingState }) {
   )
 }
 
+/** Плохая связь или плоский сигнал ЭМГ: видно на любой стадии калибровки. */
+function SignalWarnings({ state }: { state: CalibratingState }) {
+  const named = state.sensors.filter((s) => s.signal.startsWith('emg')).length > 1
+  const warnings = state.sensors.flatMap((sensor) => {
+    const text = signalWarning(sensor.quality, sensor.delivery)
+    return text ? [{ signal: sensor.signal, text: named ? `${sensorName(sensor)}. ${text}` : text }] : []
+  })
+  if (warnings.length === 0) return null
+  return (
+    <ul className="signal-warnings" role="status" data-testid="signal-warnings">
+      {warnings.map((warning) => (
+        <li key={warning.signal} className="card">
+          {warning.text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 /** Экран «Калибровка»: шаги слева, активный шаг или проверка сигнала в центре. */
 export function CalibrationScreen({
   state,
@@ -608,10 +628,13 @@ export function CalibrationScreen({
 
   return (
     <div className="calib" data-link={state.link}>
-      <header className="calib-top">
-        <h1>{t.CALIB.title}</h1>
-        {!connecting && <TopChips state={state} />}
-      </header>
+      <div className="calib-head">
+        <header className="calib-top">
+          <h1>{t.CALIB.title}</h1>
+          {!connecting && <TopChips state={state} />}
+        </header>
+        <SignalWarnings state={state} />
+      </div>
       <div className="calib-body">
         <ol className="calib-steps" aria-label={t.CALIB.steps}>
           {state.steps.map((step) => (

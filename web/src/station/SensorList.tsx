@@ -3,7 +3,7 @@ import type { KeyboardEvent } from 'react'
 import { Icon } from './Icon.tsx'
 import { Notice } from './Notice.tsx'
 import * as t from './texts.ts'
-import { linkStatus, rssiBars } from './sensorModel.ts'
+import { linkStatus, rssiBars, signalWarning } from './sensorModel.ts'
 import type { Command, SensorEntry, SensorsView } from './types.ts'
 
 const IDLE: SensorsView = { phase: 'idle', error: null, devices: [] }
@@ -161,6 +161,7 @@ function AssignedRow({
   }
   const status = linkStatus(d)
   const muscle = d.kind === 'callibri' && d.link === 'connected'
+  const warning = muscle ? signalWarning(d.quality, d.delivery) : null
   const level = Math.min(1, Math.max(0, d.level ?? 0))
   return (
     <li className="sensor-row assigned" data-testid={`role-${role}`} data-role={role} tabIndex={-1}>
@@ -176,6 +177,11 @@ function AssignedRow({
           {d.battery !== null && <span className="sensor-battery">{t.SETUP.sensorsBattery(d.battery)}</span>}
         </span>
         {d.error && <span className="sensor-error">{d.error}</span>}
+        {warning && (
+          <span className="sensor-error" role="status">
+            {warning}
+          </span>
+        )}
         {muscle && (
           <div className="sensor-level">
             <div

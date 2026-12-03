@@ -1774,6 +1774,27 @@ body:has(.station) {
   white-space: nowrap;
 }
 
+.calib-head {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.signal-warnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  font-size: 1.5rem;
+  color: #ff8b88;
+}
+
+.signal-warnings li {
+  padding: 0.6rem 1.2rem;
+}
+
 .calib-chips {
   display: flex;
   flex-wrap: wrap;
