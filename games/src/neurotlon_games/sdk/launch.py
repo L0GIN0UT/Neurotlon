@@ -16,9 +16,21 @@ Side = Literal["left", "right"]
 # поля `launch.rules` своей дисциплины; остальные игра игнорирует
 RULE_FIELDS: dict[str, tuple[str, ...]] = {
     "pong": ("points_to_win", "sets"),
-    "darts": ("throws",),
-    "football": ("goal_balls", "element_limit_s", "single_sensor"),
+    "darts": ("throws", "reach_force"),
+    "football": ("goal_balls", "element_limit_s", "single_sensor", "reach_force"),
 }
+
+# `reach_force` (дартс, футбол): сила рывка, с которой дротик долетает, а удар докатывается
+REACH_FORCE_MIN = 0.35
+REACH_FORCE_MAX = 0.9
+REACH_FORCE_DEFAULT = 0.6
+
+
+def normalize_reach_force(value: object) -> float:
+    """Не число или NaN: значение по умолчанию; вне границ: ближайшая граница."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value != value:
+        return REACH_FORCE_DEFAULT
+    return float(min(max(value, REACH_FORCE_MIN), REACH_FORCE_MAX))
 
 
 class LaunchError(ValueError):
@@ -42,6 +54,10 @@ class LaunchRules:
     goal_balls: int = 3  # футбол
     element_limit_s: int = 90  # футбол
     single_sensor: bool = False  # футбол
+    reach_force: float = REACH_FORCE_DEFAULT  # дартс и футбол, всегда в границах
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "reach_force", normalize_reach_force(self.reach_force))
 
 
 DARTS_POINTS_PER_THROW = 2  # лучший бросок дартса: 2 очка
@@ -148,7 +164,7 @@ def _signals(raw: list[str] | None) -> tuple[str, ...] | None:
 def _rules(discipline: str, raw: dict[str, Any]) -> LaunchRules:
     values: dict[str, Any] = {k: raw[k] for k in RULE_FIELDS[discipline] if k in raw}
     for name, value in values.items():
-        if not isinstance(value, bool):
+        if name != "reach_force" and not isinstance(value, bool):
             values[name] = int(value)  # схема считает 5.0 целым числом
     return LaunchRules(**values)
 
