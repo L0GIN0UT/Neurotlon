@@ -207,7 +207,7 @@ describe('calibration screen', () => {
         steps: [step({ status: 'done' }), baselineStep()],
       }),
     )
-    expect(screen.getByText('Приготовьтесь: скоро начнётся калибровка ЭЭГ')).toBeTruthy()
+    expect(screen.getByTestId('eeg-timer').textContent).toContain('До начала')
     expect(screen.getByTestId('big-digit').textContent).toBe('3')
     act(() =>
       FakeEventSource.events()?.emitRaw(
@@ -235,7 +235,7 @@ describe('calibration screen', () => {
     await screen.findByText('Проверка сигнала')
   })
 
-  it('draws a small static dot for EEG: no pulsing animation', async () => {
+  it('draws a static dot for EEG: no pulsing animation', async () => {
     await show(
       calibrating({
         steps: [step({ status: 'done' }), baselineStep({ status: 'running' })],
