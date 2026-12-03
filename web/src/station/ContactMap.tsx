@@ -47,7 +47,7 @@ export function ContactMap({ electrodes }: { electrodes: readonly ElectrodeView[
   return (
     <div className="contact" data-testid="contact-map">
       <p className="contact-title">{t.CONTACT.title}</p>
-      <svg className="contact-head" viewBox="0 0 560 392" role="img" aria-label={`${t.CONTACT.title}. ${summary}`}>
+      <svg className="contact-head" viewBox="-24 8 608 384" role="img" aria-label={`${t.CONTACT.title}. ${summary}`}>
         <path className="head-line" d="M 256 52 L 280 18 L 304 52" />
         <path className="head-line" d="M 146 160 C 120 152 120 224 146 216" />
         <path className="head-line" d="M 414 160 C 440 152 440 224 414 216" />

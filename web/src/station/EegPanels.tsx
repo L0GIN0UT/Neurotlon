@@ -15,7 +15,7 @@ type Send = (command: Command) => void
 /** Объяснение перед шагом ЭЭГ: калибровку начинает волонтёр кнопкой «Начать». */
 export function IntroPanel({ state, send }: { state: CalibratingState; send: Send }) {
   return (
-    <div className="calib-running" data-testid="calib-intro">
+    <div className={`calib-running${state.electrodes ? ' calib-intro-contact' : ''}`} data-testid="calib-intro">
       <div className={`eeg-intro-row${state.electrodes ? ' with-contact' : ''}`}>
         <div className="eeg-intro card">
           <h2>{t.CALIB.eeg.introTitle}</h2>
@@ -27,13 +27,13 @@ export function IntroPanel({ state, send }: { state: CalibratingState; send: Sen
           </div>
         )}
       </div>
-      {state.electrodes && badBack(state.electrodes) && (
-        <p className="contact-warning" role="status" data-testid="contact-warning">
-          <Icon name="x" />
-          {t.CONTACT.warning}
-        </p>
-      )}
       <div className="calib-actions calib-actions-end">
+        {state.electrodes && badBack(state.electrodes) && (
+          <p className="contact-warning" role="status" data-testid="contact-warning">
+            <Icon name="x" />
+            {t.CONTACT.warning}
+          </p>
+        )}
         <BackButton send={send} />
         <button
           type="button"

@@ -2647,6 +2647,11 @@ body:has(.station) {
   min-height: 0;
 }
 
+/* со схемой посадки ряд занимает всё, что осталось над кнопками, а схема сжимается по высоте */
+.calib-intro-contact .eeg-intro-row {
+  flex: 1;
+}
+
 .eeg-intro-row.with-contact .eeg-intro {
   flex: 1 1 0;
   justify-content: center;
@@ -2658,27 +2663,33 @@ body:has(.station) {
 }
 
 .eeg-intro-row.with-contact .eeg-intro p {
-  font-size: 1.9rem;
+  font-size: 2rem;
 }
 
 .eeg-contact {
-  flex: 0 0 46rem;
+  flex: 0 0 48rem;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 1.4rem 1.6rem;
+  min-height: 0;
+  padding: 1.2rem 1.4rem;
+}
+
+.eeg-contact .contact-head {
+  flex: 1 1 0;
+  min-height: 0;
+  max-width: none;
 }
 
 .contact-warning {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 1rem;
   margin: 0;
-  padding: 1rem 1.6rem;
+  padding: 0.8rem 1.4rem;
   border: 2px solid var(--warn);
   border-radius: 1rem;
   background: color-mix(in srgb, var(--warn) 14%, var(--surface));
-  font-size: 1.8rem;
+  font-size: 1.6rem;
   font-weight: 600;
 }
 
@@ -2707,7 +2718,7 @@ body:has(.station) {
 
 .contact-head {
   width: 100%;
-  max-width: 42rem;
+  max-width: 38rem;
   height: auto;
 }
 
