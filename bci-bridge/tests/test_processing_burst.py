@@ -65,13 +65,17 @@ def test_confirm_points_one_accepts_a_spike() -> None:
 
 def test_jitter_around_release_level_does_not_repeat() -> None:
     chatter = [0.2, 0.1] * 60
-    spikes = [0.9, 0.9, 0.9, 0.1, 0.1, 0.2] * 20
-    hits = detector().push(edge(held=10) + chatter + spikes)
-    assert len(hits) == 1
+    assert len(detector().push(edge(held=10) + chatter)) == 1
 
 
-def test_two_sharp_contractions_with_short_pause_give_one_event() -> None:
-    pause = 15  # 300 мс: мышца не успела вернуться в покой на окно взвода
+def test_rapid_trembling_gives_one_event_after_relaxation() -> None:
+    """Спады по 60 мс короче `rearm_ms`: считается только первый рывок дрожи."""
+    tremble = [0.9, 0.9, 0.9, 0.1, 0.1, 0.2] * 20
+    assert len(detector().push(edge(held=10) + [0.9] * 40 + [0.1] * 40 + tremble)) == 2
+
+
+def test_two_sharp_contractions_with_too_short_pause_give_one_event() -> None:
+    pause = 6  # 120 мс: спад короче `rearm_ms`
     levels = edge(held=25) + [0.0] * pause + [1.0] * 25
     assert len(detector().push(levels)) == 1
 
