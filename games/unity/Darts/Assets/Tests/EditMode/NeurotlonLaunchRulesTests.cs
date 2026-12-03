@@ -135,6 +135,42 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(7, made);
         }
 
+        // Настоящие строки JSON: JsonUtility не отличает отсутствие числа от 0 без инициализатора поля.
+        [TestCase("")]
+        [TestCase(",\"rules\":null")]
+        [TestCase(",\"rules\":{}")]
+        [TestCase(",\"rules\":{\"throws\":3}")]
+        [TestCase(",\"rules\":{\"reach_force\":null}")]
+        [TestCase(",\"rules\":{\"reach_force\":\"abc\"}")]
+        [TestCase(",\"rules\":{\"reach_force\":\"0.8\"}")]
+        [TestCase(",\"rules\":{\"reach_force\":true}")]
+        [TestCase(",\"rules\":{\"reach_force\":{}}")]
+        [TestCase(",\"rules\":{\"reach_force\":[0.8]}")]
+        [TestCase(",\"rules\":{\"reach_force\":NaN}")]
+        public void WithoutANumberTheReachForceIsTheDefault(string extra)
+        {
+            Assert.AreEqual(0.6f, Launch("darts", extra).ReachForce);
+            Assert.AreEqual(0.6f, Launch("football", extra).ReachForce);
+        }
+
+        [TestCase("0.35", 0.35f)]
+        [TestCase("0.6", 0.6f)]
+        [TestCase("0.72", 0.72f)]
+        [TestCase("0.9", 0.9f)]
+        [TestCase("0", 0.35f)]
+        [TestCase("0.0", 0.35f)]
+        [TestCase("-1", 0.35f)]
+        [TestCase("0.34", 0.35f)]
+        [TestCase("0.91", 0.9f)]
+        [TestCase("1", 0.9f)]
+        [TestCase("45", 0.9f)]
+        public void TheReachForceIsKeptWithinItsLimits(string value, float expected)
+        {
+            string extra = ",\"rules\":{\"reach_force\":" + value + "}";
+            Assert.AreEqual(expected, Launch("darts", extra).ReachForce);
+            Assert.AreEqual(expected, Launch("football", extra).ReachForce);
+        }
+
         static ResultEntryData FootballEntry(int snake, int goal)
         {
             var entry = NeurotlonResult.Completed("NT07", snake + goal);

@@ -24,7 +24,7 @@ namespace Neurotlon.Games.Football
         public float SteerResponseSeconds = 0.25f;         // один датчик: насколько быстро мяч идёт за уровнем
 
         // --- удар ---
-        public float MinForce = NeurotlonStrike.ReachForce;     // слабее: мяч не докатывается до ворот
+        public float MinForce = NeurotlonProtocol.ReachForceDefault;   // launch.rules.reach_force: слабее мяч не докатывается
         public float StrikeOnLevel = NeurotlonStrike.DefaultOnLevel;     // мост без burst: рывок считается по уровню
         public float StrikeOffLevel = NeurotlonStrike.DefaultOffLevel;
         public float StrikeTimeoutSeconds = NeurotlonBridgeStrikeSource.DefaultStrikeTimeoutSeconds;   // сколько ждать strike
