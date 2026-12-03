@@ -85,6 +85,7 @@ def test_devices_keep_the_bridge_order_and_carry_all_fields() -> None:
         "signal": False,
         "level": None,
         "error": None,
+        "electrodes": None,
     }
     assert rows(session)[CA2]["rssi"] is None
     spawner.last.feed(devices(item(CA1), item(BB, "brainbit", "BrainBit", "BB-1")))

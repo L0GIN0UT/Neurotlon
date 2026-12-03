@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from neurotlon_contracts.electrodes import to_items
+
+from .bridge_link import LinkView
 from .calibration import SensorStatus, StepView
 from .machine import (
     DONE_SECONDS,
@@ -91,6 +94,13 @@ def _step_view(step: StepView) -> dict[str, Any]:
     }
 
 
+def electrodes_view(link: LinkView) -> list[dict[str, str]] | None:
+    """Посадка электродов; без связи прежняя оценка не показывается."""
+    if link.link != "live" or not link.electrodes:
+        return None
+    return to_items(link.electrodes)
+
+
 def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) -> dict[str, Any]:
     screen = machine.calibration_screen()
     if screen is None:  # связи уже нет (состояние меняется): показываем «связи нет»
@@ -101,6 +111,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
             "stage": "connecting",
             "connect_error": None,
             "sensors": [],
+            "electrodes": None,
             "eeg_task": machine.eeg_task,
             "reach_force": machine.reach_force,
             "steps": [],
@@ -116,6 +127,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
         "stage": screen.run.stage,
         "connect_error": screen.run.connect_error,
         "sensors": [_sensor_view(s) for s in screen.run.sensors],
+        "electrodes": electrodes_view(link),
         "eeg_task": machine.eeg_task,
         "reach_force": machine.reach_force,
         "steps": [_step_view(step) for step in screen.run.steps],

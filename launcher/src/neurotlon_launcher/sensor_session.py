@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from neurotlon_contracts.electrodes import Electrode, parse_items, to_items
 from neurotlon_contracts.sensor_devices import DEVICE_ROLES, ROLE_KIND, DeviceRef
 
 from . import texts
@@ -58,6 +59,7 @@ class _Link:
     signal: bool
     level: float | None
     error: str | None
+    electrodes: tuple[Electrode, ...] | None = None  # только BrainBit
 
 
 class _Listener:
@@ -402,6 +404,7 @@ class SensorSession:
             signal=bool(message["signal"]),
             level=message["level"],
             error=message.get("error"),
+            electrodes=parse_items(message.get("electrodes")),
         )
         serial = str(message["serial"])
         if serial:
@@ -477,6 +480,9 @@ class SensorSession:
             "signal": link.signal if link else False,
             "level": link.level if link else None,
             "error": link.error if link else None,
+            "electrodes": (
+                to_items(link.electrodes) if link and link.electrodes is not None else None
+            ),
         }
 
 
@@ -509,4 +515,5 @@ def _missing_row(role: str, ref: DeviceRef) -> dict[str, Any]:
         "signal": False,
         "level": None,
         "error": None,
+        "electrodes": None,
     }
