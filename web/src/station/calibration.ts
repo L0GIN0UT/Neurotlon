@@ -12,9 +12,11 @@ export const EXTRAPOLATE_MS = 250
 export const BASELINE_S = 20
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
-/** Сила резкого сокращения (`strike`), с которой бросок или удар считается долетающим.
- * Общее с играми число: `StrikeReach` в `shared/game-launch.schema.json` (сверяется тестом). */
-export const STRIKE_REACH = 0.45
+/** Порог долёта по умолчанию: сила `strike`, с которой бросок или удар долетает. Настраивается
+ * на стенде; значение и границы: `ReachForce` в `shared/game-launch.schema.json` (сверяется тестом). */
+export const DEFAULT_REACH_FORCE = 0.6
+/** Варианты порога долёта на экране настройки, %: 35…90 с шагом 5. */
+export const REACH_PERCENTS: readonly number[] = Array.from({ length: 12 }, (_, i) => 35 + i * 5)
 
 const TRACK_ORDER = ['eeg', 'emg', 'emg_left', 'emg_right']
 
@@ -227,8 +229,8 @@ export function checkTips(discipline: string, state: CalibratingState): string[]
 }
 
 /** Долетит ли бросок или удар такой силы. */
-export const strikeText = (force: number): string =>
-  force >= STRIKE_REACH ? t.CALIB.strikeReaches : t.CALIB.strikeShort
+export const strikeText = (force: number, reach: number = DEFAULT_REACH_FORCE): string =>
+  force >= reach ? t.CALIB.strikeReaches : t.CALIB.strikeShort
 
 export const forceText = (force: number): string => force.toFixed(2).replace('.', ',')
 

@@ -37,6 +37,8 @@ export interface SetupFormView {
   single_sensor: boolean
   /** Отладка: мост пишет сигналы датчиков на диск; по умолчанию выключено. */
   record_signals: boolean
+  /** Дартс и футбол: порог долёта, доля личного максимума 0.35…0.9. */
+  reach_force: number
 }
 
 export type SensorLinkState = 'connecting' | 'connected' | 'failed' | 'lost'
@@ -143,6 +145,8 @@ export type StateView =
       sensors: SensorView[]
       /** Настройка стенда: что показывать на шаге `focus`; у старого ядра нет. */
       eeg_task?: string
+      /** Настройка стенда: порог долёта; у старого ядра нет. */
+      reach_force?: number
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean

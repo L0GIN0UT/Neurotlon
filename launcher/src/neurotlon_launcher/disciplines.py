@@ -9,6 +9,12 @@ from collections.abc import Mapping
 from typing import Any
 
 SINGLE_SENSOR_RULE = "single_sensor"
+REACH_FORCE_RULE = "reach_force"
+REACH_DISCIPLINES = ("darts", "football")  # где сила рывка решает, долетит ли
+# `ReachForce` в shared/game-launch.schema.json (сверяется тестом)
+DEFAULT_REACH_FORCE = 0.6
+MIN_REACH_FORCE = 0.35
+MAX_REACH_FORCE = 0.9
 FOOTBALL_ELEMENTS = 2  # змейка и ворота: у каждого свой `element_limit_s`
 DEFAULT_ELEMENT_LIMIT_S = 90
 # время игры, если настройки с сервера ещё ни разу не получены (у понга лимита нет:
@@ -31,16 +37,21 @@ def signals_for(discipline: str | None, single_sensor: bool = False) -> tuple[st
 
 
 def launch_rules(
-    discipline: str, rules: Mapping[str, Any] | None, single: bool
+    discipline: str,
+    rules: Mapping[str, Any] | None,
+    single: bool,
+    reach_force: float = DEFAULT_REACH_FORCE,
 ) -> dict[str, Any] | None:
     """`rules` для `launch.json`; `None` — настроек нет, игра берёт значения по умолчанию.
 
-    Режим одного датчика футбола назначается только настройкой стенда: значение сервера
-    заменяется ею.
+    Режим одного датчика футбола и порог долёта (дартс, футбол) назначаются только настройкой
+    стенда: значения сервера заменяются ею.
     """
     result = dict(rules or {})
     if discipline == "football":
         result[SINGLE_SENSOR_RULE] = single  # то же, что говорят `signals`
+    if discipline in REACH_DISCIPLINES:
+        result[REACH_FORCE_RULE] = reach_force
     return result or None
 
 

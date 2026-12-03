@@ -33,9 +33,11 @@ from .config import (
     EEG_TASKS,
     RECORDINGS_DIR,
     ConfigError,
+    is_reach_force,
     load_config,
     log_replaced_settings,
 )
+from .disciplines import DEFAULT_REACH_FORCE
 from .sensors import SensorService, duplicate_devices, missing_roles, roles_for
 
 TOKEN_FILE = "station.token"
@@ -53,6 +55,7 @@ SENSORS_MODE = "Режим датчиков: настоящие датчики �
 NO_BRIDGE_IN_BUILD = "Мост датчиков не входит в эту установку: выберите «запускаю мост отдельно»"
 SENSORS_DUPLICATE = "Один и тот же датчик назначен двум сигналам"
 EEG_TASK_BAD = "Задача ЭЭГ: выберите одну из предложенных"
+REACH_BAD = "Порог долёта: выберите значение из списка"
 
 URL_REQUIRED = "Введите адрес сервера, например https://192.168.1.10"
 URL_SCHEME = "Адрес должен начинаться с https://: токен станции не отправляется открыто"
@@ -98,6 +101,7 @@ class SetupForm:
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача фазы `focus`, count | gaze
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
+    reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
 
 
 @dataclass(frozen=True)
@@ -166,6 +170,7 @@ class SetupService:
             "eeg_task": DEFAULT_EEG_TASK,
             "single_sensor": False,
             "record_signals": False,
+            "reach_force": DEFAULT_REACH_FORCE,
             "has_token": bool(self.saved_token()),
         }
         try:
@@ -182,6 +187,7 @@ class SetupService:
         form["eeg_task"] = config.eeg_task
         form["single_sensor"] = config.single_sensor
         form["record_signals"] = config.record_signals
+        form["reach_force"] = config.reach_force
         if config.bridge_mode in ("hardware", "emulate"):
             form["sensors"] = config.bridge_mode
         elif self.sensors.available:
@@ -223,6 +229,8 @@ class SetupService:
     def _validate(self, form: SetupForm) -> tuple[str, str, Path | None, str | None]:
         """(адрес, токен, сертификат, ошибка)."""
         url = form.server_url.strip().rstrip("/")
+        if not is_reach_force(form.reach_force):
+            return url, "", None, REACH_BAD
         if not url:
             return url, "", None, URL_REQUIRED
         if not url.startswith("https://"):
@@ -348,6 +356,7 @@ class SetupService:
             f"eeg_task = {_toml(form.eeg_task)}",
             f"single_sensor = {'true' if form.single_sensor else 'false'}",
             f"record_signals = {'true' if form.record_signals else 'false'}",
+            f"reach_force = {float(form.reach_force)}",
             "",
             "[game]",
             f"command = [{_toml(str(game))}]",

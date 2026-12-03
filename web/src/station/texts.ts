@@ -163,6 +163,9 @@ export const SETUP = {
   recordSignals: 'Записывать сигналы (для отладки)',
   recordSignalsWarning: 'Файлы содержат биосигналы участников: после отладки удалите',
   recordSignalsFolder: 'Папка записей',
+  reachForce: 'Порог долёта',
+  reachForceHint:
+    'С этой силы рывка (от личного максимума) дротик долетает, а мяч докатывается. Порог срабатывания рывка не меняется.',
   singleSensor: 'Один датчик (запасной режим)',
   singleSensorHint: 'Вместо датчиков «влево» и «вправо» один: расслабление и напряжение.',
   footballRoles: {
@@ -287,6 +290,7 @@ export const CALIB = {
     gaze: 'Смотрите в центр мишени и прицеливайтесь: линия ЭЭГ растёт',
   },
   strikeTitle: 'Сила последнего рывка',
+  strikeTitleReach: (reach: string): string => `Сила последнего рывка, долёт с ${reach}`,
   strikeNone: 'ждём рывок',
   strikeReaches: 'долетит',
   strikeShort: 'не долетит',

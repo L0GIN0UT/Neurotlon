@@ -3,7 +3,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import launchSchema from '../../../shared/game-launch.schema.json'
-import { checkTips, countdownTitle, parseFrames, SignalStore, STRIKE_REACH, strikeText } from './calibration.ts'
+import { checkTips, countdownTitle, parseFrames, SignalStore, DEFAULT_REACH_FORCE, REACH_PERCENTS, strikeText } from './calibration.ts'
 import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
 import { StationApp } from './StationApp.tsx'
 import type { CalibrationStepView, SensorEntry, Snapshot, StateView } from './types.ts'
@@ -200,10 +200,16 @@ describe('signal model', () => {
     expect(store.lastStrikes()).toEqual({ emg: 0.5 })
   })
 
-  it('judges the strike against the reach threshold shared with the games', () => {
-    expect(STRIKE_REACH).toBe(launchSchema.$defs.StrikeReach.const)
-    expect(strikeText(0.45)).toBe('долетит')
-    expect(strikeText(0.449)).toBe('не долетит')
+  it('takes the default reach threshold and its bounds from the shared contract', () => {
+    const reach = launchSchema.$defs.ReachForce
+    expect(DEFAULT_REACH_FORCE).toBe(reach.default)
+    expect(REACH_PERCENTS[0]).toBe(reach.minimum * 100)
+    expect(REACH_PERCENTS.at(-1)).toBe(reach.maximum * 100)
+    expect(REACH_PERCENTS).toHaveLength(12)
+    expect(strikeText(0.6)).toBe('долетит')
+    expect(strikeText(0.599)).toBe('не долетит')
+    expect(strikeText(0.4, 0.35)).toBe('долетит')
+    expect(strikeText(0.85, 0.9)).toBe('не долетит')
   })
 
   it('names the countdown and picks the tips by discipline', () => {
@@ -303,6 +309,7 @@ describe('station settings on the setup screen', () => {
       eeg_task: 'count',
       single_sensor: false,
       record_signals: false,
+      reach_force: 0.6,
     },
     has_token: true,
     games_bundled: true,

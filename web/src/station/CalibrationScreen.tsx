@@ -6,6 +6,7 @@ import {
   checkTips,
   countdownDigit,
   countdownTitle,
+  DEFAULT_REACH_FORCE,
   eegPrompt,
   eegTask,
   failedSignals,
@@ -495,17 +496,20 @@ function Strikes({
   tracks,
   names,
   strikes,
+  reach,
 }: {
   tracks: readonly string[]
   names: Record<string, string>
   strikes: Record<string, number>
+  /** Порог долёта из настроек стенда. */
+  reach: number
 }) {
   return (
     <ul className="strikes" aria-label={t.CALIB.strikeTitle} aria-live="polite">
-      <li className="strikes-title">{t.CALIB.strikeTitle}</li>
+      <li className="strikes-title">{t.CALIB.strikeTitleReach(forceText(reach))}</li>
       {tracks.map((signal) => {
         const force = strikes[signal]
-        const reaches = force !== undefined && strikeText(force) === t.CALIB.strikeReaches
+        const reaches = force !== undefined && force >= reach
         return (
           <li
             key={signal}
@@ -513,7 +517,7 @@ function Strikes({
             className={`strike card${force === undefined ? '' : reaches ? ' strike-good' : ' strike-short'}`}
           >
             <span>{trackLabel(signal, names)}</span>
-            <b>{force === undefined ? t.CALIB.strikeNone : `${forceText(force)}: ${strikeText(force)}`}</b>
+            <b>{force === undefined ? t.CALIB.strikeNone : `${forceText(force)}: ${strikeText(force, reach)}`}</b>
           </li>
         )
       })}
@@ -547,7 +551,9 @@ function CheckPanel({
       <div className="check-chart card">
         <SignalChart store={store} tracks={tracks} names={names} label={t.CALIB.checkTitle} />
       </div>
-      {thrown.length > 0 && <Strikes tracks={thrown} names={names} strikes={strikes} />}
+      {thrown.length > 0 && (
+        <Strikes tracks={thrown} names={names} strikes={strikes} reach={state.reach_force ?? DEFAULT_REACH_FORCE} />
+      )}
       <ul className="check-tips">
         {checkTips(discipline, state).map((tip) => (
           <li key={tip}>{tip}</li>

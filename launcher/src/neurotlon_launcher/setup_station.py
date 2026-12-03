@@ -24,6 +24,7 @@ from typing import Any
 
 from . import texts
 from .config import DEFAULT_EEG_TASK, ConfigError
+from .disciplines import DEFAULT_REACH_FORCE
 from .game import bridge_listening
 from .sensor_session import MAX_ID, SensorSession
 from .sensors import SCAN_SECONDS, SensorDevice, roles_for
@@ -64,6 +65,10 @@ def form_from(value: Any) -> SetupForm | None:
         return None
     fields["eeg_task"], fields["single_sensor"] = task, single
     fields["record_signals"] = record
+    reach = value.get("reach_force", DEFAULT_REACH_FORCE)
+    if not isinstance(reach, int | float) or isinstance(reach, bool):
+        return None
+    fields["reach_force"] = float(reach)  # границы проверяет `SetupService`
     return SetupForm(**fields)
 
 
@@ -182,6 +187,7 @@ class SetupStation(LiveState):
                             "eeg_task",
                             "single_sensor",
                             "record_signals",
+                            "reach_force",
                         )
                     },
                     "has_token": defaults["has_token"],
