@@ -8,12 +8,14 @@ from collections import deque
 from collections.abc import Collection
 from dataclasses import dataclass
 
+from neurotlon_contracts.eeg_blocks import EegTask
+
 from .processing.burst import BurstConfig, BurstDetector
 from .processing.cycle import CycleTimeline, default_segments
 from .processing.eeg import EegConfig
+from .processing.eeg_blocks import BlockSchedule
 from .processing.emg import EmgConfig
 from .source import (
-    BASELINE_FIRST_REASON,
     MAX_PENDING_BURSTS,
     MAX_PENDING_STRIKES,
     BurstEvent,
@@ -25,6 +27,7 @@ from .source import (
     Segment,
     SensorState,
     StrikeEvent,
+    TrialResult,
     resolve_signals,
     steps_for,
 )
@@ -43,6 +46,11 @@ CALIBRATION_DURATION_S: dict[CalibrationStep, float] = {
     "baseline": float(EegConfig().calibration_s),
     "focus": float(EegConfig().calibration_s),
 }
+# Прежний шаг `focus`: по сокету сервер на него отказывает, но `neurotlon-game-check` пока
+# калибрует эмулятор напрямую по старому порядку. Убрать вместе с переводом проверки на `blocks`.
+BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: покой с открытыми глазами"
+BLOCKS_FS = 1000.0  # расписание `blocks` у эмулятора с точностью до миллисекунды
+NO_TRIAL_REASON = "эмулятор: шкала по пробе не уточняется"
 FAIL_KEY = "calib_fail"  # клавиша: идущая калибровка завершается сбоем
 
 
@@ -52,7 +60,12 @@ class _Run:
     started: float
     duration_s: float  # в секундах калибровки, до умножения на скорость
     timeline: CycleTimeline | None = None
+    task: EegTask = "attention"  # только `blocks`
     failed: str | None = None
+
+
+def _emulated_steps(signal: str) -> frozenset[CalibrationStep]:
+    return steps_for(signal) | ({"focus"} if signal == "eeg" else set())
 
 
 def _approach(value: float, target: float, dt_s: float, tau_s: float) -> float:
@@ -196,12 +209,14 @@ class EmulatedSource:
             default = default_segments(cfg.cycle_tense_s, cfg.cycle_relax_s, cfg.cycle_repeats)
             timeline = CycleTimeline(segments or default)
             duration = timeline.total_s
+        elif step == "blocks":
+            duration = BlockSchedule(BLOCKS_FS).total_n / BLOCKS_FS
         elif step in ("baseline", "focus") and duration_s is not None:
             duration = duration_s
         else:
             duration = CALIBRATION_DURATION_S[step]
         with self._lock:
-            if step == "focus" and signal == "eeg" and not self._baseline_passed(signal):
+            if step == "focus" and signal == "eeg" and not self._baseline_passed():
                 raise CalibrationRefused(BASELINE_FIRST_REASON)
             self._runs[signal] = _Run(step, self._clock(), duration, timeline)
             detector = self._detectors.get(signal)
@@ -209,21 +224,43 @@ class EmulatedSource:
                 detector.cancel_strike()
                 self._strikes[signal].clear()
 
-    def _baseline_passed(self, signal: str) -> bool:
+    def _baseline_passed(self) -> bool:
         """`focus` уже шёл (значит, `baseline` был) или последний `baseline` успешен."""
-        run = self._runs.get(signal)
+        run = self._runs.get("eeg")
         if run is None:
             return False
         if run.step == "focus":
             return True
         return run.step == "baseline" and run.failed is None and self._progress(run) >= 1.0
 
+    def start_blocks(self, task: EegTask) -> None:
+        self.start_calibration("eeg", "blocks")
+        with self._lock:
+            self._runs["eeg"].task = task
+
+    def start_trial(self) -> None:
+        """Значения эмулятора шкалы не имеют: проба ничего не меняет."""
+
+    def end_trial(self) -> TrialResult:
+        return TrialResult(False, NO_TRIAL_REASON)
+
+    def cancel_trial(self) -> None:
+        """Как `start_trial`."""
+
+    def eeg_task(self) -> EegTask | None:
+        """Задача пройденного шага `blocks`: по ней игру проверяют без датчиков."""
+        with self._lock:
+            run = self._runs.get("eeg")
+            if run is None or run.step != "blocks" or run.failed is not None:
+                return None
+            return run.task if self._progress(run) >= 1.0 else None
+
     def _calibrating(self, signal: str) -> bool:
         run = self._runs.get(signal)
         return (
             run is not None
             and run.failed is None
-            and run.step in steps_for(signal)
+            and run.step in _emulated_steps(signal)
             and self._progress(run) < 1.0
         )
 
@@ -240,7 +277,7 @@ class EmulatedSource:
             if run is None:
                 return None
             step = run.step
-            if step not in steps_for(signal):
+            if step not in _emulated_steps(signal):
                 reason = f"шаг {step} не подходит для {signal}"
                 return CalibrationProgress(step, "failed", 0.0, reason)
             if run.failed is not None:
@@ -248,12 +285,30 @@ class EmulatedSource:
             progress = self._progress(run)
             if progress >= 1.0:
                 return CalibrationProgress(step, "done", 1.0)
+            if step == "blocks":
+                return self._blocks_progress(run, max(0.0, progress))
             if run.timeline is None:
                 return CalibrationProgress(step, "running", max(0.0, progress))
             pos = run.timeline.at(max(0.0, self._elapsed_s(run)))
             return CalibrationProgress(
                 step, "running", max(0.0, progress), None, pos.segment, pos.phase, pos.phase_left_s
             )
+
+    def _blocks_progress(self, run: _Run, progress: float) -> CalibrationProgress:
+        schedule = BlockSchedule(BLOCKS_FS)
+        index = max(0, int(self._elapsed_s(run) * BLOCKS_FS))
+        pos = schedule.position(min(index, schedule.total_n - 1))
+        assert pos is not None
+        return CalibrationProgress(
+            "blocks",
+            "running",
+            progress,
+            None,
+            pos.segment,
+            pos.phase,
+            pos.phase_left_s,
+            pos.prep_left_s,
+        )
 
     def is_calibrated(self, signal: str) -> bool:
         self._check(signal)

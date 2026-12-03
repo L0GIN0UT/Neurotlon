@@ -20,7 +20,7 @@ from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor
 from neurotlon_bridge.emulator import EmulatedSource
 from neurotlon_bridge.hardware_source import HardwareSource, make_engine_factory
 from neurotlon_bridge.processing.alpha import AlphaEngine
-from neurotlon_bridge.processing.eeg import EegBounds, EegResult
+from neurotlon_bridge.processing.eeg import EegCalibration, EegResult
 from neurotlon_bridge.processing.emg import EmgConfig
 from neurotlon_bridge.server import BridgeServer
 from neurotlon_bridge.source import EegMethod, Segment
@@ -623,8 +623,8 @@ def test_source_uses_selected_method(monkeypatch: pytest.MonkeyPatch, method: Ee
     src.step()
     status = src.calibration_status("eeg")
     assert status is not None and status.status == "running"
-    # FakeEngine набирает 50% с каждой пачки; AlphaEngine считает отсчёты (25 из 12 с * 250 Гц)
-    expected = 0.5 if method == "emotions" else 25 / (12 * 250)
+    # FakeEngine набирает 50% с каждой пачки; AlphaEngine считает отсчёты (25 из 20 с * 250 Гц)
+    expected = 0.5 if method == "emotions" else 25 / (20 * 250)
     assert status.progress == pytest.approx(expected, abs=0.01)
     # длительность из calibrate: у альфы это число отсчётов, у Emotions - секунды в библиотеку
     src.start_calibration("eeg", "baseline", duration_s=5.0)
@@ -640,26 +640,28 @@ def test_source_uses_selected_method(monkeypatch: pytest.MonkeyPatch, method: Ee
 # --- калибровка: hello.calibrated и сохранение на диск ---
 
 
+def eeg_values(m_rest: float, sd_rest: float = 0.2) -> EegCalibration:
+    return EegCalibration("attention", -1, m_rest, sd_rest, -0.5, 0.1, 2.0, 2.0, "task", 0.9)
+
+
 class PersistentFakeEngine(FakeEngine):
     """Движок, умеющий выгружать и принимать границы (как `AlphaEngine`)."""
 
-    LOW, HIGH = 0.1, 0.4
-
     def __init__(self) -> None:
         super().__init__()
-        self.bounds: EegBounds | None = None
+        self.bounds: EegCalibration | None = None
 
     @property
     def calibrated(self) -> bool:
         return self.bounds is not None or super().calibrated
 
-    def export_bounds(self) -> EegBounds | None:
+    def export_bounds(self) -> EegCalibration | None:
         if self.bounds is None and super().calibrated:
-            self.bounds = EegBounds(self.LOW, self.HIGH)
+            self.bounds = eeg_values(0.1)
         return self.bounds
 
-    def restore_bounds(self, bounds: EegBounds) -> None:
-        if not bounds.low < bounds.high:
+    def restore_bounds(self, bounds: EegCalibration) -> None:
+        if not bounds.sd_rest > 0:
             raise ValueError("границы")
         self.bounds = bounds
 
@@ -774,7 +776,7 @@ def test_successful_steps_are_saved(tmp_path: Path) -> None:
     assert data["eeg_method"] == "alpha"
     calibrate_eeg(rig)
     eeg = stored(tmp_path)["signals"]["eeg"]
-    assert (eeg["low"], eeg["high"]) == (0.1, 0.4)
+    assert (eeg["metric"], eeg["m_rest"]) == ("log_alpha", 0.1)
     assert eeg["fs"] == 250.0
     rig.src.close()
 
@@ -845,7 +847,7 @@ def test_calibration_survives_process_restart(tmp_path: Path) -> None:
     assert second.src.read(0)["emg"].value > 0.5
     engine = second.engines[0]
     assert isinstance(engine, PersistentFakeEngine)
-    assert engine.bounds == EegBounds(0.1, 0.4)
+    assert engine.bounds == eeg_values(0.1)
     # восстановленная калибровка остаётся в файле, время калибровки прежнее
     assert stored(tmp_path)["signals"]["emg"]["calibrated_at"] == saved_at
     second.src.close()
@@ -946,7 +948,7 @@ def test_file_with_a_foreign_signal_is_ignored(tmp_path: Path) -> None:
     ],
 )
 def test_file_with_wrong_values_is_ignored(tmp_path: Path, scale: dict[str, Any]) -> None:
-    payload = {"schema_version": 3, "eeg_method": None, "signals": {"emg_left": scale}}
+    payload = {"schema_version": 4, "eeg_method": None, "signals": {"emg_left": scale}}
     (tmp_path / FILE_NAME).write_text(json.dumps(payload), encoding="utf-8")
     rig = Rig("pong", PONG, store=FileCalibrationStore(tmp_path), wall_clock=WallClock())
     assert not rig.src.is_calibrated("emg_left")

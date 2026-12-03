@@ -7,6 +7,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, cast, get_args
 
+from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask
+
 from .source import (
     BASELINE_MAX_S,
     BASELINE_MIN_S,
@@ -24,6 +26,7 @@ from .source import (
     Reading,
     Segment,
     SensorState,
+    TrialEvent,
 )
 
 PROTOCOL_VERSION = 1
@@ -34,7 +37,10 @@ _STATES = frozenset(get_args(SensorState))
 _STEPS = frozenset(get_args(CalibrationStep))
 _STATUSES = frozenset(get_args(CalibrationStatus))
 _REASONS = frozenset(get_args(InvalidReason))
-_PHASES = frozenset(get_args(Phase))
+_PHASES = frozenset(get_args(Phase))  # сегменты `cycle`
+_BLOCK_PHASES = frozenset(get_args(BlockPhase))
+_EEG_TASKS = frozenset(get_args(EegTask))
+_TRIAL_EVENTS = frozenset(get_args(TrialEvent))
 _EEG_METHODS = frozenset(get_args(EegMethod))
 _FEATURES = frozenset(get_args(Feature))
 
@@ -47,6 +53,7 @@ class Hello:
     eeg_method: EegMethod | None = None
     calibrated: tuple[str, ...] | None = None
     focused: tuple[str, ...] | None = None
+    eeg_task: EegTask | None = None
 
 
 @dataclass(frozen=True)
@@ -70,8 +77,10 @@ class Calibration:
     progress: float | None = None
     reason: str | None = None
     segment: int | None = None
-    phase: Phase | None = None
+    phase: Phase | BlockPhase | None = None
     phase_left_s: float | None = None
+    prep_left_s: float | None = None
+    fallback: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +109,7 @@ class Calibrate:
     step: CalibrationStep
     segments: tuple[Segment, ...] | None = None
     duration_s: float | None = None
+    task: EegTask | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +117,16 @@ class Reset:
     pass
 
 
-Message = Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset
+@dataclass(frozen=True)
+class Trial:
+    """Проба: `start` и `end` шлёт игра, `applied` и `kept` (с причиной) отвечает мост."""
+
+    signal: str
+    event: TrialEvent
+    reason: str | None = None
+
+
+Message = Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset | Trial
 
 
 def _clamp(value: float) -> float:
@@ -137,6 +156,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 hello["calibrated"] = list(msg.calibrated)
             if msg.focused is not None:
                 hello["focused"] = list(msg.focused)
+            if msg.eeg_task is not None:
+                hello["eeg_task"] = msg.eeg_task
             return hello
         case Sample():
             return {
@@ -166,6 +187,10 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 out["phase"] = msg.phase
             if msg.phase_left_s is not None:
                 out["phase_left_s"] = max(0.0, msg.phase_left_s)
+            if msg.prep_left_s is not None:
+                out["prep_left_s"] = max(0.0, msg.prep_left_s)
+            if msg.fallback is not None:
+                out["fallback"] = msg.fallback
             return out
         case Burst():
             burst: dict[str, Any] = {
@@ -195,9 +220,16 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 request["segments"] = [{"phase": s.phase, "s": s.s} for s in msg.segments]
             if msg.duration_s is not None:
                 request["duration_s"] = msg.duration_s
+            if msg.task is not None:
+                request["task"] = msg.task
             return request
         case Reset():
             return {"type": "reset"}
+        case Trial():
+            trial: dict[str, Any] = {"type": "trial", "signal": msg.signal, "event": msg.event}
+            if msg.reason is not None:
+                trial["reason"] = msg.reason
+            return trial
 
 
 def encode(msg: Message) -> bytes:
@@ -254,9 +286,15 @@ def _optional_int(data: dict[str, Any], field: str) -> int | None:
     return None if value is None else int(value)
 
 
-def _optional_phase(value: object) -> Phase | None:
+def _optional_phase(value: object) -> Phase | BlockPhase | None:
     """Неизвестная фаза из будущей версии не ломает сообщение."""
-    return cast(Phase, value) if isinstance(value, str) and value in _PHASES else None
+    if isinstance(value, str) and value in _PHASES | _BLOCK_PHASES:
+        return cast("Phase | BlockPhase", value)
+    return None
+
+
+def _optional_task(value: object) -> EegTask | None:
+    return cast(EegTask, value) if isinstance(value, str) and value in _EEG_TASKS else None
 
 
 def _parse_reading(raw: object) -> Reading:
@@ -347,6 +385,7 @@ def _decode_hello(data: dict[str, Any]) -> Hello:
         eeg_method,
         _signal_names(data.get("calibrated")),
         _signal_names(data.get("focused")),
+        _optional_task(data.get("eeg_task")),
     )
 
 
@@ -372,6 +411,22 @@ def _decode_strike(data: dict[str, Any]) -> Strike | None:
         int(_number(data.get("t_ms"), "t_ms")),
         int(_number(data.get("seq"), "seq")),
         _clamp(_number(data.get("force"), "force")),
+    )
+
+
+def _decode_calibrate(data: dict[str, Any]) -> Calibrate:
+    step = _step(data)
+    duration = _optional_number(data, "duration_s")
+    task = None
+    # `task` есть только у `blocks`; пустая строка - незаданное поле Unity
+    if step == "blocks" and data.get("task") not in (None, ""):
+        task = cast(EegTask, _enum(data.get("task"), _EEG_TASKS, "task"))
+    return Calibrate(
+        _enum(data.get("signal"), _SIGNALS, "signal"),
+        step,
+        _parse_segments(data.get("segments")),
+        duration or None,  # 0 — незаданное поле Unity
+        task,
     )
 
 
@@ -409,20 +464,23 @@ def _decode(line: bytes | str) -> Message | None:
                 _optional_int(data, "segment"),
                 _optional_phase(data.get("phase")),
                 _optional_number(data, "phase_left_s"),
+                _optional_number(data, "prep_left_s"),
+                data["fallback"] if isinstance(data.get("fallback"), bool) else None,
             )
         case "burst":
             return _decode_burst(data)
         case "strike":
             return _decode_strike(data)
         case "calibrate":
-            duration = _optional_number(data, "duration_s")
-            return Calibrate(
-                _enum(data.get("signal"), _SIGNALS, "signal"),
-                _step(data),
-                _parse_segments(data.get("segments")),
-                duration or None,  # 0 — незаданное поле Unity
-            )
+            return _decode_calibrate(data)
         case "reset":
             return Reset()
+        case "trial":
+            reason = data.get("reason")
+            return Trial(
+                _enum(data.get("signal"), frozenset({"eeg"}), "signal"),
+                cast(TrialEvent, _enum(data.get("event"), _TRIAL_EVENTS, "event")),
+                reason if isinstance(reason, str) and reason else None,
+            )
         case _:
             return None

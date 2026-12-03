@@ -14,14 +14,13 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 
-from neurotlon_contracts.eeg_blocks import BLOCKS, TRIAL_MIN_S
+from neurotlon_contracts.eeg_blocks import BLOCKS, TRIAL_MIN_S, EegTask
 
 from .eeg_blocks import (
     BandFilter,
     BlockEvaluation,
     BlockSchedule,
     EegBlocksConfig,
-    EegTask,
     EmgLimit,
     Window,
     block_windows,

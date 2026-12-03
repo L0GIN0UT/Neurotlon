@@ -28,7 +28,7 @@ from neurotlon_bridge.devices.fakes import FakeBackend, FakeRawSensor
 from neurotlon_bridge.emulator import EmulatedSource
 from neurotlon_bridge.processing.alpha import AlphaConfig, AlphaEngine
 from neurotlon_bridge.processing.eeg import (
-    EegBounds,
+    EegCalibration,
     EegProcessor,
     EegResult,
     PersistentEngine,
@@ -262,11 +262,15 @@ def test_emg_restored_scale_gives_levels() -> None:
     assert reading.valid and reading.value == pytest.approx(0.5)
 
 
+def eeg_values(m_rest: float, sd_rest: float = 0.2) -> EegCalibration:
+    return EegCalibration("attention", -1, m_rest, sd_rest, -0.5, 0.1, 2.0, 2.0, "task", 0.9)
+
+
 class _Engine:
     """Движок с выгрузкой границ (как `AlphaEngine`)."""
 
     def __init__(self) -> None:
-        self.bounds: EegBounds | None = None
+        self.bounds: EegCalibration | None = None
         self.closed = False
 
     @property
@@ -282,7 +286,7 @@ class _Engine:
         return None
 
     def start_calibration(self, duration_s: float) -> None:
-        self.bounds = EegBounds(0.2, 0.6)
+        self.bounds = eeg_values(0.2)
 
     def push(self, volts: np.ndarray) -> None:
         pass
@@ -293,10 +297,10 @@ class _Engine:
     def close(self) -> None:
         self.closed = True
 
-    def export_bounds(self) -> EegBounds | None:
+    def export_bounds(self) -> EegCalibration | None:
         return self.bounds
 
-    def restore_bounds(self, bounds: EegBounds) -> None:
+    def restore_bounds(self, bounds: EegCalibration) -> None:
         self.bounds = bounds
 
 
@@ -313,7 +317,7 @@ def test_eeg_processor_exports_after_calibration_only() -> None:
     assert not proc.calibrated
     proc.start_calibration("baseline")
     assert proc.calibrated
-    assert proc.export_calibration() == EegBounds(0.2, 0.6)
+    assert proc.export_calibration() == eeg_values(0.2)
     proc.reset()
     assert proc.export_calibration() is None
 
@@ -326,12 +330,12 @@ def test_eeg_processor_restores_into_a_fresh_engine() -> None:
         return engines[-1]
 
     proc = EegProcessor(factory)
-    assert proc.restore_calibration(EegBounds(0.1, 0.5))
+    assert proc.restore_calibration(eeg_values(0.1))
     assert proc.calibrated
-    assert proc.export_calibration() == EegBounds(0.1, 0.5)
+    assert proc.export_calibration() == eeg_values(0.1)
     assert proc.calibration_status() is None
     assert proc.reading().reason == "stale"  # данных ещё нет, но шкала есть
-    assert proc.restore_calibration(EegBounds(0.3, 0.9))
+    assert proc.restore_calibration(eeg_values(0.3))
     assert engines[0].closed  # прежний движок освобождён
 
 
@@ -343,7 +347,7 @@ def test_eeg_processor_refuses_when_engine_cannot_restore() -> None:
         return engines[-1]
 
     proc = EegProcessor(factory)
-    assert not proc.restore_calibration(EegBounds(0.1, 0.5))
+    assert not proc.restore_calibration(eeg_values(0.1))
     assert not proc.calibrated
     assert engines[0].closed
     proc.start_calibration("baseline")
@@ -354,7 +358,7 @@ def test_eeg_processor_refuses_when_engine_cannot_restore() -> None:
 def test_eeg_processor_refuses_bad_bounds_from_the_engine() -> None:
     cfg = AlphaConfig()
     proc = EegProcessor(lambda: AlphaEngine(cfg, 250, time.monotonic))
-    assert not proc.restore_calibration(EegBounds(0.5, 0.5))
+    assert not proc.restore_calibration(eeg_values(0.5, 0.0))
     assert not proc.calibrated
 
 
@@ -362,14 +366,14 @@ def test_alpha_engine_is_persistent_and_restores_bounds() -> None:
     engine = AlphaEngine(AlphaConfig(), 250, time.monotonic)
     assert isinstance(engine, PersistentEngine)
     assert engine.export_bounds() is None
-    engine.restore_bounds(EegBounds(0.1, 0.4))
+    engine.restore_bounds(eeg_values(0.1))
     assert engine.calibrated
     assert engine.progress == 1.0
-    assert engine.export_bounds() == EegBounds(0.1, 0.4)
+    assert engine.export_bounds() == eeg_values(0.1)
     with pytest.raises(ValueError):
-        engine.restore_bounds(EegBounds(0.4, 0.1))
+        engine.restore_bounds(eeg_values(0.4, -0.1))
     with pytest.raises(ValueError):
-        engine.restore_bounds(EegBounds(float("nan"), 0.1))
+        engine.restore_bounds(eeg_values(float("nan")))
 
 
 # --- --state-dir ---

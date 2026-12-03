@@ -44,8 +44,16 @@ EEG_CHANNELS = ("O1", "O2", "T3", "T4")
 EEG_RANGE_UV = 500_000  # BDF, 24 бита: шаг 0,06 мкВ
 EMG_RANGE_UV = 20_000  # EDF, 16 бит: шаг 0,61 мкВ
 MARKS = frozenset({"game_start", "game_end"})
-EVENT_NUMBERS = ("rest", "peak", "spread", "low", "high", "task", "force", "rise")
-EVENTS_HEADER = ("wall_time", "t_s", "event", "signal", "step", "status", *EVENT_NUMBERS, "reason")
+EVENT_NUMBERS = (
+    *("rest", "peak", "spread", "force", "rise"),  # ЭМГ
+    *("k", "m_rest", "sd_rest", "emg_med", "emg_sd", "z_b_p90", "z_hi", "focused", "auc"),  # ЭЭГ
+    *("s_med", "emg_delta", "clean", "duration_s", "clean_s"),  # блоки и проба
+)
+EVENTS_HEADER = (
+    *("wall_time", "t_s", "event", "signal", "step", "status", "label"),
+    *EVENT_NUMBERS,
+    "reason",
+)
 Floats = NDArray[np.float64]
 
 
@@ -68,6 +76,7 @@ class SignalRecorder(Protocol):
         step: str = "",
         status: str = "",
         reason: str = "",
+        label: str = "",
         t: float | None = None,
         numbers: dict[str, float] | None = None,
     ) -> None: ...
@@ -217,6 +226,7 @@ class FileRecorder:
         step: str = "",
         status: str = "",
         reason: str = "",
+        label: str = "",
         t: float | None = None,
         numbers: dict[str, float] | None = None,
     ) -> None:
@@ -226,7 +236,7 @@ class FileRecorder:
                 self._write_event,
                 at,
                 self._wall(),
-                (name, signal, step, status),
+                (name, signal, step, status, label),
                 dict(numbers or {}),
                 reason,
             )
@@ -304,7 +314,7 @@ class FileRecorder:
             if not self._failed:
                 self._report_drops()
                 self._write_event(
-                    self._clock(), self._wall(), ("recording_end", "", "", ""), {}, ""
+                    self._clock(), self._wall(), ("recording_end", "", "", "", ""), {}, ""
                 )
         except Exception:
             log.warning("запись сигналов: конец не записан", exc_info=True)
@@ -320,7 +330,7 @@ class FileRecorder:
             missed, self._unreported = self._unreported, 0
         if missed:
             self._write_event(
-                self._clock(), self._wall(), ("dropped", "", "", ""), {}, f"blocks={missed}"
+                self._clock(), self._wall(), ("dropped", "", "", "", ""), {}, f"blocks={missed}"
             )
 
     def _open_folder(self) -> _Folder:
@@ -329,7 +339,7 @@ class FileRecorder:
         suffix = "" if self._part == 1 else f"_{self._part:03d}"
         folder = _Folder(self._root / f"{stamp}_{self._run_id}{suffix}", wall)
         self._folder = folder
-        self._write_event(self._clock(), wall, ("recording_start", "", "", ""), {}, "")
+        self._write_event(self._clock(), wall, ("recording_start", "", "", "", ""), {}, "")
         return folder
 
     def _rotate(self) -> None:

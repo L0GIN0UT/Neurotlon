@@ -158,7 +158,7 @@ def test_recorder_writes_raw_envelope_metrics_and_events(tmp_path: Path) -> None
     rec.raw("emg", 1000, 101.0, np.full((1000, 1), -3e-3))
     rec.envelope("emg", 101.0, np.array([5.0, 6.0]), np.array([0.1, 0.2]), 0.02)
     rec.envelope("emg", 101.0, np.array([7.0]), None, 0.02)
-    rec.write(TraceRow(101.0, "focus", 0.5, 0.25, True, "ok", 0.1, 0.9))
+    rec.write(TraceRow(101.0, "blocks", 1.5, -0.5, 0.8, 0.4, True, "ok", "rest1"))
     rec.event(
         "calibration_end", "emg", step="cycle", status="done", numbers={"rest": 3, "peak": 90}
     )
@@ -191,7 +191,7 @@ def test_recorder_writes_raw_envelope_metrics_and_events(tmp_path: Path) -> None
     assert [row["level"] for row in envelope] == ["0.1000", "0.2000", ""]
     assert float(envelope[0]["t_s"]) == pytest.approx(0.98)
     metrics = table(folder / "eeg_metrics.csv")
-    assert (metrics[0]["phase"], metrics[0]["t_s"]) == ("focus", "1.000")
+    assert (metrics[0]["phase"], metrics[0]["t_s"]) == ("blocks", "1.000")
     events = table(folder / "events.csv")
     assert [row["event"] for row in events] == [
         "recording_start",

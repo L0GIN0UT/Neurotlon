@@ -1,7 +1,7 @@
 """Отладочный журнал ЭЭГ: один ряд на шаг окна, CSV с ограничением размера.
 
-Нужен, чтобы записать на стенде сессию «спокойно / сосредоточенно / глаза закрыты» и сравнить
-сырую относительную альфу с `concentration`. Выключен по умолчанию,
+Нужен, чтобы записать на стенде сессию и сравнить сигнал окна `s`, мышечный индекс и значение,
+которое получает игра. Выключен по умолчанию,
 включается в `[debug] eeg_trace` файла `bridge.toml`.
 Персональных данных нет: только время, числа и причина.
 """
@@ -19,10 +19,7 @@ from typing import IO, Protocol
 log = logging.getLogger(__name__)
 
 TRACE_NAME = "eeg-trace.csv"
-HEADER = (
-    "wall_time,t_s,phase,rel_alpha,concentration,valid,reason,low,high,"
-    "beta_alpha,theta,beta_alpha_theta,rest_ratio,task_ratio"
-)
+HEADER = "wall_time,t_s,phase,s,emg,z,value,valid,reason,label"
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MIN_MAX_BYTES = 1024
 
@@ -30,18 +27,14 @@ MIN_MAX_BYTES = 1024
 @dataclass(frozen=True)
 class TraceRow:
     t_s: float
-    phase: str  # calibrating / uncalibrated / focus / live
-    rel_alpha: float  # nan: окно с артефактом или значение не посчиталось
-    concentration: float  # nan: шкалы ещё нет
+    phase: str  # baseline / blocks / uncalibrated / live
+    s: float  # логарифм мощности альфы окна; nan: не посчитался
+    emg: float  # индекс мышечных помех
+    z: float  # от покоя в сторону задачи; nan: шкалы ещё нет
+    value: float  # значение для игры 0…1 после сглаживания; nan: его нет
     valid: bool
-    reason: str  # ok / ptp / jump / no_value
-    low: float  # границы калибровки, nan: их ещё нет
-    high: float
-    beta_alpha: float = math.nan  # бета (14-30 Гц) / альфа (8-13 Гц)
-    theta: float = math.nan  # тета (4-8 Гц) / (4-30 Гц)
-    beta_alpha_theta: float = math.nan  # бета / (альфа + тета)
-    rest_ratio: float = math.nan  # бета/альфа, дающая 0 (после baseline)
-    task_ratio: float = math.nan  # бета/альфа, дающая 1 (после focus)
+    reason: str  # ok / ptp / jump / invalid / muscle
+    label: str = ""  # блок калибровки (prep1, rest1, task2) или trial
 
 
 class TraceSink(Protocol):
@@ -55,10 +48,8 @@ def _num(value: float) -> str:
 def format_row(row: TraceRow, stamp: str, t_s: float) -> str:
     """Строка CSV в порядке колонок `HEADER`."""
     return (
-        f"{stamp},{t_s:.3f},{row.phase},{_num(row.rel_alpha)},{_num(row.concentration)},"
-        f"{int(row.valid)},{row.reason},{_num(row.low)},{_num(row.high)},"
-        f"{_num(row.beta_alpha)},{_num(row.theta)},{_num(row.beta_alpha_theta)},"
-        f"{_num(row.rest_ratio)},{_num(row.task_ratio)}\n"
+        f"{stamp},{t_s:.3f},{row.phase},{_num(row.s)},{_num(row.emg)},{_num(row.z)},"
+        f"{_num(row.value)},{int(row.valid)},{row.reason},{row.label}\n"
     )
 
 

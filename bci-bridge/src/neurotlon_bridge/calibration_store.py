@@ -18,16 +18,23 @@ import math
 import os
 import tempfile
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol, cast, get_args
 
-from .processing.eeg import RatioScale
+from neurotlon_contracts.eeg_blocks import EegTask
+
+from .processing.eeg import Z_HI_SOURCES, EegCalibration, ZHiSource, calibration_problem
 from .source import EegMethod
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3  # 3: у eeg появилась шкала бета/альфа; старые файлы не восстанавливаются
+SCHEMA_VERSION = 4  # 4: у eeg шкала по логарифму альфы; старые файлы не восстанавливаются
+EEG_METRIC = "log_alpha"
+EEG_FIELDS = (
+    *("metric", "task", "k", "m_rest", "sd_rest", "emg_med", "emg_sd"),
+    *("z_b_p90", "z_hi", "z_hi_source", "focused", "auc"),
+)
 FILE_NAME = "calibration.json"
 DEFAULT_TTL_H = 4.0
 MAX_FILE_BYTES = 64 * 1024
@@ -37,6 +44,7 @@ MAX_FUTURE_S = (
 )
 
 _EEG_METHODS = frozenset(get_args(EegMethod))
+_EEG_TASKS = frozenset(get_args(EegTask))
 
 
 @dataclass(frozen=True)
@@ -50,12 +58,10 @@ class EmgScale:
 
 @dataclass(frozen=True)
 class EegScale:
-    """Шкала ЭЭГ-альфа: относительная альфа, дающая 0 и 1, и отношение бета/альфа."""
+    """Шкала ЭЭГ метода `alpha`."""
 
-    low: float
-    high: float
+    values: EegCalibration
     fs: float
-    ratio: RatioScale | None = None
 
 
 Scale = EmgScale | EegScale
@@ -104,28 +110,17 @@ class MemoryStore:
 
 
 def same_scale(a: Scale, b: Scale) -> bool:
-    """Одно и то же измерение покоя: частота дискретизации и уровень задачи `focus` не в счёт
-    (задача не продлевает срок годности калибровки покоя)."""
+    """Одна и та же калибровка: частота дискретизации и верх шкалы ЭЭГ, уточнённый по пробе,
+    не в счёт (проба не продлевает срок годности)."""
     if isinstance(a, EmgScale) and isinstance(b, EmgScale):
         return (a.rest, a.peak) == (b.rest, b.peak)
     if isinstance(a, EegScale) and isinstance(b, EegScale):
-        return (a.low, a.high, _rest_of(a.ratio)) == (b.low, b.high, _rest_of(b.ratio))
+        return _measured(a.values) == _measured(b.values)
     return False
 
 
-def _rest_of(ratio: RatioScale | None) -> tuple[float, float] | None:
-    return None if ratio is None else (ratio.rest, ratio.spread)
-
-
-def _ratio_problem(ratio: RatioScale) -> str | None:
-    numbers = [ratio.rest, ratio.spread, *([] if ratio.task is None else [ratio.task])]
-    if not all(_finite(x) for x in numbers):
-        return "числа не конечны"
-    if ratio.rest <= 0 or ratio.spread < 0:
-        return "ratio: rest должен быть положительным, spread неотрицательным"
-    if ratio.task is not None and not ratio.task > ratio.rest:
-        return "ratio: task должен быть больше rest"
-    return None
+def _measured(values: EegCalibration) -> EegCalibration:
+    return replace(values, z_hi=0.0, z_hi_source="default")
 
 
 def _finite(x: float) -> bool:
@@ -143,11 +138,9 @@ def _scale_problem(name: str, scale: Scale) -> str | None:
     else:
         if name != "eeg":
             return f"для {name} нужна шкала ЭМГ"
-        if not (_finite(scale.low) and _finite(scale.high) and _finite(scale.fs)):
+        if not _finite(scale.fs):
             return "числа не конечны"
-        if not scale.low < scale.high:
-            return "low должен быть меньше high"
-        if scale.ratio is not None and (problem := _ratio_problem(scale.ratio)):
+        if problem := calibration_problem(scale.values):
             return problem
     return None if scale.fs > 0 else "частота дискретизации должна быть положительной"
 
@@ -202,22 +195,56 @@ def _num(raw: object) -> float:
     return value
 
 
-def _parse_ratio(name: str, raw: object) -> RatioScale | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, dict):
-        raise ValueError(f"{name}: ratio не объект")
-    task = raw.get("task")
-    return RatioScale(
-        _num(raw.get("rest")), _num(raw.get("spread")), None if task is None else _num(task)
+def _optional_num(raw: object) -> float | None:
+    return None if raw is None else _num(raw)
+
+
+def _parse_eeg(name: str, raw: dict[str, Any]) -> EegCalibration:
+    if missing := [key for key in EEG_FIELDS if key not in raw]:
+        raise ValueError(f"{name}: нет полей {', '.join(missing)}")
+    if raw["metric"] != EEG_METRIC:
+        raise ValueError(f"{name}: другая величина: {raw['metric']!r}")
+    task, source, focused = raw["task"], raw["z_hi_source"], raw["focused"]
+    if task is not None and not (isinstance(task, str) and task in _EEG_TASKS):
+        raise ValueError(f"{name}: неизвестная задача: {task!r}")
+    if source not in Z_HI_SOURCES:
+        raise ValueError(f"{name}: неизвестный источник верха шкалы: {source!r}")
+    k = _num(raw["k"])
+    if k not in (-1.0, 1.0):
+        raise ValueError(f"{name}: k: -1 или 1")
+    values = EegCalibration(
+        cast(EegTask | None, task),
+        int(k),
+        _num(raw["m_rest"]),
+        _num(raw["sd_rest"]),
+        _num(raw["emg_med"]),
+        _num(raw["emg_sd"]),
+        _optional_num(raw["z_b_p90"]),
+        _num(raw["z_hi"]),
+        cast(ZHiSource, source),
+        _optional_num(raw["auc"]),
     )
+    if focused is not values.focused:
+        raise ValueError(f"{name}: focused не сходится с z_b_p90")
+    return values
 
 
-def _dump_ratio(ratio: RatioScale) -> dict[str, float]:
-    out = {"rest": ratio.rest, "spread": ratio.spread}
-    if ratio.task is not None:
-        out["task"] = ratio.task
-    return out
+def _dump_eeg(values: EegCalibration) -> dict[str, Any]:
+    return {
+        "kind": "eeg",
+        "metric": EEG_METRIC,
+        "task": values.task,
+        "k": values.k,
+        "m_rest": values.m_rest,
+        "sd_rest": values.sd_rest,
+        "emg_med": values.emg_med,
+        "emg_sd": values.emg_sd,
+        "z_b_p90": values.z_b_p90,
+        "z_hi": values.z_hi,
+        "z_hi_source": values.z_hi_source,
+        "focused": values.focused,
+        "auc": values.auc,
+    }
 
 
 def _parse_signal(name: str, raw: object) -> Stamped:
@@ -227,8 +254,7 @@ def _parse_signal(name: str, raw: object) -> Stamped:
     fs = _num(raw.get("fs"))
     scale: Scale
     if raw.get("kind") == "eeg":
-        ratio = _parse_ratio(name, raw.get("ratio"))
-        scale = EegScale(_num(raw.get("low")), _num(raw.get("high")), fs, ratio)
+        scale = EegScale(_parse_eeg(name, raw), fs)
     elif raw.get("kind") == "emg":
         scale = EmgScale(_num(raw.get("rest")), _num(raw.get("peak")), fs)
     else:
@@ -261,9 +287,7 @@ def dump_record(record: CalibrationRecord) -> str:
         if isinstance(scale, EmgScale):
             body: dict[str, Any] = {"kind": "emg", "rest": scale.rest, "peak": scale.peak}
         else:
-            body = {"kind": "eeg", "low": scale.low, "high": scale.high}
-            if scale.ratio is not None:
-                body["ratio"] = _dump_ratio(scale.ratio)
+            body = _dump_eeg(scale.values)
         body["fs"] = scale.fs
         body["calibrated_at"] = stamped.at
         signals[name] = body

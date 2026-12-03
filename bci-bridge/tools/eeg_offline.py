@@ -3,7 +3,7 @@
     uv run python -I bci-bridge/tools/eeg_offline.py <папка recordings>
 
 Печатает спектр до 125 Гц (есть ли содержимое выше 45 Гц) и нулевой тест: на записи без задачи
-A-B-A-B из подряд идущих отрезков, старое правило приёма и новое. Названия папок записей не
+правило приёма проверяется на A-B-A-B из подряд идущих отрезков. Названия папок записей не
 выводятся (в них имена людей): записи нумеруются по порядку. Файлы только читаются, ничего не
 сохраняется.
 """
@@ -23,15 +23,15 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import signal as sps
 
-from neurotlon_bridge.processing import alpha
 from neurotlon_bridge.processing.eeg_blocks import (
     BandFilter,
     EegBlocksConfig,
-    EegTask,
     Window,
     evaluate_blocks,
+    robust_sigma,
     window_features,
 )
+from neurotlon_contracts.eeg_blocks import EegTask
 
 FS = 250.0
 CHANNEL_NAMES = ("O1", "O2", "T3", "T4")
@@ -53,7 +53,7 @@ BANDS_HZ = (
     (115, 124),
 )
 OFFSET_STEP_S = 1.0
-EMG_BANDS_HZ = ((60.0, 90.0), (70.0, 90.0))  # по умолчанию и без линии у 66 Гц
+EMG_BANDS_HZ = ((70.0, 90.0), (60.0, 90.0))  # по умолчанию и с линией у 66 Гц
 LINE_OVER_BACKGROUND = 6.0  # во столько раз пик выше фона, чтобы считаться узкой линией
 
 
@@ -184,7 +184,7 @@ def print_emg_index(items: list[Recording], cfg: EegBlocksConfig) -> None:
                 by_kind.setdefault(kinds[-1], []).append(window)
         for kind, windows in sorted(by_kind.items()):
             e = np.asarray([w.emg for w in windows])
-            spread = alpha.robust_spread(e)
+            spread = robust_sigma(e.tolist())
             broken = 100 * np.mean([w.artifact is not None for w in windows])
             print(
                 f"{item.number:>4}  {kind:<8} {len(windows):4}  {np.median(e):9.2f}"
@@ -214,40 +214,6 @@ def new_rule(
             yield task, evaluate_blocks(blocks, task, cfg).failure or "accepted"
 
 
-def old_rule(item: Recording, segment_s: float) -> Iterator[str]:
-    """Правило `alpha.py`: пары соседних отрезков «покой», «задача» без всякой задачи."""
-    cfg = alpha.AlphaConfig()
-    band = sps.butter(4, [cfg.band_low_hz, cfg.band_high_hz], btype="bandpass", fs=FS, output="sos")
-    b, a = sps.iirnotch(cfg.notch_hz, cfg.notch_q, fs=FS)
-    sos = np.vstack([band, sps.tf2sos(b, a)])
-    samples = item.raw_uv[:, : alpha.ANALYSIS_CHANNELS]
-    zi = sps.sosfilt_zi(sos)[:, :, None] * samples[0][None, None, :]
-    filtered, _ = sps.sosfilt(sos, samples, axis=0, zi=zi)
-    window_n, step_n = round(cfg.window_s * FS), round(cfg.step_s * FS)
-    ratios: dict[int, float] = {}  # конец окна -> бета/альфа
-    for end in range(window_n, len(filtered) + 1, step_n):
-        window = filtered[end - window_n : end]
-        if alpha.window_artifact(window, cfg) is None:
-            value = alpha.window_metrics(window, FS, cfg).beta_alpha
-            if np.isfinite(value):
-                ratios[end] = value
-    segment_n = round(segment_s * FS)
-    for offset in range(0, len(filtered) - 2 * segment_n + 1, round(OFFSET_STEP_S * FS)):
-        middle, finish = offset + segment_n, offset + 2 * segment_n
-        rest = [v for end, v in ratios.items() if offset + window_n <= end <= middle]
-        task = [v for end, v in ratios.items() if middle + window_n <= end <= finish]
-        scale = alpha.rest_ratio(rest, cfg)
-        if scale is None:
-            yield "noise"
-            continue
-        try:
-            alpha.focus_level(scale, task, cfg)
-        except ValueError:
-            yield "rejected"
-        else:
-            yield "accepted"
-
-
 def _share(outcomes: list[str]) -> str:
     if not outcomes:
         return "нет отрезков (записи коротки)"
@@ -258,12 +224,6 @@ def _share(outcomes: list[str]) -> str:
     return (
         f"принято {accepted} из {len(outcomes)} ({100 * accepted / len(outcomes):.0f} %); {detail}"
     )
-
-
-def print_old_rule(items: list[Recording]) -> None:
-    for segment_s in (15.0, 20.0):
-        outcomes = [r for item in items for r in old_rule(item, segment_s)]
-        print(f"старое правило, пары отрезков по {segment_s:g} с: {_share(outcomes)}")
 
 
 def print_new_rule(items: list[Recording], cfg: EegBlocksConfig) -> None:
@@ -300,7 +260,6 @@ def main(argv: list[str] | None = None) -> int:
         print_emg_index(items, band)
     print("\n== Нулевой тест: задачи нет, принятая калибровка ложная ==")
     print(f"сдвиг начала {OFFSET_STEP_S:g} с: отрезки пересекаются, пробы не независимы")
-    print_old_rule(items)
     for band in bands:
         print(f"-- полоса помех {band.emg_low_hz:g}-{band.emg_high_hz:g} Гц --")
         print_new_rule(items, band)

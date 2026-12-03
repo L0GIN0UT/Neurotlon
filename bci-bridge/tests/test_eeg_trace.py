@@ -21,9 +21,9 @@ class ListSink:
 def row(t: float = 1.0, reason: str = "ok") -> TraceRow:
     nan = float("nan")
     return (
-        TraceRow(t, "live", 0.21, 0.5, True, reason, 0.1, 0.3)
+        TraceRow(t, "live", 1.2, -0.5, 0.8, 0.4, True, reason)
         if reason == "ok"
-        else TraceRow(t, "live", nan, nan, False, reason, nan, nan)
+        else TraceRow(t, "live", nan, nan, nan, nan, False, reason)
     )
 
 
@@ -35,22 +35,25 @@ def signal(seconds: float) -> np.ndarray:
     return np.asarray((wave[:, None] + rng.normal(0, 1.5, (t.size, 4))) * 1e-6)
 
 
-def test_engine_reports_phases_and_concentration_to_the_sink() -> None:
+def feed(engine: AlphaEngine, now: list[float], data: np.ndarray) -> None:
+    for i in range(0, len(data), 50):
+        now[0] += 0.2
+        engine.push(data[i : i + 50])
+
+
+def test_engine_reports_phases_and_value_to_the_sink() -> None:
     sink = ListSink()
     now = [0.0]
     engine = AlphaEngine(AlphaConfig(), FS, lambda: now[0], sink)
     engine.start_calibration(8)
-    data = signal(12)
-    for i in range(0, len(data), 50):
-        now[0] += 0.2
-        engine.push(data[i : i + 50])
+    feed(engine, now, signal(12))
     phases = [r.phase for r in sink.rows]
-    assert phases[0] == "calibrating" and phases[-1] == "live"
-    live = [r for r in sink.rows if r.phase == "live"]
-    assert all(r.valid and 0.0 <= r.concentration <= 1.0 and r.low < r.high for r in live)
-    calibrating = [r for r in sink.rows if r.phase == "calibrating"]
-    assert all(np.isnan(r.concentration) and not r.valid for r in calibrating)
-    assert all(np.isfinite(r.rel_alpha) for r in calibrating)
+    assert phases[0] == "baseline" and phases[-1] == "live"
+    live = [r for r in sink.rows if r.phase == "live" and r.valid]
+    assert live and all(0.0 <= r.value <= 1.0 and np.isfinite(r.z) for r in live)
+    calibrating = [r for r in sink.rows if r.phase == "baseline"]
+    assert all(np.isnan(r.value) and np.isnan(r.z) and not r.valid for r in calibrating)
+    assert all(np.isfinite(r.s) and np.isfinite(r.emg) for r in calibrating)
 
 
 def test_artifact_window_is_traced_with_reason() -> None:
@@ -60,11 +63,17 @@ def test_artifact_window_is_traced_with_reason() -> None:
     engine.start_calibration(8)
     data = signal(4)
     data[300:, :] += 400e-6 * np.sign(np.sin(np.arange(len(data) - 300) / 5.0))[:, None]
-    for i in range(0, len(data), 50):
-        now[0] += 0.2
-        engine.push(data[i : i + 50])
+    feed(engine, now, data)
     bad = [r for r in sink.rows if r.reason in ("ptp", "jump")]
-    assert bad and all(np.isnan(r.rel_alpha) and not r.valid for r in bad)
+    assert bad and all(not r.valid for r in bad)
+
+
+def test_wrong_shape_and_empty_push_are_ignored() -> None:
+    engine = AlphaEngine(AlphaConfig(), FS, lambda: 0.0)
+    engine.push(np.zeros((0, 4)))
+    engine.push(np.zeros((10, 2)))
+    engine.close()
+    assert engine.progress == 0.0
 
 
 def test_csv_writer_header_and_rows_without_personal_data(tmp_path: Path) -> None:
@@ -76,19 +85,18 @@ def test_csv_writer_header_and_rows_without_personal_data(tmp_path: Path) -> Non
     lines = path.read_text(encoding="utf-8").splitlines()
     assert lines[0] == HEADER
     assert len(lines) == 3
-    empty = [""] * 5  # отношения диапазонов в этих строках не заданы
-    assert lines[1].split(",")[1:] == [
-        "1.000",
-        "live",
-        "0.21",
-        "0.5",
-        "1",
-        "ok",
-        "0.1",
-        "0.3",
-        *empty,
-    ]
-    assert lines[2].split(",")[1:] == ["2.000", "live", "", "", "0", "ptp", "", "", *empty]
+    assert lines[1].split(",")[1:] == ["1.000", "live", "1.2", "-0.5", "0.8", "0.4", "1", "ok", ""]
+    assert lines[2].split(",")[1:] == ["2.000", "live", "", "", "", "", "0", "ptp", ""]
+
+
+def test_csv_writer_rotates_a_file_with_other_columns(tmp_path: Path) -> None:
+    path = tmp_path / "eeg-trace.csv"
+    path.write_text("wall_time,t_s,phase,rel_alpha\n1,2,live,0.2\n", encoding="utf-8")
+    writer = CsvTraceWriter(path, wall_clock=lambda: 0.0)
+    writer.write(row())
+    writer.close()
+    assert path.read_text(encoding="utf-8").splitlines()[0] == HEADER
+    assert (tmp_path / "eeg-trace.old.csv").exists()
 
 
 def test_csv_writer_rotates_at_the_size_limit(tmp_path: Path) -> None:

@@ -429,7 +429,8 @@ def test_hello_announces_features(env: Env) -> None:
             "baseline_duration",
             "calibration_state",
             "strike",
-            "eeg_focus",
+            "eeg_blocks",
+            "eeg_trial",
         )
     finally:
         conn.close()
