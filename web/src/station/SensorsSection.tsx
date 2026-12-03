@@ -1,4 +1,3 @@
-import { EEG_METHODS } from './eegMethods.ts'
 import { Select } from './Select.tsx'
 import type { SelectOption } from './Select.tsx'
 import { SensorList } from './SensorList.tsx'
@@ -20,13 +19,14 @@ function modeOptions(current: string): SelectOption[] {
 const roleTitles = (discipline: string | null): Record<string, string> =>
   discipline === 'football' ? { ...t.SETUP.roles, ...t.SETUP.footballRoles } : t.SETUP.roles
 
-/** Раздел «Датчики»: режим, метод ЭЭГ и живой список датчиков по ролям дисциплины. */
+/** Раздел «Датчики»: режим и живой список датчиков по ролям дисциплины. */
 export function SensorsSection({
   state,
   fields,
   setFields,
   send,
   notice = null,
+  frozen = false,
 }: {
   state: SetupState
   fields: SetupFields
@@ -34,6 +34,8 @@ export function SensorsSection({
   send: (command: Command) => void
   /** Отказ ядра на последнюю команду: показываем под списком, не молча. */
   notice?: string | null
+  /** Настройки сохранены: список показывает последний вид, пока датчики отпускаются. */
+  frozen?: boolean
 }) {
   if (!state.sensors_available) return null
 
@@ -49,20 +51,6 @@ export function SensorsSection({
         onChange={(sensors) => setFields((f) => ({ ...f, sensors }))}
       />
       <span className="setup-hint">{t.SETUP.sensorsModeHint[fields.sensors] ?? ''}</span>
-      {fields.sensors !== '' && state.roles.includes('eeg') && (
-        <div className="setup-field" data-testid="eeg-method">
-          <span className="setup-label" id="setup-eeg-method-label">
-            {t.SETUP.eegMethod}
-          </span>
-          <Select
-            labelId="setup-eeg-method-label"
-            value={fields.eeg_method}
-            options={EEG_METHODS}
-            onChange={(eeg_method) => setFields((f) => ({ ...f, eeg_method }))}
-          />
-          <span className="setup-hint">{t.SETUP.eegMethodHint[fields.eeg_method] ?? ''}</span>
-        </div>
-      )}
       {fields.sensors === 'hardware' && (
         <SensorList
           sensors={state.sensors}
@@ -71,6 +59,7 @@ export function SensorsSection({
           rolesKnown={state.roles_known ?? state.roles.length > 0}
           send={send}
           notice={notice}
+          frozen={frozen}
         />
       )}
     </div>

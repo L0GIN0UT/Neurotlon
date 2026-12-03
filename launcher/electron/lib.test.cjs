@@ -219,3 +219,22 @@ test('shortcutAction ignores the keyboard layout', () => {
   assert.equal(lib.shortcutAction(down({ code: 'KeyQ', type: 'keyUp' })), null)
   assert.equal(lib.shortcutAction(down({ code: 'KeyW', key: 'w', alt: true })), null)
 })
+
+test('splashDue keeps the saved screen for 5 s after a restart that was asked for', () => {
+  const quiet = (elapsedMs, hasWindow = true) => lib.splashDue({ quiet: true, elapsedMs, hasWindow })
+  assert.equal(quiet(0), false)
+  assert.equal(quiet(lib.QUIET_RESTART_MS - 1), false)
+  assert.equal(quiet(lib.QUIET_RESTART_MS), true)
+  assert.equal(lib.QUIET_RESTART_MS, 5000)
+  assert.equal(quiet(0, false), true) // без окна приложение не бывает невидимым
+  assert.equal(lib.splashDue({ quiet: false, elapsedMs: 0, hasWindow: true }), true)
+})
+
+test('only a restart asked for by the launcher is quiet', () => {
+  assert.equal(lib.isQuietRestart(lib.EXIT_RESTART), true)
+  for (const code of [0, 1, null]) assert.equal(lib.isQuietRestart(code), false)
+})
+
+test('the window waits long enough for the sensors to be released', () => {
+  assert.equal(lib.STOP_TIMEOUT_MS, 12000)
+})

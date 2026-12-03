@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +38,8 @@ SCAN_TIMEOUT_S = 45.0
 SCAN_SECONDS = 15  # столько ищет мост; окно показывает отсчёт
 SCAN_JSON_MARK = "NEUROTLON_SCAN_JSON="  # строка со списком среди сообщений SDK
 RESTART_DELAYS_S = (3.0, 6.0, 12.0, 30.0)  # пауза перед перезапуском моста растёт до 30 с
+STOP_ON_STDIN_EOF = "--stop-on-stdin-eof"  # аргумент моста: выйти, когда лаунчер закроет канал
+STOP_WAIT_S = 10.0  # столько мост отпускает датчики, потом завершаем принудительно
 
 MODES = ("external", "hardware", "emulate")
 
@@ -96,7 +99,7 @@ class Runner(Protocol):
 def _run(args: Sequence[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         list(args),
-        stdin=subprocess.DEVNULL,  # см. _popen
+        stdin=subprocess.DEVNULL,  # не наследовать канал Electron, см. _popen
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -191,11 +194,12 @@ class Popener(Protocol):
 
 
 def _popen(args: Sequence[str]) -> subprocess.Popen[str]:
-    # stdin обязательно DEVNULL: Electron даёт ядру канал, на котором ядро ждёт закрытия окна
+    # stdin обязательно свой канал: Electron даёт ядру канал, на котором ядро ждёт закрытия окна
     # (чтение в потоке). Унаследовавший его мост на Windows зависал бы при старте Python.
+    # Закрытие своего канала — просьба мосту отпустить датчики и выйти.
     return subprocess.Popen(
         list(args),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -250,13 +254,34 @@ class BridgeProcess:
         with self._lock:
             proc = self._proc
         if proc is not None and proc.poll() is None:
-            proc.terminate()
+            self._shutdown(proc)
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    @staticmethod
+    def _close_input(proc: subprocess.Popen[str]) -> None:
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError):
+                log.debug("bridge stdin already closed")
+
+    def _shutdown(self, proc: subprocess.Popen[str]) -> None:
+        """Попросить мост отпустить датчики; не вышел вовремя — завершить принудительно."""
+        started = time.monotonic()
+        self._close_input(proc)
+        try:
+            proc.wait(timeout=STOP_WAIT_S)
+        except subprocess.TimeoutExpired:
+            waited = time.monotonic() - started
+            log.warning("мост не остановился за %.1f с, завершаем принудительно", waited)
+            proc.kill()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                proc.kill()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+                log.error("мост не завершается")
+        else:
+            log.info("мост остановился сам за %.1f с", time.monotonic() - started)
 
     def _supervise(self) -> None:
         failures = 0
@@ -274,6 +299,8 @@ class BridgeProcess:
                 if job is None and sys.platform == "win32":
                     log.warning("job object unavailable, the bridge may outlive the launcher")
                 log.info("bridge started, pid %s", getattr(proc, "pid", "?"))
+                if self._stop.is_set():  # остановку попросили, пока мост запускался
+                    self._close_input(proc)
                 lines: list[str] = []
                 if proc.stderr:
                     for raw in proc.stderr:  # вывод моста сразу в журнал: видно, что он делает
@@ -282,6 +309,7 @@ class BridgeProcess:
                             lines.append(line)
                             log.info("bridge: %s", line)
                 code = proc.wait()
+                self._close_input(proc)  # ручки не копятся от перезапуска к перезапуску
                 if job is not None:
                     close_job(job)
                 if self._stop.is_set():

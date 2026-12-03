@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import texts
-from .config import DEFAULT_EEG_METHOD, DEFAULT_EEG_TASK, ConfigError
+from .config import DEFAULT_EEG_TASK, ConfigError
 from .game import bridge_listening
 from .sensor_session import MAX_ID, SensorSession
 from .sensors import SCAN_SECONDS, SensorDevice, roles_for
@@ -55,10 +55,6 @@ def form_from(value: Any) -> SetupForm | None:
         if not isinstance(item, str) or len(item) > 4096:
             return None
         fields[key] = item
-    method = value.get("eeg_method", DEFAULT_EEG_METHOD)
-    if not isinstance(method, str) or len(method) > 64:
-        return None
-    fields["eeg_method"] = method
     task = value.get("eeg_task", DEFAULT_EEG_TASK)
     single = value.get("single_sensor", False)
     if not isinstance(task, str) or len(task) > 64 or not isinstance(single, bool):
@@ -125,6 +121,7 @@ class SetupStation(LiveState):
         self._old_football_roles = bool({"eeg", "emg"} & set(saved_devices))
         self._session = session or self._make_session()
         self._session.load_assigned(saved_devices)
+        self._frozen_sensors: dict[str, Any] | None = None  # список на момент сохранения
         self._ticker: threading.Thread | None = None
         self.saved = threading.Event()
         self._publish()
@@ -177,7 +174,6 @@ class SetupStation(LiveState):
                             "camera",
                             "sensors",
                             "devices",
-                            "eeg_method",
                             "eeg_task",
                             "single_sensor",
                         )
@@ -189,7 +185,7 @@ class SetupStation(LiveState):
                     "roles": list(self._roles()),
                     "roles_hint": self._roles_hint(),
                     "roles_known": self._discipline is not None,
-                    "sensors": self._session.view(),
+                    "sensors": self._frozen_sensors or self._session.view(),
                     "scan": {
                         "seconds": SCAN_SECONDS,
                         "phase": self._scan_phase,
@@ -275,8 +271,6 @@ class SetupStation(LiveState):
         with self._lock:
             if self._phase in {"checking", "saved"}:
                 return False
-            if form.sensors != "hardware":
-                self._session.halt()  # режим сменили на эмулятор: Bluetooth не держим
             self._single = form.single_sensor
             self._show_roles()
             version = self._session.version  # раньше назначения: гонка даст лишнюю проверку
@@ -295,7 +289,7 @@ class SetupStation(LiveState):
             just_saved = self._save(form)
             self._publish()
         if just_saved:
-            self._session.close()  # без замка станции: закрытие ждёт процесс до нескольких секунд
+            self._session.close()  # без замка станции: датчики отпускаются до 10 с
             self.saved.set()
         return True
 
@@ -394,6 +388,10 @@ class SetupStation(LiveState):
             self._publish()
 
     def _check(self, form: SetupForm, version: int) -> None:
+        if form.sensors != "hardware":
+            # Режим сменили на эмулятор: Bluetooth не держим. Отключение датчиков занимает
+            # секунды, поэтому оно здесь, а не под замком станции.
+            self._session.halt()
         try:
             result = self._service.check(form)
         except Exception:
@@ -426,5 +424,6 @@ class SetupStation(LiveState):
             self._error = str(exc)
             return False
         self._phase, self._error = "saved", None
+        self._frozen_sensors = self._session.view()  # закрытие поиска сбросит связи и фазу
         self._defaults = self._service.defaults()
         return True

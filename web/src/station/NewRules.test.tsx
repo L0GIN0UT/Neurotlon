@@ -93,7 +93,7 @@ describe('EEG task of darts', () => {
       }),
     )
     expect(await screen.findByText('Приготовьтесь: скоро начнётся калибровка ЭЭГ: задача')).toBeTruthy()
-    expect(screen.getByTestId('countdown-task').textContent).toContain('Молча считайте')
+    expect(screen.getByTestId('countdown-task').textContent).toContain('считайте в уме')
     expect(screen.getByTestId('big-digit').textContent).toBe('4')
   })
 
@@ -131,7 +131,7 @@ describe('football with two sensors', () => {
     { signal: 'emg_right', title: '2 (вправо)', status: 'connected', state: 'connected', battery: 80 },
   ]
   const state = (over: Parameters<typeof calibrating>[0]) =>
-    calibrating({ sensors, eeg_method: null, current: 'emg_left', ...over })
+    calibrating({ sensors, current: 'emg_left', ...over })
 
   it('calibrates one sensor at a time, without the pong lanes', async () => {
     await show(state({ steps: [left({ status: 'running', phase: 'tense', phase_left_s: 3 }), right()] }), 'football')
@@ -300,7 +300,6 @@ describe('station settings on the setup screen', () => {
       ca_file: '',
       camera: '',
       sensors: 'hardware',
-      eeg_method: 'alpha',
       eeg_task: 'count',
       single_sensor: false,
     },

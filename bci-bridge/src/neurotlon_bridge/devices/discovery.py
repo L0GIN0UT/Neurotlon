@@ -51,6 +51,7 @@ LEVEL_FULL_V = 3e-4  # RMS, которой соответствует урове
 LEVEL_WINDOW_S = 0.25
 SAMPLE_BUFFER = 4000
 PROBE_STEP_S = 0.05
+CLOSE_TIMEOUT_S = 9.0  # лаунчер ждёт выхода поиска 10 с (`launcher/discovery.py`)
 
 NOT_SEEN = "Устройство не найдено: подождите, пока оно появится в списке"
 WRONG_KIND = "Устройство другого вида"
@@ -77,6 +78,7 @@ class _Link:
         self.kind: DeviceKind = kind
         self._clock = clock
         self._lock = threading.Lock()
+        self._releasing = threading.Lock()  # второй `close` дожидается первого
         self._samples: deque[float] = deque(maxlen=SAMPLE_BUFFER)
         self._last_data: float | None = None
         self._state = "connecting"
@@ -179,18 +181,22 @@ class _Link:
 
     def close(self) -> None:
         """Освободить датчик; ошибки SDK не мешают закрыть остальное."""
-        with self._lock:
-            raw, self.raw = self.raw, None
-        if raw is None:
-            return
-        try:
-            raw.stop_signal()
-        except Exception as exc:
-            log.warning("StopSignal: %s", exc)
-        try:
-            raw.close()
-        except Exception as exc:
-            log.warning("освобождение датчика: %s", exc)
+        with self._releasing:
+            with self._lock:
+                raw, self.raw = self.raw, None
+            if raw is None:
+                return
+            started = time.monotonic()
+            try:
+                raw.stop_signal()
+            except Exception as exc:
+                log.warning("StopSignal: %s", exc)
+            try:
+                raw.close()
+            except Exception as exc:
+                log.warning("освобождение датчика: %s", exc)
+            took = time.monotonic() - started
+            log.info("датчик %s %s отпущен за %.1f с", self.kind, self.address, took)
 
 
 @dataclass
@@ -223,6 +229,7 @@ class DiscoveryService:
         self._seen: dict[str, _Seen] = {}
         self._serials: dict[str, str] = {}  # адрес -> серийный номер, узнанный после подключения
         self._links: dict[str, _Link] = {}
+        self._opening: list[threading.Thread] = []  # вызовы `scanner.connect`, ещё не вернулись
         self._outbox: list[Message] = []
         self._scanning = False  # поиск включён лаунчером (может быть на паузе)
         self._paused = 0  # сколько подключений идут сейчас
@@ -324,16 +331,31 @@ class DiscoveryService:
         link.cancelled = True  # подключение в разгаре: отпустит само по окончании
         link.close()
 
-    def close(self) -> None:
-        """Отпустить все датчики и сканер."""
+    def close(self, timeout_s: float = CLOSE_TIMEOUT_S) -> None:
+        """Отпустить все датчики и сканер.
+
+        Датчики отключаются параллельно. Начатые подключения дожидаемся (в пределах срока):
+        датчик, подключившийся после отмены, тоже должен быть отключён до выхода процесса.
+        """
+        deadline = time.monotonic() + timeout_s
         with self._lock:
             links = list(self._links.values())
             self._links.clear()
             self._scanning = False
             self._refresh_aging()
+            opening = list(self._opening)
         for link in links:
             link.cancelled = True
-            link.close()
+        releases = [
+            threading.Thread(target=link.close, name=f"release-{link.address}", daemon=True)
+            for link in links
+        ]
+        for thread in releases:
+            thread.start()
+        for thread in releases + opening:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                log.warning("%s не завершилось за %.1f с", thread.name, timeout_s)
         with self._io:
             try:
                 self._scanner.stop()
@@ -414,7 +436,10 @@ class DiscoveryService:
                     outcome.append(result)
             done.set()
 
-        threading.Thread(target=work, name=f"connect-{link.address}", daemon=True).start()
+        opener = threading.Thread(target=work, name=f"connect-{link.address}", daemon=True)
+        opener.start()
+        with self._lock:
+            self._opening = [t for t in self._opening if t.is_alive()] + [opener]
         deadline = time.monotonic() + self._connect_timeout_s
         while not done.wait(min(CANCEL_STEP_S, max(0.0, deadline - time.monotonic()))):
             expired = time.monotonic() >= deadline

@@ -11,7 +11,7 @@ from types import TracebackType
 from . import texts
 from .api import HttpStationApi, StationApiError, Unauthorized
 from .bridge_link import BridgeLinkFactory, SocketBridgeLink
-from .config import ConfigError, LauncherConfig
+from .config import EEG_METHOD, ConfigError, LauncherConfig
 from .disciplines import signals_for
 from .game import SubprocessGameRunner, bridge_answers
 from .heartbeat import HeartbeatLoop
@@ -19,7 +19,13 @@ from .machine import StationMachine
 from .outbox import Outbox
 from .recovery import recover_active
 from .sender import Sender
-from .sensors import BridgeProcess, BridgeStatus, SensorService, missing_roles
+from .sensors import (
+    STOP_ON_STDIN_EOF,
+    BridgeProcess,
+    BridgeStatus,
+    SensorService,
+    missing_roles,
+)
 from .setup import role_titles
 from .startup import check_discipline
 from .status import StationStatus
@@ -95,12 +101,13 @@ class StationRuntime:
         if discipline == "football":  # набор профиля моста по умолчанию остался прежним
             args += ["--signals", ",".join(names)]
         if "eeg" in names:
-            args += ["--eeg-method", config.eeg_method]
+            args += ["--eeg-method", EEG_METHOD]
         if config.bridge_mode == "emulate":
             args += ["--emulate", "--auto", "--headless"]  # сигналы идут по сценарию, без окна
         else:
             args += ["--headless", "--config", str(config.token_file.parent / "bridge.toml")]
             args += ["--state-dir", str(config.data_dir)]  # калибровка переживает перезапуск моста
+        args.append(STOP_ON_STDIN_EOF)  # закрыв свой канал, лаунчер просит отпустить датчики
         log.info("bridge: mode=%s, command=%s", config.bridge_mode, args)
         return BridgeProcess(args, config.bridge_mode)
 

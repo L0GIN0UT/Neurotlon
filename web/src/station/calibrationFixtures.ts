@@ -30,7 +30,6 @@ export const calibrating = (over: Partial<CalibratingState> = {}): CalibratingSt
     { signal: 'eeg', title: 'ЭЭГ', status: 'connected', state: 'ok', battery: 84 },
     { signal: 'emg', title: 'ЭМГ', status: 'connected', state: 'ok', battery: 61 },
   ],
-  eeg_method: 'alpha',
   eeg_task: 'count',
   steps: [step(), baselineStep()],
   current: 'emg',

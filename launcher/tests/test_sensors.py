@@ -1,8 +1,10 @@
 import json
+import logging
 import subprocess
 import sys
 import threading
 import time
+import tomllib
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,7 @@ from neurotlon_launcher.sensors import (
 )
 from neurotlon_launcher.setup import SetupForm, SetupService
 from neurotlon_launcher.setup_station import SetupStation, form_from
+from neurotlon_launcher.testing_discovery import wait_until
 
 SCAN = [
     {"kind": "brainbit", "name": "BrainBit", "serial": "BB-777", "address": "AA:01"},
@@ -137,6 +140,7 @@ class FakeProc:
     def __init__(self, code: int, stderr: str, block: threading.Event | None = None) -> None:
         self.returncode: int | None = None
         self.stderr = _Pipe(stderr, block)
+        self.stdin = _Stdin(block)
         self._code = code
         self._block = block
         self.terminated = False
@@ -157,6 +161,19 @@ class FakeProc:
 
     def kill(self) -> None:
         self.terminate()
+
+
+class _Stdin:
+    """Канал моста: его конец отпускает «процесс», как настоящий мост с `--stop-on-stdin-eof`."""
+
+    def __init__(self, block: threading.Event | None) -> None:
+        self._block = block
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+        if self._block is not None:
+            self._block.set()
 
 
 class _Pipe:
@@ -212,7 +229,8 @@ def test_running_bridge_is_ok_and_is_stopped_with_the_launcher() -> None:
     assert started.wait(5)
     assert bridge.status().ok
     bridge.stop()
-    assert proc.terminated
+    assert proc.stdin.closed
+    assert not proc.terminated  # вышел сам: принудительно не завершаем
 
 
 def test_bridge_that_cannot_start_reports_the_reason() -> None:
@@ -230,6 +248,49 @@ def test_bridge_that_cannot_start_reports_the_reason() -> None:
     assert stop_after.wait(5)
     bridge.stop()
     assert "не запустился" in (bridge.status().error or "")
+
+
+def test_stop_waits_ten_seconds_for_the_bridge_and_only_then_kills_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    waits: list[float | None] = []
+
+    class Stuck(FakeProc):
+        def wait(self, timeout: float | None = None) -> int:
+            if timeout == sensors.STOP_WAIT_S and not self.terminated:
+                waits.append(timeout)
+                raise subprocess.TimeoutExpired("bridge", timeout)
+            return super().wait(timeout)
+
+    block = threading.Event()
+    proc = Stuck(1, "", block)
+    started = threading.Event()
+
+    def popen(args: Sequence[str]) -> Any:
+        started.set()
+        return proc
+
+    bridge = BridgeProcess(["bridge.exe"], "hardware", popen)
+    bridge.start()
+    assert started.wait(5)
+    wait_until(lambda: bridge.status().ok)
+    bridge.stop()
+    assert sensors.STOP_WAIT_S == 10.0
+    assert waits == [10.0] and proc.stdin.closed and proc.terminated
+    assert "принудительно" in caplog.text
+
+
+def test_a_real_bridge_process_stops_by_itself_when_the_launcher_closes_its_pipe(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    code = "import sys\nsys.stdin.read()\nprint('released', file=sys.stderr, flush=True)\n"
+    bridge = BridgeProcess([sys.executable, "-c", code], "hardware")
+    with caplog.at_level(logging.INFO):
+        bridge.start()
+        wait_until(lambda: bridge.status().ok, 15)
+        bridge.stop()
+    assert "мост остановился сам" in caplog.text
+    assert "bridge: released" in caplog.text
 
 
 # --- настройки и запуск ---------------------------------------------------------------------
@@ -269,71 +330,52 @@ def test_runtime_builds_the_bridge_command_from_the_mode(tmp_path: Path) -> None
     assert hardware._args == [
         "bridge.exe", "--profile", "pong", "--port", "9100",
         "--headless", "--config", str(tmp_path / "bridge.toml"),
-        "--state-dir", str(config("hardware").data_dir),
+        "--state-dir", str(config("hardware").data_dir), "--stop-on-stdin-eof",
     ]  # fmt: skip
     emulate = make(config("emulate"), "darts", "bridge.exe")
     assert emulate is not None
     assert emulate._args == [
         "bridge.exe", "--profile", "darts", "--port", "9100", "--eeg-method", "alpha",
-        "--emulate", "--auto", "--headless",
+        "--emulate", "--auto", "--headless", "--stop-on-stdin-eof",
     ]  # fmt: skip
 
 
-def test_bridge_gets_the_eeg_method_only_when_the_discipline_has_eeg(tmp_path: Path) -> None:
-    def config(mode: str, method: str) -> Any:
+def test_the_bridge_always_gets_alpha_even_with_emotions_in_the_saved_settings(
+    tmp_path: Path,
+) -> None:
+    def config(mode: str) -> Any:
         return parse_config(
             {
                 "server_url": "https://x",
                 "token_file": "t",
                 "game": {"command": ["g"]},
-                "bridge": {"mode": mode, "port": 9100, "eeg_method": method},
+                "bridge": {"mode": mode, "port": 9100, "eeg_method": "emotions"},
             },
             tmp_path,
         )
 
     make = StationRuntime._make_bridge
     for mode in ("hardware", "emulate"):
-        bridge = make(config(mode, "emotions"), "darts", "bridge.exe")
+        bridge = make(config(mode), "darts", "bridge.exe")
         assert bridge is not None
-        assert bridge._args[bridge._args.index("--eeg-method") + 1] == "emotions"
+        assert bridge._args[bridge._args.index("--eeg-method") + 1] == "alpha"
     for discipline in ("pong", "football"):
-        without = make(config("hardware", "emotions"), discipline, "bridge.exe")
+        without = make(config("hardware"), discipline, "bridge.exe")
         assert without is not None
         assert "--eeg-method" not in without._args
 
 
-def test_saved_method_reaches_a_fresh_bridge_after_restart(tmp_path: Path) -> None:
+def test_saving_writes_alpha_over_an_old_emotions_setting(tmp_path: Path) -> None:
     service = make_service(tmp_path, DisciplineConfig("darts", "bci", 240))
-    service.save(
-        full_form(tmp_path, devices=DARTS_DEVICES, eeg_method="emotions"),
-        "darts",
-    )
-    from neurotlon_launcher.config import load_config
-
-    # После setup_save лаунчер перезапускается: настройки читаются заново, мост создаётся заново.
-    first = StationRuntime._make_bridge(load_config(service._path), "darts", "bridge.exe")
-    service.save(full_form(tmp_path, devices=DARTS_DEVICES, eeg_method="alpha"), "darts")
-    second = StationRuntime._make_bridge(load_config(service._path), "darts", "bridge.exe")
-    assert first is not None and second is not None and first is not second
-    assert first._args[first._args.index("--eeg-method") + 1] == "emotions"
-    assert second._args[second._args.index("--eeg-method") + 1] == "alpha"
-
-
-def test_eeg_method_is_validated_saved_and_leaves_bridge_toml_alone(tmp_path: Path) -> None:
-    service = make_service(tmp_path, DisciplineConfig("darts", "bci", 240))
-    devices = {"eeg": DeviceRef(serial="BB-1"), "emg": DeviceRef(serial="CA-2")}
-    assert service.defaults()["eeg_method"] == "alpha"
-    bad = service.check(full_form(tmp_path, devices=devices, eeg_method="fft"))
-    assert bad.error is not None and "Метод ЭЭГ" in bad.error
-    service.save(full_form(tmp_path, devices=devices, eeg_method="emotions"), "darts")
+    service.save(full_form(tmp_path, devices=DARTS_DEVICES), "darts")
+    written = service._path.read_text(encoding="utf-8")
+    service._path.write_text(written.replace('"alpha"', '"emotions"'), encoding="utf-8")
+    assert "eeg_method" not in service.defaults()
+    service.save(full_form(tmp_path, devices=DARTS_DEVICES), "darts")
+    saved = tomllib.loads(service._path.read_text(encoding="utf-8"))
+    assert saved["bridge"]["eeg_method"] == "alpha"
     bridge_toml = service.sensors.toml_path.read_text(encoding="utf-8")
-    assert "eeg_method" not in bridge_toml and "emotions" not in bridge_toml
-    assert service.defaults()["eeg_method"] == "emotions"
-    service.save(full_form(tmp_path, devices=devices), "darts")  # без поля: по умолчанию
-    assert service.defaults()["eeg_method"] == "alpha"
-
-
-# --- экран настройки: датчики ---------------------------------------------------------------
+    assert "eeg_method" not in bridge_toml
 
 
 def make_service(tmp_path: Path, outcome: DisciplineConfig, scan: Any = None) -> SetupService:
@@ -456,13 +498,12 @@ def test_form_from_reads_sensor_fields_and_rejects_bad_ones() -> None:
     assert form is not None and form.sensors == "hardware"
     assert form.devices == {}  # назначение из окна не берётся: его ведёт ядро
     assert form_from({"devices": "nope"}) == form_from({})
-    assert form_from({"eeg_method": 5}) is None
-    assert form_from({}).eeg_method == "alpha"  # type: ignore[union-attr]
-    assert form_from({"eeg_method": "emotions"}).eeg_method == "emotions"  # type: ignore[union-attr]
+    assert form_from({"eeg_method": "emotions"}) == form_from({})  # метод окно не выбирает
 
 
 def test_children_never_inherit_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Дочерний мост зависал, унаследовав канал stdin, на котором ядро ждёт закрытия окна."""
+    """Дочерний мост зависал, унаследовав канал stdin, на котором ядро ждёт закрытия окна:
+    у рабочего моста свой канал, у разового поиска stdin пуст."""
     seen: list[dict[str, object]] = []
 
     def fake_popen(args: object, **kwargs: object) -> object:
@@ -477,7 +518,7 @@ def test_children_never_inherit_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", fake_run)
     sensors._popen(["bridge.exe"])
     sensors._run(["bridge.exe", "--scan"], timeout=1.0)
-    assert [kwargs["stdin"] for kwargs in seen] == [subprocess.DEVNULL, subprocess.DEVNULL]
+    assert [kwargs["stdin"] for kwargs in seen] == [subprocess.PIPE, subprocess.DEVNULL]
 
 
 def test_supervisor_puts_the_bridge_into_a_job_and_closes_it() -> None:

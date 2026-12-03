@@ -1,6 +1,9 @@
+import logging
 import threading
 import time
 from typing import Any
+
+import pytest
 
 from neurotlon_bridge.devices.base import DeviceError
 from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor
@@ -276,3 +279,58 @@ def test_not_found_retries_back_off() -> None:
     assert attempts_after(1.2) == 5  # 30 с
     assert attempts_after(29.0) == 5  # потолок остаётся 30 с
     assert attempts_after(1.2) == 6
+
+
+def _attempts_after(sensor: SdkSensor, backend: FakeBackend, clock: FakeClock, gap: float) -> int:
+    clock.advance(gap)
+    sensor.poll()
+    deadline = time.monotonic() + 2
+    while sensor.state == "connecting" and time.monotonic() < deadline:
+        time.sleep(0.005)
+    time.sleep(0.02)
+    return len(backend.open_calls)
+
+
+def test_retries_stay_fast_for_the_first_minute_and_back_off_afterwards(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backend = FakeBackend()
+    clock = FakeClock(500.0)
+    sensor = SdkSensor("SN1", "callibri", backend, clock, fast_window_s=60.0, fast_retry_s=1.5)
+    with caplog.at_level(logging.INFO):
+        assert _attempts_after(sensor, backend, clock, 0.0) == 1
+        for number in range(2, 22):
+            assert _attempts_after(sensor, backend, clock, 1.4) == number - 1
+            assert _attempts_after(sensor, backend, clock, 0.2) == number  # пауза не растёт
+    assert "попытка 3, 3.2 с от старта" in caplog.text
+    assert "не найден" in caplog.text
+    clock.advance(30.0)  # минута прошла
+    assert _attempts_after(sensor, backend, clock, 0.0) == 22
+    assert _attempts_after(sensor, backend, clock, 2.9) == 22
+    assert _attempts_after(sensor, backend, clock, 0.2) == 23  # паузы растут с начала: 3 с
+    assert _attempts_after(sensor, backend, clock, 5.9) == 23
+    assert _attempts_after(sensor, backend, clock, 0.2) == 24
+
+
+def test_fast_retry_pause_is_counted_from_the_end_of_a_long_attempt() -> None:
+    clock = FakeClock()
+
+    class Slow(FakeBackend):
+        def open_sensor(self, *args: Any, **kwargs: Any) -> Any:
+            clock.advance(10.0)  # поиск внутри подключения долгий
+            return super().open_sensor(*args, **kwargs)
+
+    backend = Slow()
+    sensor = SdkSensor("SN1", "callibri", backend, clock, fast_window_s=60.0, fast_retry_s=1.5)
+    sensor.connect()
+    assert _attempts_after(sensor, backend, clock, 1.4) == 1
+    assert _attempts_after(sensor, backend, clock, 0.2) == 2
+
+
+def test_successful_connect_is_logged_with_the_attempt_number(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    sensor, _, _, _ = make()
+    with caplog.at_level(logging.INFO):
+        sensor.connect()
+    assert "подключён: попытка 1, 0.0 с от старта" in caplog.text

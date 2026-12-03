@@ -176,10 +176,11 @@ function onLauncherExit(code) {
     app.exit(next.code)
     return
   }
-  setTimeout(() => void launch({ setup: false }), next.delayMs)
+  const quiet = lib.isQuietRestart(code)
+  setTimeout(() => void launch({ setup: false, quiet }), next.delayMs)
 }
 
-/** Останавливает лаунчер: закрытый stdin — сигнал завершиться штатно, через 3 с сносим дерево. */
+/** Останавливает лаунчер: закрытый stdin — сигнал завершиться штатно, через 12 с сносим дерево. */
 function stopLauncher() {
   const proc = child
   if (!proc || proc.exitCode !== null) return Promise.resolve()
@@ -330,28 +331,32 @@ function createWindow(port, token) {
 }
 
 /**
- * Запускает лаунчер и открывает для него окно. Заставка видна сразу; при сбое ядро стартует
- * ещё раз-другой само, потом заставка показывает ошибку с кнопками. Невидимым приложение не бывает.
+ * Запускает лаунчер и открывает для него окно. Заставка видна сразу (при `quiet` — только если
+ * ядро молчит 5 с); при сбое ядро стартует ещё раз-другой само, потом заставка показывает ошибку
+ * с кнопками. Невидимым приложение не бывает.
  */
-async function launch({ setup }) {
+async function launch({ setup, quiet = false }) {
   const id = (launchId += 1)
   launching = true
   lastSetup = setup
   try {
-    await runLaunch(id, setup)
+    await runLaunch(id, setup, quiet)
   } finally {
     if (id === launchId) launching = false
   }
 }
 
-async function runLaunch(id, setup) {
+async function runLaunch(id, setup, quiet) {
   const token = crypto.randomBytes(24).toString('hex')
+  const launchStarted = Date.now()
   let port = null
   for (let attempt = 1; port === null; attempt += 1) {
     const started = Date.now()
     const tick = () => {
+      const hasWindow = Boolean(mainWindow && !mainWindow.isDestroyed())
+      if (!lib.splashDue({ quiet, elapsedMs: Date.now() - launchStarted, hasWindow })) return
       const seconds = Math.round((Date.now() - started) / 1000)
-      showSplash({ kind: 'starting', title: 'Запуск стенда…', detail: lib.startingDetail(attempt, seconds) })
+      showSplash({ kind: 'starting', title: 'Запускаем стенд…', detail: lib.startingDetail(attempt, seconds) })
     }
     tick()
     const timer = setInterval(tick, 1000)

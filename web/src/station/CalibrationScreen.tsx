@@ -13,6 +13,7 @@ import {
   isEegStep,
   isPong,
   livePhase,
+  nextTaskHint,
   partOf,
   phaseHint,
   phaseWord,
@@ -23,6 +24,7 @@ import {
   sensorText,
   sensorTone,
   statusText,
+  stepNumber,
   stepSubtitle,
   stepTitle,
   strikeText,
@@ -184,19 +186,40 @@ function Fixation({ step, task }: { step: CalibrationStepView; task: EegTask }) 
   )
 }
 
+function StepNumber({ step, state }: { step: CalibrationStepView; state: CalibratingState }) {
+  return (
+    <p className="step-number" data-testid="step-number">
+      {stepNumber(state, step)}
+    </p>
+  )
+}
+
+function NextStep({ step, state }: { step: CalibrationStepView; state: CalibratingState }) {
+  const next = nextTaskHint(state, step)
+  if (!next) return null
+  return (
+    <p className="next-step" data-testid="next-step">
+      {next}
+    </p>
+  )
+}
+
 /** Центр экрана, пока шаг идёт: что делать участнику и сколько осталось. */
 function StepPanel({ step, state }: { step: CalibrationStepView; state: CalibratingState }) {
   if (isEegStep(step)) {
     const task = eegTask(state)
     const prompt = eegPrompt(step, task)
+    const focus = step.step === 'focus'
     return (
-      <div className="phase phase-baseline">
+      <div className={`phase phase-${focus ? 'focus' : 'baseline'}`}>
+        {focus && <p className="task-title">{t.CALIB.focus[task].title}</p>}
         <Fixation step={step} task={task} />
         <div className="phase-live" aria-live="polite" aria-atomic="true">
           <p className="phase-word phase-word-baseline">{prompt.word}</p>
         </div>
         <p className="phase-hint">{prompt.hint}</p>
         <Countdown step={step} />
+        <NextStep step={step} state={state} />
       </div>
     )
   }
@@ -275,15 +298,24 @@ function CountdownPanel({
   send: Send
 }) {
   const digit = countdownDigit(state)
-  const next = step ? (isEegStep(step) ? eegPrompt(step, eegTask(state)).word : t.CALIB.cycleLead) : null
+  const task = eegTask(state)
+  const focus = step?.step === 'focus'
+  let next: string | null = null
+  if (step) {
+    if (focus) next = t.CALIB.focus[task].countdown
+    else next = isEegStep(step) ? eegPrompt(step, task).word : t.CALIB.cycleLead
+  }
   return (
-    <div className="calib-running calib-countdown" data-testid="calib-countdown">
+    <div className={`calib-running calib-countdown${focus ? ' calib-countdown-focus' : ''}`} data-testid="calib-countdown">
+      {step && <StepNumber step={step} state={state} />}
       <h2 className="calib-big-title">{step ? t.CALIB.countdownLead(countdownTitle(step)) : t.CALIB.getReady}</h2>
       {next && (
         <p className="countdown-task" data-testid="countdown-task">
           {next}
         </p>
       )}
+      {focus && <p className="phase-hint">{t.CALIB.focus[task].hint}</p>}
+      {step && <NextStep step={step} state={state} />}
       <div className="big-digit-live" aria-live="polite" aria-atomic="true" aria-label={t.CALIB.countdownLabel}>
         {digit !== null && (
           <span key={digit} className="big-digit" data-testid="big-digit">
@@ -553,7 +585,6 @@ function CheckPanel({
 }
 
 function TopChips({ state }: { state: CalibratingState }) {
-  const method = state.eeg_method ? (t.CALIB.eegMethods[state.eeg_method] ?? state.eeg_method) : null
   return (
     <div className="calib-chips">
       {state.sensors.map((sensor) => (
@@ -561,9 +592,6 @@ function TopChips({ state }: { state: CalibratingState }) {
           {sensorText(sensor)}
         </Chip>
       ))}
-      {method && state.steps.some((s) => s.signals.includes('eeg')) && (
-        <Chip tone="muted">{`${t.CALIB.methodLabel}: ${method}`}</Chip>
-      )}
     </div>
   )
 }
@@ -597,6 +625,7 @@ export function CalibrationScreen({
   else if (active) {
     main = (
       <div className="calib-running">
+        <StepNumber step={active} state={state} />
         <StepPanel step={active} state={state} />
         <div className="calib-actions calib-actions-end">
           <BackButton send={send} />

@@ -13,6 +13,7 @@ import logging
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from typing import IO, Any, Protocol
 
@@ -26,7 +27,7 @@ from .proc import close_job, create_kill_on_close_job
 
 log = logging.getLogger(__name__)
 
-QUIT_WAIT_S = 3.0  # столько ждём выхода после `quit`, потом завершаем принудительно
+QUIT_WAIT_S = 10.0  # столько мост отпускает датчики после `quit`, потом завершаем принудительно
 EXITED = "Поиск датчиков завершился (код {code})"
 STDERR_KEEP = 20
 MAX_LINE = 64 * 1024  # строка вывода длиннее отбрасывается, не доходя до JSON
@@ -129,8 +130,13 @@ class DiscoveryClient:
             self._process.close_input()
         except (OSError, ValueError):
             log.debug("stdin уже закрыт")
-        if not (self._process.wait(QUIT_WAIT_S if quit_sent else 0.5)):
-            log.warning("поиск датчиков не вышел сам, завершаем принудительно")
+        started = time.monotonic()
+        exited = self._process.wait(QUIT_WAIT_S if quit_sent else 0.5)
+        waited = time.monotonic() - started
+        if exited:
+            log.info("поиск датчиков вышел сам за %.1f с", waited)
+        else:
+            log.warning("поиск датчиков не вышел сам за %.1f с, завершаем принудительно", waited)
         self._process.kill()  # освобождает Job Object; вышедшему процессу вреда не делает
         for thread in self._threads:
             if thread is not threading.current_thread():  # выход может закрывать свой же поток

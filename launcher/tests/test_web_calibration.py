@@ -133,7 +133,7 @@ def test_snapshot_of_the_calibrating_screen() -> None:
     view = snapshot(rig.machine, StationStatus())["state"]
     assert view["kind"] == "calibrating"
     assert view["link"] == "connecting"
-    assert view["eeg_method"] is None and view["stage"] == "connecting"
+    assert "eeg_method" not in view and view["stage"] == "connecting"
     assert [(s["signal"], s["status"]) for s in view["sensors"]] == [
         ("emg", "connecting"),
         ("eeg", "connecting"),
@@ -165,7 +165,7 @@ def test_snapshot_of_the_calibrating_screen() -> None:
     rig.machine.tick()
     rig.link.running("emg", "cycle", 0.31234, segment=2, phase="relax", phase_left_s=3.46)
     view = snapshot(rig.machine, StationStatus())["state"]
-    assert view["link"] == "live" and view["eeg_method"] == "alpha"
+    assert view["link"] == "live"
     assert view["stage"] == "running"
     assert view["sensors"][0] == {
         "signal": "emg",

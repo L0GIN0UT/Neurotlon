@@ -238,3 +238,17 @@ def test_exception_in_the_loop_still_closes_the_scanner() -> None:
     with pytest.raises(RuntimeError):
         session.run(inbox, 0.01)
     assert scanner.events[-1] == "close"
+
+
+def test_exit_lets_a_connect_in_progress_finish_and_disconnects_the_sensor() -> None:
+    rig = Rig()
+    rig.send(cmd="scan", on=True)
+    rig.step()
+    gate = rig.scanner.connect_gate = threading.Event()
+    rig.send(cmd="connect", id=CA1, kind="callibri")
+    deadline = time.monotonic() + 2
+    while f"connect:{CA1}" not in rig.scanner.events and time.monotonic() < deadline:
+        time.sleep(0.01)
+    threading.Timer(0.5, gate.set).start()
+    rig.session.close()
+    assert rig.scanner.raws[CA1].closed and rig.scanner.closed
