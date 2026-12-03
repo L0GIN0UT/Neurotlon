@@ -1,4 +1,6 @@
 // Модель экрана «Калибровка»: чистые функции и буфер сигналов. Без React и без DOM.
+import { BLOCKS_TOTAL } from './eegDot.ts'
+import type { DotVariant } from './eegDot.ts'
 import * as t from './texts.ts'
 import type { CalibrationPartView, CalibrationStage, CalibrationStepView, SensorView, StateView } from './types.ts'
 
@@ -8,8 +10,6 @@ export type CalibratingState = Extract<StateView, { kind: 'calibrating' }>
 export const WINDOW_MS = 10_000
 /** Сколько мс после последнего кадра линия «едет» сама, пока не пришёл следующий (кадр раз в 100 мс). */
 export const EXTRAPOLATE_MS = 250
-/** Длительность шага ЭЭГ (покой и задача), с: для подсказок и если лаунчер не прислал остаток. */
-export const BASELINE_S = 20
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
 /** Порог долёта по умолчанию: сила `strike`, с которой бросок или удар долетает. Настраивается
@@ -101,33 +101,71 @@ export function countdownTitle(step: CalibrationStepView): string {
   return head === t.CALIB.titleHead ? t.CALIB.countdownCalibration(rest.join(' ')) : title
 }
 
-export type EegTask = 'count' | 'gaze'
+export type EegTask = 'attention' | 'count'
 
-export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task === 'gaze' ? 'gaze' : 'count')
+export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task === 'count' ? 'count' : 'attention')
 
-/** Что делать участнику на шаге ЭЭГ: покой или выбранная в настройках задача. */
-export const eegPrompt = (step: CalibrationStepView, task: EegTask): { word: string; hint: string } =>
-  step.step === 'focus' ? t.CALIB.focus[task] : { word: t.CALIB.baselineLook, hint: t.CALIB.baselineHint }
+export const attentionDot = (state: CalibratingState): DotVariant =>
+  state.attention_dot === 'still' ? 'still' : 'moving'
 
-/** «Шаг 2 из 3 · ЭЭГ: покой»: где участник в калибровке. */
+/** Чем занят участник в блоках задачи. */
+const taskKind = (state: CalibratingState): DotVariant | 'count' =>
+  eegTask(state) === 'count' ? 'count' : attentionDot(state)
+
+/** Объяснение перед шагом ЭЭГ. */
+export const eegIntro = (state: CalibratingState): string => t.CALIB.eeg.intro[taskKind(state)]
+
+export interface EegScene {
+  /** Идёт отсчёт перед блоком. */
+  prep: boolean
+  /** Текст над точкой и под ней. */
+  word: string
+  hint: string
+  /** Крупное число над точкой: от него считают. */
+  countFrom: number | null
+  /** Как оживает точка; null — стоит и не меняется. */
+  dot: DotVariant | null
+}
+
+/** Что в центре экрана прямо сейчас: по ходу шага от моста. */
+export function eegScene(state: CalibratingState, step: CalibrationStepView): EegScene {
+  const calm = { prep: false, countFrom: null, dot: null }
+  if (step.status !== 'running' || (step.phase !== 'rest' && step.phase !== 'task')) {
+    return { ...calm, word: t.CALIB.getReady, hint: t.CALIB.readyHint }
+  }
+  const kind = taskKind(state)
+  const task = step.phase === 'task'
+  const texts = task ? t.CALIB.eeg.task[kind] : t.CALIB.eeg.rest
+  const from = step.count_start ?? null
+  const left = step.prep_left_s
+  if (typeof left === 'number') {
+    const now = t.CALIB.eeg.nowTask
+    const what = !task ? t.CALIB.eeg.nowRest : kind === 'count' ? now.count(from) : now[kind]
+    return { ...calm, prep: true, word: t.CALIB.eeg.now(what, Math.max(1, Math.ceil(left))), hint: texts.hint }
+  }
+  return {
+    prep: false,
+    ...texts,
+    countFrom: task && kind === 'count' ? from : null,
+    dot: task && kind !== 'count' ? kind : null,
+  }
+}
+
+/** «Шаг 2 из 4» на ЭЭГ: номер блока; пока мост его не назвал — null. */
+export const blockNumber = (step: CalibrationStepView): string | null =>
+  step.status === 'running' && step.segment ? t.CALIB.blockNumber(step.segment, BLOCKS_TOTAL) : null
+
+/** «Шаг 1 из 2 · ЭМГ»: где участник в калибровке. */
 export function stepNumber(state: CalibratingState, step: CalibrationStepView): string {
   const title = stepTitle(step)
   const prefix = `${t.CALIB.titleHead} `
-  const what =
-    step.step !== 'cycle' ? t.CALIB.eegShort[step.step] : title.startsWith(prefix) ? title.slice(prefix.length) : title
+  const what = title.startsWith(prefix) ? title.slice(prefix.length) : title
   const index = state.steps.findIndex((s) => s.id === step.id)
   return t.CALIB.stepNumber(index + 1, state.steps.length, what)
 }
 
-/** На покое ЭЭГ: что будет следующим. Задачи нет или она пропущена: обещать нечего. */
-export function nextTaskHint(state: CalibratingState, step: CalibrationStepView): string | null {
-  if (step.step !== 'baseline') return null
-  const coming = state.steps.some((s) => s.step === 'focus' && !isPassed(s))
-  return coming ? t.CALIB.focus[eegTask(state)].next(BASELINE_S) : null
-}
-
-/** Шаги, где участник смотрит и не двигается (оба шага ЭЭГ). */
-export const isEegStep = (step: CalibrationStepView): boolean => step.step !== 'cycle'
+/** Шаг, где участник смотрит на точку и не двигается. */
+export const isEegStep = (step: CalibrationStepView): boolean => step.step === 'blocks'
 
 export function statusText(step: CalibrationStepView): string {
   switch (step.status) {
@@ -167,14 +205,11 @@ export function phaseHint(step: CalibrationStepView): string {
   return t.CALIB.readyHint
 }
 
-/** Целые секунды до конца фазы (с округлением вверх); для `baseline` без остатка — по прогрессу. */
+/** Целые секунды до конца фазы (с округлением вверх); без остатка от моста — null. */
 export function secondsLeft(step: CalibrationStepView): number | null {
   if (step.status !== 'running') return null
-  if (step.phase_left_s !== null && Number.isFinite(step.phase_left_s)) {
-    return Math.max(0, Math.ceil(step.phase_left_s))
-  }
-  if (isEegStep(step)) return Math.max(0, Math.ceil((1 - clamp01(step.progress)) * BASELINE_S))
-  return null
+  if (step.phase_left_s === null || !Number.isFinite(step.phase_left_s)) return null
+  return Math.max(0, Math.ceil(step.phase_left_s))
 }
 
 export interface SegmentFill {
@@ -222,8 +257,8 @@ export function checkTips(discipline: string, state: CalibratingState): string[]
   else if (discipline === 'football' && tracks.length > 1) tips.push(t.CALIB.tipFootball)
   else if (tracks.some((s) => s.startsWith('emg'))) tips.push(t.CALIB.tipEmg)
   if (tracks.includes('eeg')) {
-    const task = state.steps.some((s) => s.step === 'focus' && s.status !== 'skipped')
-    tips.push(task ? t.CALIB.tipEegTask[eegTask(state)] : t.CALIB.tipEeg)
+    const passed = state.steps.some((s) => s.step === 'blocks' && s.status !== 'skipped')
+    tips.push(passed && eegTask(state) === 'count' ? t.CALIB.tipEegCount : t.CALIB.tipEeg)
   }
   return tips
 }

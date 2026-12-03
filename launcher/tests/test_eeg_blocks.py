@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import tomllib
 from collections.abc import Callable
@@ -477,6 +478,13 @@ def test_example_settings_are_current() -> None:
     config = load_config(example)
     assert config.replaced_eeg_task is None
     assert (config.eeg_task, config.attention_dot) == ("attention", "moving")
+
+
+def test_the_window_counts_blocks_like_the_contract() -> None:
+    web = Path(__file__).resolve().parents[2] / "web" / "src" / "station" / "eegDot.ts"
+    source = web.read_text(encoding="utf-8")
+    assert re.search(rf"export const BLOCK_S = {BLOCK_S}$", source, re.MULTILINE)
+    assert re.search(rf"export const BLOCKS_TOTAL = {len(BLOCKS)}$", source, re.MULTILINE)
 
 
 # --- эмулятор моста: новый сценарий целиком по сокету ---

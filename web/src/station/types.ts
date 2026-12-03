@@ -33,6 +33,7 @@ export interface SetupFormView {
   devices?: Record<string, string>
   /** Задача фазы `focus` в дартсе: `count` (счёт в уме) или `gaze` (прицеливание взглядом). */
   eeg_task: string
+  attention_dot?: string
   /** Футбол: запасной режим с одним датчиком; назначается только здесь, на стенде. */
   single_sensor: boolean
   /** Отладка: мост пишет сигналы датчиков на диск; по умолчанию выключено. */
@@ -84,7 +85,7 @@ export type SetupFields = Omit<SetupFormView, 'devices'> & {
 /** `skipped`: задачу ЭЭГ пропустили с разрешения волонтёра. */
 export type CalibrationStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 /** `tense`/`relax` у идущего шага ЭМГ; `countdown`/`waiting` ядро ставит до старта: читать только при `running`. */
-export type CalibrationPhase = 'tense' | 'relax' | 'countdown' | 'waiting'
+export type CalibrationPhase = 'tense' | 'relax' | 'rest' | 'task' | 'countdown' | 'waiting' | 'intro'
 
 export interface SensorView {
   signal: string
@@ -103,7 +104,7 @@ export interface CalibrationPartView {
   reason_text: string | null
 }
 
-export type CalibrationStage = 'connecting' | 'countdown' | 'running' | 'review'
+export type CalibrationStage = 'connecting' | 'intro' | 'countdown' | 'running' | 'review'
 
 export interface CalibrationStepView {
   /** `emg` | `eeg`; старое ядро присылает `muscle` | `brain` (понимаются как алиасы). */
@@ -114,11 +115,15 @@ export interface CalibrationStepView {
   stage?: string
   /** Целая секунда отсчёта 5…1 перед стартом шага. */
   countdown_s?: number | null
-  step: 'cycle' | 'baseline' | 'focus'
+  step: 'cycle' | 'blocks'
+  /** ЭЭГ: сколько секунд отсчёта моста перед блоком; вне отсчёта null. */
+  prep_left_s?: number | null
+  /** Счёт в уме: число, от которого считают в этой половине шага. */
+  count_start?: number | null
   signals: string[]
   status: CalibrationStatus
   progress: number
-  segment: number
+  segment: number | null
   segments_total: number
   phase: CalibrationPhase | null
   phase_left_s: number | null
@@ -143,14 +148,16 @@ export type StateView =
       players: CandidateView[]
       link: 'connecting' | 'live' | 'lost'
       sensors: SensorView[]
-      /** Настройка стенда: что показывать на шаге `focus`; у старого ядра нет. */
+      /** Настройка стенда: задача ЭЭГ, `attention` или `count`. */
       eeg_task?: string
+      /** Настройка стенда: точка в задаче на внимание, `moving` или `still`. */
+      attention_dot?: string
       /** Настройка стенда: порог долёта; у старого ядра нет. */
       reach_force?: number
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean
-      /** Задача ЭЭГ не прошла дважды: можно разрешить игру по упрощённой шкале. */
+      /** Калибровка ЭЭГ не прошла дважды: можно разрешить игру по запасной шкале. */
       can_simplify?: boolean
       /** Общая стадия; у старого ядра нет: тогда по `ready` и шагам. */
       stage?: CalibrationStage
@@ -220,6 +227,7 @@ export type Command =
   | { action: 'type_char' | 'enter_code' | 'calibration_retry'; value: string }
   | { action: 'setup_check' | 'setup_save' | 'setup_form'; value: SetupFields }
   | { action: 'sensors_scan_start' | 'sensors_scan_stop'; value?: undefined }
+  | { action: 'calibration_begin'; value?: undefined }
   | { action: 'sensors_assign'; value: { role: string; id: string } }
   | { action: 'sensors_unassign'; value: { role: string } }
   | {

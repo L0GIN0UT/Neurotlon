@@ -1,0 +1,65 @@
+// Центр экрана на шаге ЭЭГ: объяснение перед стартом и спокойный экран блоков.
+import { BackButton } from './BackButton.tsx'
+import { eegIntro, eegScene } from './calibration.ts'
+import type { CalibratingState } from './calibration.ts'
+import * as t from './texts.ts'
+import type { CalibrationStepView, Command } from './types.ts'
+import { useCalmDot } from './useCalmDot.ts'
+
+type Send = (command: Command) => void
+
+/** Объяснение перед шагом ЭЭГ: калибровку начинает волонтёр кнопкой «Начать». */
+export function IntroPanel({ state, send }: { state: CalibratingState; send: Send }) {
+  return (
+    <div className="calib-running" data-testid="calib-intro">
+      <div className="eeg-intro card">
+        <h2>{t.CALIB.eeg.introTitle}</h2>
+        <p data-testid="eeg-intro-text">{eegIntro(state)}</p>
+      </div>
+      <div className="calib-actions calib-actions-end">
+        <BackButton send={send} />
+        <button
+          type="button"
+          className="go"
+          data-primary=""
+          autoFocus
+          onClick={() => send({ action: 'calibration_begin' })}
+        >
+          {t.CALIB.eeg.begin}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Блоки ЭЭГ: точка около центра, короткий текст над ней и под ней. Разметка не зависит от
+ * остатка времени: таймер и номер шага стоят в списке этапов. */
+export function CalmPanel({ step, state, send }: { step: CalibrationStepView; state: CalibratingState; send: Send }) {
+  const scene = eegScene(state, step)
+  const dot = useCalmDot(scene.dot, step.segment)
+  return (
+    <div className="calib-running" data-testid="calib-eeg">
+      <div className="phase phase-calm">
+        <div className="calm-above" aria-live="polite" aria-atomic="true">
+          <p className="calm-word" data-testid={scene.prep ? 'eeg-prep' : undefined}>
+            {scene.word}
+          </p>
+          {scene.countFrom !== null && (
+            <p className="calm-number" data-testid="count-start">
+              {scene.countFrom}
+            </p>
+          )}
+        </div>
+        <div className="calm-area">
+          <span ref={dot} className="calm-dot" data-testid="calm-dot" aria-hidden />
+        </div>
+        <div className="calm-below">
+          <p className="phase-hint">{scene.hint}</p>
+        </div>
+      </div>
+      <div className="calib-actions calib-actions-end">
+        <BackButton send={send} />
+      </div>
+    </div>
+  )
+}

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
+import { eegStep, calibrating, step } from './calibrationFixtures.ts'
 import { StationApp } from './StationApp.tsx'
 import type { CandidateView, Snapshot, StateView } from './types.ts'
 
@@ -82,7 +82,7 @@ describe('calibration screen', () => {
   it('shows the tense phase big with the countdown and the segment bar', async () => {
     await show(
       calibrating({
-        steps: [step({ status: 'running', phase: 'tense', phase_left_s: 3.4, progress: 0.1 }), baselineStep()],
+        steps: [step({ status: 'running', phase: 'tense', phase_left_s: 3.4, progress: 0.1 }), eegStep()],
       }),
     )
     expect(screen.getByText('НАПРЯГИТЕ')).toBeTruthy()
@@ -100,7 +100,7 @@ describe('calibration screen', () => {
   })
 
   it('names the step cards and never says muscle or brain in the titles', async () => {
-    await show(calibrating({ steps: [step({ status: 'running', phase: 'tense' }), baselineStep()] }))
+    await show(calibrating({ steps: [step({ status: 'running', phase: 'tense' }), eegStep()] }))
     const cards = document.querySelector('.calib-steps')?.textContent ?? ''
     expect(cards).toContain('Калибровка ЭМГ')
     expect(cards).toContain('Калибровка ЭЭГ')
@@ -110,7 +110,7 @@ describe('calibration screen', () => {
   it('understands the old step ids muscle and brain', async () => {
     await show(
       calibrating({
-        steps: [step({ id: 'muscle', status: 'done' }), baselineStep({ id: 'brain', status: 'done' })],
+        steps: [step({ id: 'muscle', status: 'done' }), eegStep({ id: 'brain', status: 'done' })],
         current: 'brain',
         ready: true,
       }),
@@ -176,7 +176,7 @@ describe('calibration screen', () => {
       calibrating({
         stage: 'countdown',
         current: 'emg',
-        steps: [step({ stage: 'countdown', phase: 'countdown', countdown_s: 2 }), baselineStep()],
+        steps: [step({ stage: 'countdown', phase: 'countdown', countdown_s: 2 }), eegStep()],
       }),
     )
     expect(screen.getByTestId('big-digit').textContent).toBe('2')
@@ -184,7 +184,7 @@ describe('calibration screen', () => {
   })
 
   it('does not show the tense word while the step only waits', async () => {
-    await show(calibrating({ steps: [step({ status: 'pending', phase: 'waiting' }), baselineStep()] }))
+    await show(calibrating({ steps: [step({ status: 'pending', phase: 'waiting' }), eegStep()] }))
     expect(screen.queryByText('НАПРЯГИТЕ')).toBeNull()
     expect(screen.queryByText('РАССЛАБЬТЕ')).toBeNull()
   })
@@ -198,32 +198,6 @@ describe('calibration screen', () => {
     expect(screen.queryByText('НАПРЯГИТЕ')).toBeNull()
   })
 
-  it('counts 5 4 3 2 1 and names EEG for the second step', async () => {
-    await show(
-      calibrating({
-        stage: 'countdown',
-        countdown_s: 3,
-        current: 'eeg',
-        steps: [step({ status: 'done' }), baselineStep()],
-      }),
-    )
-    expect(screen.getByTestId('eeg-timer').textContent).toContain('До начала')
-    expect(screen.getByTestId('big-digit').textContent).toBe('3')
-    act(() =>
-      FakeEventSource.events()?.emitRaw(
-        snapshot(
-          calibrating({
-            stage: 'countdown',
-            countdown_s: 2,
-            current: 'eeg',
-            steps: [step({ status: 'done' }), baselineStep()],
-          }),
-        ),
-      ),
-    )
-    expect(screen.getByTestId('big-digit').textContent).toBe('2')
-  })
-
   it('shows the running stage as before and the review stage with the check', async () => {
     await show(calibrating({ stage: 'running', steps: [step({ status: 'running', phase: 'relax', phase_left_s: 2 })] }))
     expect(screen.getByText('РАССЛАБЬТЕ')).toBeTruthy()
@@ -235,32 +209,6 @@ describe('calibration screen', () => {
     await screen.findByText('Проверка сигнала')
   })
 
-  it('draws a static dot for EEG: no pulsing animation', async () => {
-    await show(
-      calibrating({
-        steps: [step({ status: 'done' }), baselineStep({ status: 'running' })],
-        current: 'eeg',
-      }),
-    )
-    const dot = document.querySelector('.baseline-dot') as HTMLElement
-    expect(dot).toBeTruthy()
-    expect(dot.getAttribute('style') ?? '').not.toMatch(/animation/)
-    expect(document.body.textContent).not.toMatch(/скоро начнётся/)
-  })
-
-  it('shows the dot, the instruction and the 20 s countdown for the EEG step', async () => {
-    await show(
-      calibrating({
-        steps: [step({ status: 'done' }), baselineStep({ status: 'running', progress: 0 })],
-        current: 'eeg',
-      }),
-    )
-    expect(screen.getByText('Покой: смотрите на точку, глаза открыты')).toBeTruthy()
-    expect(screen.getByTestId('countdown').textContent).toBe('20с')
-    expect(document.querySelector('.baseline-dot')).toBeTruthy()
-    expect(screen.getByText('Готово')).toBeTruthy()
-  })
-
   it('does not subscribe to signals before the check and has no chart', async () => {
     await show(calibrating({ steps: [step({ status: 'running', phase: 'tense' })] }))
     expect(FakeEventSource.signals()).toHaveLength(0)
@@ -268,7 +216,7 @@ describe('calibration screen', () => {
   })
 
   it('offers the check with the chart, tips and all four buttons when ready', async () => {
-    await show(calibrating({ steps: [step({ status: 'done' }), baselineStep({ status: 'done' })], ready: true }))
+    await show(calibrating({ steps: [step({ status: 'done' }), eegStep({ status: 'done' })], ready: true }))
     expect(screen.getByText('Проверка сигнала')).toBeTruthy()
     expect(screen.getByRole('img', { name: 'Проверка сигнала' }).tagName).toBe('CANVAS')
     expect(screen.getByText('Резко напрягите мышцу с датчиком: должна появиться отметка')).toBeTruthy()
@@ -292,7 +240,7 @@ describe('calibration screen', () => {
     render(<StationApp />)
     act(() =>
       FakeEventSource.events()?.emitRaw(
-        snapshot(calibrating({ steps: [step({ status: 'done' }), baselineStep({ status: 'done' })], ready: true })),
+        snapshot(calibrating({ steps: [step({ status: 'done' }), eegStep({ status: 'done' })], ready: true })),
       ),
     )
     await screen.findByText('Проверка сигнала')
@@ -341,7 +289,7 @@ describe('calibration screen', () => {
   it('shows a failed step in red with the reason and retries it', async () => {
     await show(
       calibrating({
-        steps: [step({ status: 'failed', reason_text: 'датчик отключён' }), baselineStep()],
+        steps: [step({ status: 'failed', reason_text: 'датчик отключён' }), eegStep()],
       }),
     )
     expect(screen.getAllByText('датчик отключён').length).toBeGreaterThan(0)
@@ -465,7 +413,7 @@ describe('calibration screen', () => {
 
     act(() =>
       FakeEventSource.events()?.emitRaw(
-        snapshot(calibrating({ steps: [step({ status: 'done' }), baselineStep({ status: 'done' })], ready: true })),
+        snapshot(calibrating({ steps: [step({ status: 'done' }), eegStep({ status: 'done' })], ready: true })),
       ),
     )
     await screen.findByText('Проверка сигнала')
@@ -474,7 +422,7 @@ describe('calibration screen', () => {
   })
 
   it('does not turn Enter on a secondary button into "continue"', async () => {
-    await show(calibrating({ steps: [step({ status: 'done' }), baselineStep({ status: 'done' })], ready: true }))
+    await show(calibrating({ steps: [step({ status: 'done' }), eegStep({ status: 'done' })], ready: true }))
     const secondary = screen.getByRole('button', { name: 'Перекалибровать ЭМГ' })
     secondary.focus()
     fireEvent.keyDown(secondary, { key: 'Enter' })
