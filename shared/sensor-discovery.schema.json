@@ -58,6 +58,8 @@
         "contact": { "type": ["boolean", "null"] },
         "signal": { "type": "boolean" },
         "level": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "quality": { "enum": ["ok", "poor", "bad", "flat"] },
+        "delivery": { "type": "number", "minimum": 0, "maximum": 1 },
         "error": { "type": "string", "maxLength": 300 }
       }
     },
