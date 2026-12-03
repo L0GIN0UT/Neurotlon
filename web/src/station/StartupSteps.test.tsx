@@ -171,13 +171,14 @@ describe('calibration steps are named', () => {
   })
 
   it.each([
-    ['count', 'Сейчас: считайте в уме 100 − 7 − 7…'],
-    ['gaze', 'Сейчас: смотрите в центр мишени и прицеливайтесь'],
+    ['count', 'Молча считайте: 100 − 7 − 7 и дальше'],
+    ['gaze', 'Смотрите в центр мишени и мысленно прицеливайтесь'],
   ])('explains the task during the countdown (%s)', (eeg_task, text) => {
     show({ eeg_task, stage: 'countdown', steps: [step(done), rest(done), task({ countdown_s: 4 })], current: 'eeg_focus' })
-    expect(screen.getByTestId('countdown-task').textContent).toBe(text)
-    expect(document.querySelector('.calib-countdown-focus')).toBeTruthy()
+    expect(screen.getByText(text)).toBeTruthy()
+    expect(document.querySelector('.phase-focus')).toBeTruthy()
     expect(screen.getByText(/глаза открыты/)).toBeTruthy()
+    expect(screen.getByTestId('big-digit').textContent).toBe('4')
   })
 
   it('keeps the sensor name for a football step', () => {

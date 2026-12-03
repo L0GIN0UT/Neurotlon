@@ -92,8 +92,8 @@ describe('EEG task of darts', () => {
         steps: [step(done), rest(done), task({ countdown_s: 4, stage: 'countdown' })],
       }),
     )
-    expect(await screen.findByText('Приготовьтесь: скоро начнётся калибровка ЭЭГ: задача')).toBeTruthy()
-    expect(screen.getByTestId('countdown-task').textContent).toContain('считайте в уме')
+    expect(await screen.findByText('Молча считайте: 100 − 7 − 7 и дальше')).toBeTruthy()
+    expect(screen.getByTestId('eeg-timer').textContent).toContain('До начала')
     expect(screen.getByTestId('big-digit').textContent).toBe('4')
   })
 
