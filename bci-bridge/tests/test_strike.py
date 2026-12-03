@@ -5,6 +5,7 @@ import socket
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -247,6 +248,13 @@ def test_emulator_cancels_the_open_window(action: str) -> None:
     assert src.drain_strikes("emg") == []
 
 
+def default_reach_force() -> float:
+    """Порог долёта по умолчанию из контракта: эмулятор даёт силы по обе стороны от него."""
+    path = Path(__file__).parents[2] / "shared" / "game-launch.schema.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    return float(schema["$defs"]["ReachForce"]["default"])
+
+
 @pytest.mark.parametrize(
     ("profile", "signals"),
     [("darts", None), ("football", ("emg_left", "emg_right")), ("football", ("emg",))],
@@ -268,7 +276,7 @@ def test_scripted_input_gives_weak_and_strong_strikes(
             bursts[name] += len(src.drain_bursts(name))
     for name in muscles:
         assert len(forces[name]) == bursts[name] >= 7
-        assert min(forces[name]) < 0.45 and max(forces[name]) > 0.9
+        assert min(forces[name]) < default_reach_force() and max(forces[name]) > 0.9
 
 
 # --- мост по сокету ---

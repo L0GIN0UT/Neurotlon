@@ -77,6 +77,7 @@ class StationRuntime:
             bridge_link=self._link_factory(config),
             single_sensor=config.single_sensor,
             eeg_task=config.eeg_task,
+            reach_force=config.reach_force,
         )
         self.heartbeat = HeartbeatLoop(
             self.api, self.machine.heartbeat_view, self.outbox.pending_count

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .disciplines import DEFAULT_REACH_FORCE, MAX_REACH_FORCE, MIN_REACH_FORCE
+
 DISCIPLINES = ("darts", "football", "pong")
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 8765
@@ -58,6 +60,7 @@ class LauncherConfig:
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: что делает участник в фазе `focus`
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
+    reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
     retired_eeg_method: bool = False  # в файле прежний метод `emotions`: сказать в журнале
 
     def read_token(self) -> str:
@@ -106,6 +109,13 @@ def log_replaced_settings(config: LauncherConfig) -> None:
     """Сказать, что из файла настроек заменено. Звать, когда журнал уже настроен."""
     if config.retired_eeg_method:
         log.info('[bridge] eeg_method = "emotions" не используется: мост запускается с alpha')
+
+
+def is_reach_force(value: object) -> bool:
+    """Число в допустимых границах порога долёта."""
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    return MIN_REACH_FORCE <= value <= MAX_REACH_FORCE
 
 
 def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
@@ -183,6 +193,9 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     record = station.get("record_signals", False)
     if not isinstance(record, bool):
         raise ConfigError("в [station] record_signals — true или false")
+    reach = station.get("reach_force", DEFAULT_REACH_FORCE)
+    if not is_reach_force(reach):
+        raise ConfigError(f"в [station] reach_force — число {MIN_REACH_FORCE}…{MAX_REACH_FORCE}")
     return LauncherConfig(
         server_url=server_url,
         token_file=path_of(_string(data, "token_file")),
@@ -201,5 +214,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         eeg_task=eeg_task,
         single_sensor=single,
         record_signals=record,
+        reach_force=float(reach),
         retired_eeg_method=retired,
     )

@@ -1,3 +1,4 @@
+import { DEFAULT_REACH_FORCE, REACH_PERCENTS } from './calibration.ts'
 import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
 import * as t from './texts.ts'
@@ -38,6 +39,28 @@ export function RecordOption({ state, fields, setFields }: OptionProps) {
           {t.SETUP.recordSignalsFolder}: <BreakablePath path={state.recordings_dir} />
         </span>
       )}
+    </div>
+  )
+}
+
+/** Порог долёта: только там, где сила рывка решает, долетит ли (дартс и футбол). */
+export function ReachOption({ state, fields, setFields }: OptionProps) {
+  if (state.discipline !== 'darts' && state.discipline !== 'football') return null
+  const current = Math.round((fields.reach_force ?? DEFAULT_REACH_FORCE) * 100)
+  // вписанное в файл вручную значение не из списка тоже показывается
+  const percents = [...new Set([...REACH_PERCENTS, current])].sort((a, b) => a - b)
+  return (
+    <div className="setup-field" data-testid="reach-force">
+      <span className="setup-label" id="setup-reach-label">
+        {t.SETUP.reachForce}
+      </span>
+      <Select
+        labelId="setup-reach-label"
+        value={String(current)}
+        options={percents.map((p) => ({ value: String(p), label: `${p} %` }))}
+        onChange={(value) => setFields((f) => ({ ...f, reach_force: Number(value) / 100 }))}
+      />
+      <span className="setup-hint">{t.SETUP.reachForceHint}</span>
     </div>
   )
 }

@@ -22,6 +22,7 @@ host = "127.0.0.1"
 port = 8765
 
 [station]
+reach_force = 0.6                         # дартс и футбол: сила рывка, с которой долетает (0.35…0.9)
 eeg_task = "count"                        # дартс, задача ЭЭГ: count (счёт в уме) или gaze (прицеливание взглядом)
 single_sensor = false                     # футбол: запасной режим с одним датчиком emg
 record_signals = false                    # отладка: мост пишет сигналы датчиков в data_dir/recordings
