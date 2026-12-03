@@ -39,6 +39,7 @@ SCAN_SECONDS = 15  # столько ищет мост; окно показыва
 SCAN_JSON_MARK = "NEUROTLON_SCAN_JSON="  # строка со списком среди сообщений SDK
 RESTART_DELAYS_S = (3.0, 6.0, 12.0, 30.0)  # пауза перед перезапуском моста растёт до 30 с
 STOP_ON_STDIN_EOF = "--stop-on-stdin-eof"  # аргумент моста: выйти, когда лаунчер закроет канал
+RECORD_DIR = "--record-dir"  # аргумент моста: отладочная запись сигналов в каталог
 STOP_WAIT_S = 10.0  # столько мост отпускает датчики, потом завершаем принудительно
 
 MODES = ("external", "hardware", "emulate")
@@ -250,6 +251,18 @@ class BridgeProcess:
             target=self._supervise, name="bridge-supervisor", daemon=True
         )
         self._thread.start()
+
+    def mark(self, line: str) -> None:
+        """Отметка для записи сигналов в канал моста; моста нет или канал закрыт — пропуск."""
+        with self._lock:
+            proc = self._proc
+        if proc is None or proc.stdin is None or proc.poll() is not None:
+            return
+        try:
+            proc.stdin.write(f"{line}\n")
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            log.debug("bridge mark %s not delivered", line)
 
     def request_stop(self) -> None:
         """Попросить мост отпустить датчики, не дожидаясь: ждёт `stop()`."""

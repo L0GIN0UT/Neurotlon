@@ -1164,6 +1164,11 @@ body:has(.station) {
   opacity: 0.8;
 }
 
+.setup-hint.warn {
+  color: var(--warn);
+  opacity: 1;
+}
+
 .setup-input {
   display: flex;
   gap: 0.8rem;
@@ -2056,11 +2061,12 @@ body:has(.station) {
   box-shadow: 0 0 0 2px rgb(255 255 255 / 35%);
 }
 
+/* точка взгляда: крупная, цвета дисциплины, без свечения и движения */
 .baseline-dot {
-  width: 4.5rem;
-  height: 4.5rem;
+  width: 10rem;
+  height: 10rem;
   border-radius: 50%;
-  background: #fff;
+  background: var(--accent);
 }
 
 .calib-connecting {
@@ -2648,10 +2654,6 @@ body:has(.station) {
   color: var(--text);
 }
 
-.phase-focus .baseline-dot {
-  box-shadow: 0 0 0 0.8rem color-mix(in srgb, var(--phase) 55%, transparent);
-}
-
 .phase-focus .gaze-target {
   stroke: var(--phase);
 }
@@ -2662,15 +2664,6 @@ body:has(.station) {
   font-weight: 900;
   color: var(--task);
   text-align: center;
-}
-
-.calib-countdown-focus .calib-big-title,
-.calib-countdown-focus .big-digit {
-  color: var(--task);
-}
-
-.calib-countdown-focus .countdown-task {
-  font-size: 3rem;
 }
 
 /* над цифрой отсчёта теперь больше строк: цифра чуть ниже ростом */
@@ -2692,16 +2685,50 @@ body:has(.station) {
   }
 }
 
-/* на панелях ЭЭГ прибавились заголовок задачи и «что дальше»: всё должно влезать в 1080p */
-.phase-baseline,
-.phase-focus {
-  gap: 1.1rem;
+/* ---------- шаги ЭЭГ: неподвижная точка в центре, всё меняющееся в списке этапов ---------- */
+
+/* три строки с равными краями: точка стоит на одном месте на покое, задаче и отсчёте */
+.phase-gaze {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 11rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 0;
   padding: 1.2rem 0;
+  transition: none;
 }
 
-.phase-baseline .phase-count span,
-.phase-focus .phase-count span {
-  font-size: 8.4rem;
+.gaze-above,
+.gaze-below {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0 2rem;
+  text-align: center;
+}
+
+.gaze-above {
+  align-self: end;
+  padding-bottom: 1rem;
+}
+
+.gaze-below {
+  align-self: start;
+  padding-top: 1rem;
+}
+
+.phase-gaze .task-title {
+  font-size: 2.6rem;
+}
+
+.phase-gaze .phase-word {
+  font-size: 3.6rem;
+}
+
+.gaze-point {
+  display: grid;
+  place-items: center;
 }
 
 .phase-focus .gaze-target {
@@ -2709,8 +2736,51 @@ body:has(.station) {
   height: 9rem;
 }
 
-.phase-baseline .baseline-dot,
-.phase-focus .baseline-dot {
-  flex: none;
-  margin: 0.6rem 0;
+/* пока участник смотрит на точку, фон не движется: экран вокруг неподвижен */
+.station:has(.phase-gaze) .glow {
+  animation-play-state: paused;
+}
+
+.eeg-timer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.eeg-timer .step-number {
+  font-size: 1.35rem;
+  text-align: left;
+}
+
+.eeg-timer-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.eeg-timer-label {
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.eeg-timer-digit,
+.eeg-timer .phase-count span {
+  font-size: 5.6rem;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.eeg-timer .phase-count small {
+  font-size: 2.2rem;
+}
+
+.eeg-timer .next-step {
+  padding: 0.6rem 1rem;
+  border-radius: 1rem;
+  font-size: 1.4rem;
+  text-align: center;
 }

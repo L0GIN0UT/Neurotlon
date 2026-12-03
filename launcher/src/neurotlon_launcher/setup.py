@@ -31,6 +31,7 @@ from .config import (
     DEFAULT_EEG_TASK,
     EEG_METHOD,
     EEG_TASKS,
+    RECORDINGS_DIR,
     ConfigError,
     load_config,
     log_replaced_settings,
@@ -96,6 +97,7 @@ class SetupForm:
     devices: dict[str, DeviceRef] = field(default_factory=dict)
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача фазы `focus`, count | gaze
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
+    record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,7 @@ class SetupService:
             "devices": {r: d.serial for r, d in self.sensors.saved_devices().items() if d.serial},
             "eeg_task": DEFAULT_EEG_TASK,
             "single_sensor": False,
+            "record_signals": False,
             "has_token": bool(self.saved_token()),
         }
         try:
@@ -178,11 +181,20 @@ class SetupService:
         form["camera"] = config.camera_name or ""
         form["eeg_task"] = config.eeg_task
         form["single_sensor"] = config.single_sensor
+        form["record_signals"] = config.record_signals
         if config.bridge_mode in ("hardware", "emulate"):
             form["sensors"] = config.bridge_mode
         elif self.sensors.available:
             form["sensors"] = ""  # админ сознательно оставил внешний мост
         return form
+
+    def recordings_dir(self) -> str:
+        """Куда мост пишет сигналы: в `data_dir` настроек, до первого сохранения — рядом."""
+        try:
+            data_dir = load_config(self._path).data_dir
+        except ConfigError:
+            data_dir = self._path.parent / "data"
+        return str(data_dir / RECORDINGS_DIR)
 
     def _is_bundled(self, path: str) -> bool:
         if not self._games_dir:
@@ -335,6 +347,7 @@ class SetupService:
             "[station]",
             f"eeg_task = {_toml(form.eeg_task)}",
             f"single_sensor = {'true' if form.single_sensor else 'false'}",
+            f"record_signals = {'true' if form.record_signals else 'false'}",
             "",
             "[game]",
             f"command = [{_toml(str(game))}]",
