@@ -3,6 +3,7 @@ import { BackButton } from './BackButton.tsx'
 import { eegIntro, eegScene } from './calibration.ts'
 import type { CalibratingState } from './calibration.ts'
 import { ContactMap } from './ContactMap.tsx'
+import { dotMotion } from './eegDot.ts'
 import { badBack } from './electrodes.ts'
 import { Icon } from './Icon.tsx'
 import * as t from './texts.ts'
@@ -52,7 +53,7 @@ export function IntroPanel({ state, send }: { state: CalibratingState; send: Sen
  * остатка времени: таймер и номер шага стоят в списке этапов. */
 export function CalmPanel({ step, state, send }: { step: CalibrationStepView; state: CalibratingState; send: Send }) {
   const scene = eegScene(state, step)
-  const dot = useCalmDot(scene.moving, step.segment)
+  const dot = useCalmDot(scene.moving, step.segment, dotMotion(state.dot_speed))
   return (
     <div className="calib-running" data-testid="calib-eeg">
       <div className="phase phase-calm">

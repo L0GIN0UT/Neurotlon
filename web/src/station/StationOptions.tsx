@@ -1,4 +1,5 @@
 import { DEFAULT_REACH_FORCE, REACH_PERCENTS } from './calibration.ts'
+import { DOT_SPEEDS, dotMotion } from './eegDot.ts'
 import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
 import * as t from './texts.ts'
@@ -10,6 +11,8 @@ const EEG_TASKS = [
   { value: 'attention', label: t.SETUP.eegTaskAttention },
   { value: 'count', label: t.SETUP.eegTaskCount },
 ]
+
+const DOT_OPTIONS = DOT_SPEEDS.map((value) => ({ value, label: t.SETUP.dotSpeeds[value] }))
 
 type OptionProps = {
   state: SetupState
@@ -83,9 +86,34 @@ function EegOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
   )
 }
 
+/** Скорость точки: только там, где участник за ней следит. */
+function DotSpeedOption({ fields, setFields }: Omit<OptionProps, 'state'>) {
+  if (fields.eeg_task !== 'attention') return null
+  return (
+    <div className="setup-field" data-testid="dot-speed">
+      <span className="setup-label" id="setup-dot-speed-label">
+        {t.SETUP.dotSpeed}
+      </span>
+      <Select
+        labelId="setup-dot-speed-label"
+        value={dotMotion(fields.dot_speed)}
+        options={DOT_OPTIONS}
+        onChange={(dot_speed) => setFields((f) => ({ ...f, dot_speed }))}
+      />
+    </div>
+  )
+}
+
 /** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
 export function StationOptions({ state, fields, setFields }: OptionProps) {
-  if (state.discipline === 'darts') return <EegOptions fields={fields} setFields={setFields} />
+  if (state.discipline === 'darts') {
+    return (
+      <>
+        <EegOptions fields={fields} setFields={setFields} />
+        <DotSpeedOption fields={fields} setFields={setFields} />
+      </>
+    )
+  }
   if (state.discipline !== 'football') return null
   return (
     <div className="setup-field" data-testid="single-sensor">
