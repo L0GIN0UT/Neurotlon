@@ -18,6 +18,17 @@ namespace Neurotlon
         public const string StepCycle = "cycle";
         public const string StepBaseline = "baseline";
         public const string StepFocus = "focus"; // только eeg, мост объявляет eeg_focus
+        public const string StepBlocks = "blocks"; // только eeg, мост объявляет eeg_blocks
+
+        // Задача шкалы ЭЭГ по блокам (EegTask, hello.eeg_task)
+        public const string EegTaskAttention = "attention";
+        public const string EegTaskCount = "count";
+
+        // События сообщения trial (Trial.event): игра шлёт start и end, мост отвечает applied или kept
+        public const string TrialEventStart = "start";
+        public const string TrialEventEnd = "end";
+        public const string TrialEventApplied = "applied";
+        public const string TrialEventKept = "kept";
 
         // Фазы шага cycle (Phase)
         public const string PhaseTense = "tense";
@@ -30,6 +41,8 @@ namespace Neurotlon
         public const string FeatureCalibrationState = "calibration_state";
         public const string FeatureStrike = "strike";
         public const string FeatureEegFocus = "eeg_focus";
+        public const string FeatureEegBlocks = "eeg_blocks";
+        public const string FeatureEegTrial = "eeg_trial";
 
         // Метод обработки ЭЭГ (EegMethod)
         public const string EegMethodEmotions = "emotions";
@@ -82,6 +95,7 @@ namespace Neurotlon
         public const string MessageStrike = "strike";
         public const string MessageCalibrate = "calibrate";
         public const string MessageReset = "reset";
+        public const string MessageTrial = "trial";
 
         // Лимиты схемы Result
         public const int ResultReasonMaxLength = 200;

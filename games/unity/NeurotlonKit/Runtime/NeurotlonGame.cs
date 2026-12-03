@@ -189,7 +189,8 @@ namespace Neurotlon
         // --- проба возможностей ---
 
         // Есть ли проба после обучения: игрок свободно пробует игру TrialSeconds, очки не идут. Волонтёр заканчивает её
-        // раньше клавишей Enter. Служебный параметр --trial-seconds N меняет длительность (0: без пробы).
+        // раньше клавишей Enter (с ЭЭГ не раньше NeurotlonTrial.EegMinSeconds; начало и конец кит сообщает мосту).
+        // Служебный параметр --trial-seconds N меняет длительность (0: без пробы).
         protected virtual bool HasTrial { get { return true; } }
 
         // Проба началась: заведите отдельные правила (не те, что пойдут в результат).
@@ -378,7 +379,8 @@ namespace Neurotlon
                 CurrentStage = Stage.Countdown;
                 return;
             }
-            trial = new NeurotlonTrial(seconds);
+            bool usesEeg = System.Array.IndexOf(Launch.Signals, NeurotlonProtocol.SignalEeg) >= 0;
+            trial = new NeurotlonTrial(seconds, usesEeg, Bridge.SendEegTrial);
             OnTrialStart();
             CurrentStage = Stage.Trial;
         }
@@ -386,8 +388,7 @@ namespace Neurotlon
         void TickTrial(float dt)
         {
             if (EnterLostIfNeeded(Stage.Trial)) return;
-            if (Input.GetKeyDown(KeyCode.Return)) trial.End();
-            else
+            if (!(Input.GetKeyDown(KeyCode.Return) && trial.End()))
             {
                 OnTrialUpdate(dt);
                 trial.Update(dt);
@@ -601,7 +602,7 @@ namespace Neurotlon
             Rect band = DrawBand(TrialBannerHeight, height);
             float cx = Screen.width * 0.5f;
             if (!labelled) Label(cx, band.y + medium.fontSize * 0.8f, NeurotlonTexts.TrialTitle, medium);
-            Label(cx, labelled ? band.center.y : band.yMax - small.fontSize, NeurotlonTexts.TrialLine(trial.TimeLeft, labelled), small);
+            Label(cx, labelled ? band.center.y : band.yMax - small.fontSize, NeurotlonTexts.TrialLine(trial.TimeLeft, labelled, trial.EndWaitLeft), small);
         }
 
         // Заголовок шага: «Обучение: n из m», а у шага-проверки (его нельзя пропустить) «ПРОВЕРКА», чтобы тренировку и зачёт было видно.

@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from neurotlon_bridge import client as bridge_client
 from neurotlon_contracts.contract import result_problem
+from neurotlon_contracts.eeg_blocks import TRIAL_MIN_S
 from neurotlon_games.sdk import app
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,6 +121,8 @@ ENUM_PREFIXES: list[tuple[str, set[str]]] = [
     ("Invalid", set(BD["InvalidReason"]["enum"])),
     ("Phase", set(BD["Phase"]["enum"])),
     ("EegMethod", set(BD["EegMethod"]["enum"])),
+    ("EegTask", set(BD["EegTask"]["enum"])),
+    ("TrialEvent", set(BD["Trial"]["properties"]["event"]["enum"])),
     ("Feature", set(BD["Feature"]["enum"])),
     ("CalibStatus", set(BD["Calibration"]["properties"]["status"]["enum"])),
     ("Discipline", set(LD["Discipline"]["enum"])),
@@ -387,6 +391,22 @@ def test_result_json_written_by_unity_passes_the_contract(
         result_problem(data, session_id=data["session_id"], discipline=discipline, codes=codes)
         is None
     )
+
+
+@pytest.mark.parametrize("constant", ["ExpectedTrialStartJson", "ExpectedTrialEndJson"])
+def test_trial_line_sent_by_unity_matches_the_schema(constant: str) -> None:
+    """EditMode-тест кита сверяет с этой строкой то, что реально уходит в сокет."""
+    tests = ROOT / "games" / "unity" / "Darts" / "Assets" / "Tests" / "EditMode"
+    code = (tests / "NeurotlonBridgeTrialTests.cs").read_text("utf-8")
+    literal = re.search(rf'const string {constant} = ("(?:[^"\\]|\\.)*");', code)
+    assert literal is not None
+    line = json.loads(json.loads(literal.group(1)))
+    Draft202012Validator({"$ref": "#/$defs/Trial", "$defs": BD}).validate(line)
+
+
+def test_the_eeg_trial_minimum_matches_the_shared_constant() -> None:
+    floats = consts(source("NeurotlonTrial.cs"), "float")
+    assert number(floats, "EegMinSeconds") == TRIAL_MIN_S
 
 
 def test_unity_result_does_not_truncate_set_rows() -> None:

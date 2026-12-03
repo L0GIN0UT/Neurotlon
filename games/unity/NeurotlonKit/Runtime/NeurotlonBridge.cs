@@ -31,6 +31,7 @@ namespace Neurotlon
         public HelloSignal[] signals;
         public string[] features;
         public string eeg_method;
+        public string eeg_task;
         public string[] calibrated;
         public string[] focused;
     }
@@ -113,7 +114,7 @@ namespace Neurotlon
         public float Force;
     }
 
-    // Клиент BCI-моста: TCP + NDJSON в фоновом потоке, разбор — в главном (Pump).
+    // Клиент BCI-моста: TCP + NDJSON в фоновом потоке, разбор — в главном (Pump). Игра шлёт мосту только trial.
     // Вызывайте Pump() каждый кадр (NeurotlonGame делает это сам).
     public class NeurotlonBridge : IDisposable
     {
@@ -121,6 +122,7 @@ namespace Neurotlon
         public const float ReconnectSeconds = 1f;
         public const int MaxLineBytes = 64 * 1024;
         public const int MaxBursts = 8;
+        public const int SendTimeoutMs = 200;     // отправка не задерживает кадр дольше
         const int MaxQueued = 2000;
         const string ConnectedMarker = "\u0001connected";
         // Служебная строка очереди «связь оборвалась»; ApplyLine понимает её так же, как строки моста.
@@ -142,6 +144,7 @@ namespace Neurotlon
         int burstGeneration;
         string[] features = new string[0];
         string eegMethod;
+        string eegTask;
         string[] calibrated = new string[0];
         TcpClient client;
         Thread thread;
@@ -190,6 +193,9 @@ namespace Neurotlon
         // Метод ЭЭГ из hello (emotions / alpha), только для отладки; null, если мост не сообщил.
         public string EegMethod { get { return eegMethod; } }
 
+        // Задача шкалы ЭЭГ из hello.eeg_task (attention / count); null, если мост не сообщил.
+        public string EegTask { get { return eegTask; } }
+
         // Шкала сигнала готова по hello.calibrated; у старого моста (нет calibration_state) всегда false.
         // Эмулируемый сигнал здесь не числится: его состояние датчика emulated.
         public bool Calibrated(string signal)
@@ -224,6 +230,7 @@ namespace Neurotlon
                 states.Clear();
                 features = new string[0];
                 eegMethod = null;
+                eegTask = null;
                 calibrated = new string[0];
                 ClearBursts();
                 return;
@@ -330,6 +337,39 @@ namespace Neurotlon
             return lost;
         }
 
+        // --- отправка ---
+
+        // Строка сообщения trial без перевода строки (shared/bridge-protocol.schema.json, Trial).
+        public static string EegTrialJson(string trialEvent)
+        {
+            return "{\"type\":\"" + NeurotlonProtocol.MessageTrial + "\",\"signal\":\"" + NeurotlonProtocol.SignalEeg
+                + "\",\"event\":\"" + trialEvent + "\"}";
+        }
+
+        // Начало или конец пробы (TrialEventStart / TrialEventEnd). Мост без eeg_trial сообщения не получает.
+        // Ответ не ждётся; неудача только пишется в журнал.
+        public void SendEegTrial(string trialEvent)
+        {
+            if (Supports(NeurotlonProtocol.FeatureEegTrial)) Send(EegTrialJson(trialEvent));
+        }
+
+        void Send(string line)
+        {
+            var bytes = Encoding.UTF8.GetBytes(line + "\n");
+            lock (sendLock)
+            {
+                try
+                {
+                    if (client == null || !connected) throw new InvalidOperationException("нет связи с мостом");
+                    client.GetStream().Write(bytes, 0, bytes.Length);
+                }
+                catch (Exception e)
+                {
+                    UnityEngine.Debug.LogWarning("Нейротлон: мосту не отправлено " + line + ": " + e.Message);
+                }
+            }
+        }
+
         public void Dispose()
         {
             stopping = true;
@@ -354,7 +394,7 @@ namespace Neurotlon
                     case NeurotlonProtocol.MessageSensor: ApplySensor(JsonUtility.FromJson<SensorMessage>(line)); break;
                     case NeurotlonProtocol.MessageBurst: ApplyBurst(JsonUtility.FromJson<BurstMessage>(line)); break;
                     case NeurotlonProtocol.MessageStrike: ApplyStrike(JsonUtility.FromJson<StrikeMessage>(line)); break;
-                    // неизвестные сообщения игра игнорирует
+                    // неизвестные сообщения игра игнорирует, как и ответ моста trial (applied / kept): на ход игры он не влияет
                 }
             }
             catch (ArgumentException)
@@ -369,6 +409,7 @@ namespace Neurotlon
             ClearBursts();
             features = hello.features ?? new string[0];
             eegMethod = string.IsNullOrEmpty(hello.eeg_method) ? null : hello.eeg_method;
+            eegTask = string.IsNullOrEmpty(hello.eeg_task) ? null : hello.eeg_task;
             calibrated = hello.calibrated ?? new string[0];
             if (hello.signals == null) return;
             states.Clear();
@@ -459,7 +500,7 @@ namespace Neurotlon
                 TcpClient current = null;
                 try
                 {
-                    current = new TcpClient { NoDelay = true };
+                    current = new TcpClient { NoDelay = true, SendTimeout = SendTimeoutMs };
                     current.Connect(host, port);
                     lock (sendLock) { client = current; }
                     connected = true;
