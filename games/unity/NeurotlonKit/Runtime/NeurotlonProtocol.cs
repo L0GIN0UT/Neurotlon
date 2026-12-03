@@ -111,6 +111,10 @@ namespace Neurotlon
         public const int FootballElementLimitMinSeconds = 30;
         public const int FootballElementLimitMaxSeconds = 300;
         public const int FootballElementLimitDefaultSeconds = 90;
+        // reach_force (дартс, футбол): с этой силы рывка дротик долетает, а удар докатывается
+        public const float ReachForceMin = 0.35f;
+        public const float ReachForceMax = 0.9f;
+        public const float ReachForceDefault = 0.6f;
 
         // Набор дисциплины по умолчанию (launch.signals не передан). Чем игра пользуется на деле: NeurotlonLaunch.Signals.
         public static string[] SignalsFor(string discipline)

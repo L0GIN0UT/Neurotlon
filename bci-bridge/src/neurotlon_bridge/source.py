@@ -6,20 +6,30 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Literal, Protocol, get_args
 
+from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask
+
 SensorState = Literal["connecting", "connected", "disconnected", "emulated"]
 InvalidReason = Literal["artifact", "no_contact", "disconnected", "stale", "not_calibrated"]
-CalibrationStep = Literal["rest", "contract", "cycle", "baseline", "focus"]
+CalibrationStep = Literal["rest", "contract", "cycle", "baseline", "focus", "blocks"]
 CalibrationStatus = Literal["running", "done", "failed"]
-Phase = Literal["tense", "relax"]
+Phase = Literal["tense", "relax"]  # сегменты `cycle`; у `blocks` фазы `BlockPhase`
+TrialEvent = Literal["start", "end", "applied", "kept"]
 EegMethod = Literal["emotions", "alpha"]
 EEG_METHODS: tuple[EegMethod, ...] = get_args(EegMethod)  # сверяется со схемой в тестах
 Feature = Literal[
-    "burst", "emg_cycle", "baseline_duration", "calibration_state", "strike", "eeg_focus"
+    "burst",
+    "emg_cycle",
+    "baseline_duration",
+    "calibration_state",
+    "strike",
+    "eeg_focus",  # устарел: объявляют только старые мосты
+    "eeg_blocks",
+    "eeg_trial",
 ]
 
 # Границы `calibrate.segments` и `calibrate.duration_s` (shared/bridge-protocol.schema.json;
 # сумму длин схема выразить не может, её проверяет `protocol.calibrate_problem`).
-EEG_STEPS: frozenset[CalibrationStep] = frozenset({"baseline", "focus"})
+EEG_STEPS: frozenset[CalibrationStep] = frozenset({"baseline", "blocks"})
 EMG_STEPS: frozenset[CalibrationStep] = frozenset({"rest", "contract", "cycle"})
 
 
@@ -75,9 +85,10 @@ class CalibrationRefused(Exception):
     """Шаг сейчас выполнить нельзя; сообщение по-русски. Прежняя калибровка не меняется."""
 
 
-BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: покой с открытыми глазами"
-NO_REST_RATIO_REASON = "в baseline не измерено отношение бета/альфа: повторите baseline"
-FOCUS_UNSUPPORTED_REASON = "метод emotions не умеет шаг focus: выберите в настройках метод alpha"
+FOCUS_REPLACED_REASON = "шаг заменён шагом blocks"
+BLOCKS_UNSUPPORTED_REASON = "метод emotions не умеет шаг blocks: выберите в настройках метод alpha"
+NO_TRIAL_START_REASON = "не было начала пробы"
+NO_BLOCK_SCALE_REASON = "нет шкалы по блокам"
 
 
 @dataclass(frozen=True)
@@ -125,8 +136,18 @@ class CalibrationProgress:
     progress: float = 0.0
     reason: str | None = None
     segment: int | None = None
-    phase: Phase | None = None
+    phase: Phase | BlockPhase | None = None
     phase_left_s: float | None = None
+    prep_left_s: float | None = None  # `blocks`: только во время отсчёта
+    fallback: bool = False  # `blocks` не прошёл, но есть запасная шкала по покою
+
+
+@dataclass(frozen=True)
+class TrialResult:
+    """Итог пробы: применена или шкала осталась прежней (тогда `reason`)."""
+
+    applied: bool
+    reason: str | None = None
 
 
 class SignalSource(Protocol):
@@ -147,8 +168,29 @@ class SignalSource(Protocol):
         segments: tuple[Segment, ...] | None = None,
         duration_s: float | None = None,
     ) -> None:
-        """`segments` — ритм `cycle`, `duration_s` — длина `baseline` и `focus`; None — по
-        умолчанию. `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
+        """`segments` — ритм `cycle`, `duration_s` — длина `baseline`; None — по умолчанию.
+        `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
+        ...
+
+    def start_blocks(self, task: EegTask) -> None:
+        """Шаг `blocks` сигнала `eeg` с задачей; `start_calibration("eeg", "blocks")` без неё
+        берёт «Внимание к цели». `CalibrationRefused`, как у `start_calibration`."""
+        ...
+
+    def start_trial(self) -> None:
+        """Начало пробы с ЭЭГ."""
+        ...
+
+    def end_trial(self) -> TrialResult:
+        """Конец пробы: по ней уточняется верх шкалы."""
+        ...
+
+    def cancel_trial(self) -> None:
+        """Забыть идущую пробу (игра отключилась); без пробы ничего не делает."""
+        ...
+
+    def eeg_task(self) -> EegTask | None:
+        """Задача действующей шкалы по блокам (в том числе запасной)."""
         ...
 
     def calibration_status(self, signal: str) -> CalibrationProgress | None: ...
@@ -171,7 +213,7 @@ class SignalSource(Protocol):
         ...
 
     def is_focused(self, signal: str) -> bool:
-        """Действует шкала по двум фазам (`baseline` и `focus`); у эмулятора False."""
+        """Действует шкала с пройденной задачей `blocks`; у эмулятора False."""
         ...
 
     def reset(self) -> None: ...

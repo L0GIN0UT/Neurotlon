@@ -95,8 +95,8 @@ namespace Neurotlon.Games.Football.Tests
         }
 
         // Слабый, средний и сильный долетающий удар: по середине и по краю ног отбит, мимо ног гол.
-        [TestCase(0.46f)]
-        [TestCase(0.72f)]
+        [TestCase(0.61f)]
+        [TestCase(0.80f)]
         [TestCase(1.00f)]
         public void AStandingKeeperStopsExactlyTheBallsThatTouchIt(float force)
         {
@@ -106,7 +106,7 @@ namespace Neurotlon.Games.Football.Tests
                 Assert.AreEqual(ShotOutcome.Goal, Shot.Plan(tuning, force, s => offset).Outcome, "манекен в " + offset);
         }
 
-        [TestCase(0.46f)]
+        [TestCase(0.61f)]
         [TestCase(1.00f)]
         public void AKeeperWalkingIntoTheBallInFlightStopsIt(float force)
         {

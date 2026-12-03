@@ -35,6 +35,10 @@ export interface SetupFormView {
   eeg_task: string
   /** Футбол: запасной режим с одним датчиком; назначается только здесь, на стенде. */
   single_sensor: boolean
+  /** Отладка: мост пишет сигналы датчиков на диск; по умолчанию выключено. */
+  record_signals: boolean
+  /** Дартс и футбол: порог долёта, доля личного максимума 0.35…0.9. */
+  reach_force: number
 }
 
 export type SensorLinkState = 'connecting' | 'connected' | 'failed' | 'lost'
@@ -141,6 +145,8 @@ export type StateView =
       sensors: SensorView[]
       /** Настройка стенда: что показывать на шаге `focus`; у старого ядра нет. */
       eeg_task?: string
+      /** Настройка стенда: порог долёта; у старого ядра нет. */
+      reach_force?: number
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean
@@ -175,6 +181,8 @@ export type StateView =
       has_token: boolean
       games_bundled: boolean
       game: string
+      /** Папка отладочных записей сигналов; у старого ядра поля нет. */
+      recordings_dir?: string
       sensors_available: boolean
       roles: string[]
       /** Роли определены (токен проверен); у старого ядра поля нет, тогда по непустому `roles`. */

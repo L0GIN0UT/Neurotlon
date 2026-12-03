@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 
 from . import protocol
 from .source import (
-    FOCUS_UNSUPPORTED_REASON,
+    BLOCKS_UNSUPPORTED_REASON,
+    FOCUS_REPLACED_REASON,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
@@ -20,6 +21,7 @@ from .source import (
     Feature,
     SensorState,
     SignalSource,
+    TrialResult,
     steps_for,
 )
 
@@ -31,16 +33,18 @@ FEATURES: tuple[Feature, ...] = (
     "baseline_duration",
     "calibration_state",
     "strike",
-    "eeg_focus",
+    "eeg_blocks",
+    "eeg_trial",
 )
+EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eeg_trial"})
 MAX_OPEN_STRIKES = 16  # сколько сокращений ждут своей силы; отменённые вытесняются
 
 
 def features_for(signals: tuple[str, ...], eeg_method: EegMethod | None) -> tuple[Feature, ...]:
-    """`eeg_focus` объявляется, только если этот шаг есть чем выполнить."""
+    """Блоки и проба объявляются, только если есть ЭЭГ и метод `alpha`."""
     if "eeg" in signals and eeg_method != "emotions":
         return FEATURES
-    return tuple(f for f in FEATURES if f != "eeg_focus")
+    return tuple(f for f in FEATURES if f not in EEG_FEATURES)
 
 
 @dataclass
@@ -82,6 +86,10 @@ class BridgeServer:
         self._t0 = clock()
         self._server: asyncio.Server | None = None
         self._current: asyncio.StreamWriter | None = None
+
+    @property
+    def has_client(self) -> bool:
+        return self._current is not None
 
     @property
     def port(self) -> int:
@@ -135,14 +143,18 @@ class BridgeServer:
                 await asyncio.to_thread(self._source.drain_bursts, name)
             features = features_for(names, self._eeg_method)
             focused = None
-            if "eeg_focus" in features:
+            if "eeg_blocks" in features:
                 focused = await asyncio.to_thread(self._focused_signals, names)
+            eeg_task = None
+            if "eeg" in names:
+                eeg_task = await asyncio.to_thread(self._source.eeg_task)
             hello = protocol.Hello(
                 tuple((n, self._source.state(n)) for n in names),
                 features=features,
                 eeg_method=self._eeg_method if "eeg" in names else None,
                 calibrated=await asyncio.to_thread(self._calibrated_signals, names),
                 focused=focused,
+                eeg_task=eeg_task,
             )
             await self._write(writer, protocol.encode(hello))
             tracking = _Tracking(
@@ -164,6 +176,7 @@ class BridgeServer:
         except (ConnectionError, OSError):
             pass
         finally:
+            self._cancel_trial()  # игра ушла посреди пробы; до освобождения места для новой
             if self._current is writer:
                 self._current = None
             writer.close()
@@ -175,8 +188,39 @@ class BridgeServer:
         return tuple(n for n in names if self._source.is_calibrated(n))
 
     def _focused_signals(self, names: tuple[str, ...]) -> tuple[str, ...]:
-        """Сигналы с двухфазной шкалой; блокирует, как `_calibrated_signals`."""
+        """Сигналы со шкалой по задаче; блокирует, как `_calibrated_signals`."""
         return tuple(n for n in names if self._source.is_focused(n))
+
+    def _cancel_trial(self) -> None:
+        try:
+            self._source.cancel_trial()
+        except Exception:
+            log.exception("ошибка отмены пробы")
+
+    def _trial(self, event: str) -> protocol.Trial | None:
+        """Начало или конец пробы; на конец - ровно один ответ.
+
+        Вызовы источника короткие и идут прямо в цикле событий: так начало, конец и отмена пробы
+        не обгоняют друг друга при отключении игры.
+        """
+        try:
+            if event == "start":
+                self._source.start_trial()
+                return None
+            if event != "end":
+                return None
+            if "eeg" not in self._source.signals():
+                result = TrialResult(False, "сигнала eeg нет в профиле")
+            else:
+                result = self._source.end_trial()
+        except Exception as exc:
+            log.exception("ошибка пробы (%s)", event)
+            if event != "end":
+                return None
+            result = TrialResult(False, f"внутренняя ошибка моста: {exc}"[:200])
+        if result.applied:
+            return protocol.Trial("eeg", "applied")
+        return protocol.Trial("eeg", "kept", result.reason or "шкала не изменилась")
 
     async def _receive_loop(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tracking: _Tracking
@@ -202,18 +246,9 @@ class BridgeServer:
                         failed = protocol.Calibration(msg.signal, msg.step, "failed", None, problem)
                         await self._write(writer, protocol.encode(failed))
                         continue
-                    segments = msg.segments if msg.step == "cycle" else None
-                    timed = msg.step in ("baseline", "focus")
-                    duration_s = msg.duration_s if timed else None
                     try:
                         # вызов может блокировать (замки обработчиков): не в цикле событий
-                        await asyncio.to_thread(
-                            self._source.start_calibration,
-                            msg.signal,
-                            msg.step,
-                            segments,
-                            duration_s,
-                        )
+                        await asyncio.to_thread(self._start_calibration, msg)
                     except CalibrationRefused as exc:
                         log.warning("calibrate отклонён: %s", exc)
                         refused = protocol.Calibration(
@@ -225,6 +260,10 @@ class BridgeServer:
                     except Exception as exc:
                         log.exception("ошибка запуска калибровки %s", msg.signal)
                         await self._report_failure(writer, msg.signal, msg.step, exc)
+                case protocol.Trial():
+                    answer = self._trial(msg.event)
+                    if answer is not None:
+                        await self._write(writer, protocol.encode(answer))
                 case protocol.Reset():
                     try:
                         await asyncio.to_thread(self._source.reset)
@@ -238,12 +277,23 @@ class BridgeServer:
                 case _:
                     pass
 
+    def _start_calibration(self, msg: protocol.Calibrate) -> None:
+        """Передать источнику только поля, относящиеся к шагу."""
+        if msg.step == "blocks":
+            self._source.start_blocks(msg.task or "attention")
+            return
+        segments = msg.segments if msg.step == "cycle" else None
+        duration_s = msg.duration_s if msg.step == "baseline" else None
+        self._source.start_calibration(msg.signal, msg.step, segments, duration_s)
+
     def _request_problem(self, msg: protocol.Calibrate) -> str | None:
         """Почему запрос нельзя выполнить; ответ `failed` идущую калибровку не трогает."""
         if msg.signal not in self._source.signals():
             return f"сигнала {msg.signal} нет в профиле"
-        if (msg.signal, msg.step) == ("eeg", "focus") and self._eeg_method == "emotions":
-            return FOCUS_UNSUPPORTED_REASON
+        if (msg.signal, msg.step) == ("eeg", "focus"):
+            return FOCUS_REPLACED_REASON
+        if (msg.signal, msg.step) == ("eeg", "blocks") and self._eeg_method == "emotions":
+            return BLOCKS_UNSUPPORTED_REASON
         if msg.step not in steps_for(msg.signal):
             return f"шаг {msg.step} не подходит для {msg.signal}"
         return protocol.calibrate_problem(msg)
@@ -333,6 +383,8 @@ class BridgeServer:
                 cur.segment if running else None,
                 cur.phase if running else None,
                 cur.phase_left_s if running else None,
+                cur.prep_left_s if running else None,
+                True if cur.status == "failed" and cur.fallback else None,
             )
             out.append(protocol.encode(message))
         return out

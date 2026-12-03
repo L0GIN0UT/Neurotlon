@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Final, Literal
 
 BlockPhase = Literal["rest", "task"]
+EegTask = Literal["attention", "count"]
 
 BLOCK_S: Final = 15
 """Длительность одного блока, с."""

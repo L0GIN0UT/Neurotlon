@@ -7,7 +7,7 @@ import { Icon } from './Icon.tsx'
 import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
 import { SensorsSection } from './SensorsSection.tsx'
-import { StationOptions } from './StationOptions.tsx'
+import { ReachOption, RecordOption, StationOptions } from './StationOptions.tsx'
 import * as t from './texts.ts'
 import type { Command, SetupFields, StateView } from './types.ts'
 
@@ -225,6 +225,7 @@ export function SetupScreen({
           />
           <CameraPicker value={fields.camera} onChange={set('camera')} />
           <StationOptions state={state} fields={fields} setFields={setFields} />
+          <ReachOption state={state} fields={fields} setFields={setFields} />
           <SensorsSection
             state={state}
             fields={fields}
@@ -233,6 +234,7 @@ export function SetupScreen({
             notice={saved ? null : commandError}
             frozen={saved}
           />
+          <RecordOption state={state} fields={fields} setFields={setFields} />
           <Field
             label={t.SETUP.cert}
             hint={t.SETUP.certHint}
@@ -303,6 +305,8 @@ function same(a: SetupFields, b: SetupFields): boolean {
     a.camera === b.camera &&
     a.sensors === b.sensors &&
     a.eeg_task === b.eeg_task &&
-    a.single_sensor === b.single_sensor
+    a.single_sensor === b.single_sensor &&
+    a.record_signals === b.record_signals &&
+    a.reach_force === b.reach_force
   )
 }

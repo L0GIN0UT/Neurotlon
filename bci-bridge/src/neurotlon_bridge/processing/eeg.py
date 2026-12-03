@@ -1,27 +1,41 @@
 """Обработка ЭЭГ (BrainBit): сосредоточение 0…1 одним из двух методов.
 
 Метод спрятан за `EegEngine`: `processing/emotions.py` (библиотека Emotions) и
-`processing/alpha.py` (относительная альфа). Логика тестируется с подделкой.
+`processing/alpha.py` (альфа-ритм, калибровка блоками). Блоки и проба - необязательные умения
+движка (`BlocksEngine`, `TrialEngine`). Логика тестируется с подделкой.
 """
 
 from __future__ import annotations
 
+import logging
+import math
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import Literal, Protocol, get_args, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
 
+from neurotlon_contracts.eeg_blocks import EegTask
+
 from ..source import (
-    BASELINE_FIRST_REASON,
+    BLOCKS_UNSUPPORTED_REASON,
     EEG_STEPS,
-    FOCUS_UNSUPPORTED_REASON,
+    FOCUS_REPLACED_REASON,
+    NO_BLOCK_SCALE_REASON,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
     Reading,
+    TrialResult,
 )
+
+log = logging.getLogger(__name__)
+
+ZHiSource = Literal["task", "default", "trial"]
+"""Откуда верх шкалы: блоки задачи, значение по умолчанию (шкала по покою), проба."""
+Z_HI_SOURCES: tuple[ZHiSource, ...] = get_args(ZHiSource)
+MAX_PENDING_MARKS = 64
 
 
 @dataclass(frozen=True)
@@ -70,54 +84,93 @@ class EegEngine(Protocol):
 
 
 @dataclass(frozen=True)
-class RatioScale:
-    """Шкала отношения бета/альфа: уровень покоя (0) и, после `focus`, уровень задачи (1)."""
+class EegCalibration:
+    """Сохраняемая шкала `alpha`: поля контракта `calibration.json`.
 
-    rest: float
-    spread: float  # разброс значений в покое, нужен для проверки различимости фаз
-    task: float | None = None
+    `task=None` - прежний `baseline` без блоков. `z_b_p90=None` - шкала только по покою.
+    """
+
+    task: EegTask | None
+    k: int  # -1: к задаче альфа падает, +1: растёт
+    m_rest: float  # медиана `s` в покое
+    sd_rest: float
+    emg_med: float  # мышечный индекс в покое
+    emg_sd: float
+    z_b_p90: float | None
+    z_hi: float
+    z_hi_source: ZHiSource
+    auc: float | None = None
+
+    @property
+    def focused(self) -> bool:
+        """Шкала с пройденной задачей."""
+        return self.z_b_p90 is not None
+
+
+def calibration_problem(values: EegCalibration) -> str | None:
+    """Почему числам шкалы нельзя верить; None - можно."""
+    numbers = [values.m_rest, values.sd_rest, values.emg_med, values.emg_sd, values.z_hi]
+    numbers += [x for x in (values.z_b_p90, values.auc) if x is not None]
+    if not all(math.isfinite(x) for x in numbers):
+        return "числа не конечны"
+    if values.k not in (-1, 1):
+        return "k: -1 или 1"
+    if values.sd_rest <= 0 or values.emg_sd < 0 or values.z_hi <= 0:
+        return "нужно sd_rest > 0, emg_sd >= 0, z_hi > 0"
+    if values.auc is not None and not 0 <= values.auc <= 1:
+        return "auc: от 0 до 1"
+    if values.focused and values.task is None:
+        return "шкала с задачей без task"
+    if not values.focused and values.z_hi_source == "task":
+        return "z_hi_source task без z_b_p90"
+    return None
 
 
 @dataclass(frozen=True)
-class EegBounds:
-    """Сохраняемая калибровка: относительная альфа (`baseline`) и отношение бета/альфа."""
+class EegMark:
+    """Отметка движка для записи сигналов: границы блоков, проба, числа калибровки."""
 
-    low: float
-    high: float
-    ratio: RatioScale | None = None
+    name: str
+    t: float  # на шкале часов движка
+    label: str = ""
+    status: str = ""
+    reason: str = ""
+    numbers: dict[str, float] = field(default_factory=dict)
 
 
 @runtime_checkable
-class FocusEngine(Protocol):
-    """Движок, умеющий вторую фазу калибровки: задачу на сосредоточение (`alpha`)."""
+class BlocksEngine(Protocol):
+    """Движок, умеющий калибровку блоками (`alpha`)."""
 
-    def start_focus(self, duration_s: float) -> None:
-        """Только после успешного `baseline`, иначе `CalibrationRefused`."""
+    def start_blocks(self, task: EegTask) -> None: ...
+
+    def blocks_status(self) -> CalibrationProgress:
+        """Ход или итог шага `blocks`."""
         ...
 
-    def cancel_focus(self) -> None: ...
+    def drain_marks(self) -> list[EegMark]: ...
 
-    @property
-    def focus_running(self) -> bool: ...
 
-    @property
-    def focus_progress(self) -> float: ...
+@runtime_checkable
+class TrialEngine(Protocol):
+    """Движок, уточняющий шкалу по пробе."""
 
-    @property
-    def focus_failure(self) -> str | None:
-        """Причина провала `focus` (по-русски) или None."""
-        ...
+    def start_trial(self) -> None: ...
+
+    def end_trial(self) -> TrialResult: ...
+
+    def cancel_trial(self) -> None: ...
 
 
 @runtime_checkable
 class PersistentEngine(Protocol):
     """Движок, чью калибровку можно сохранить и вернуть (`alpha`; `emotions` внутри библиотеки)."""
 
-    def export_bounds(self) -> EegBounds | None:
+    def export_bounds(self) -> EegCalibration | None:
         """Готовая калибровка; нет - None."""
         ...
 
-    def restore_bounds(self, bounds: EegBounds) -> None:
+    def restore_bounds(self, bounds: EegCalibration) -> None:
         """`ValueError`, если числа не годятся."""
         ...
 
@@ -131,57 +184,54 @@ class EegProcessor:
         self._engine: EegEngine | None = None
         self._status: CalibrationProgress | None = None
         self._result: EegResult | None = None
+        self._marks: list[EegMark] = []
 
-    def start_calibration(self, step: CalibrationStep, duration_s: float | None = None) -> None:
-        """`duration_s=None` — длительность из настроек (`EegConfig.calibration_s`)."""
+    def start_calibration(
+        self, step: CalibrationStep, duration_s: float | None = None, task: EegTask | None = None
+    ) -> None:
+        """`duration_s=None` — длительность из настроек (`EegConfig.calibration_s`), только у
+        `baseline`; `task=None` — «Внимание к цели», только у `blocks`."""
+        if step == "focus":
+            raise CalibrationRefused(FOCUS_REPLACED_REASON)
         if step not in EEG_STEPS:
             raise ValueError(f"шаг {step} не подходит для ЭЭГ")
-        duration = self._calibration_s if duration_s is None else duration_s
-        if step == "focus":
-            self._start_focus(duration)
-            return
-        self._close_engine()  # новый объект на каждую калибровку
-        engine = self._factory()
-        engine.start_calibration(duration)
-        self._engine = engine
+        if step == "blocks":
+            engine = self._factory()
+            if not isinstance(engine, BlocksEngine):
+                engine.close()
+                raise CalibrationRefused(BLOCKS_UNSUPPORTED_REASON)  # прежняя шкала остаётся
+            engine.start_blocks(task or "attention")
+            status = engine.blocks_status()
+            self._close_engine()
+        else:
+            self._close_engine()  # библиотеке Emotions два движка сразу не нужны
+            engine = self._factory()
+            engine.start_calibration(self._calibration_s if duration_s is None else duration_s)
+            status = CalibrationProgress("baseline", "running", 0.0)
+        self._engine = engine  # новый объект на каждую калибровку
         self._result = None
-        self._status = CalibrationProgress("baseline", "running", 0.0)
-
-    def _start_focus(self, duration_s: float) -> None:
-        """Вторая фаза на том же движке: результат `baseline` остаётся при любом исходе."""
-        engine = self._engine
-        if engine is None or not engine.calibrated:
-            raise CalibrationRefused(BASELINE_FIRST_REASON)
-        if not isinstance(engine, FocusEngine):
-            raise CalibrationRefused(FOCUS_UNSUPPORTED_REASON)
-        engine.start_focus(duration_s)
-        self._status = CalibrationProgress("focus", "running", 0.0)
-
-    def _focus_status(self, engine: FocusEngine) -> CalibrationProgress:
-        if engine.focus_failure is not None:
-            return CalibrationProgress("focus", "failed", 0.0, engine.focus_failure)
-        if not engine.focus_running:
-            return CalibrationProgress("focus", "done", 1.0)
-        return CalibrationProgress("focus", "running", min(1.0, max(0.0, engine.focus_progress)))
+        self._status = status
 
     def push(self, volts: NDArray[np.float64]) -> None:
         engine = self._engine
         if engine is None or len(volts) == 0:
             return
         engine.push(volts)
+        self._collect_marks()
+        self._result = engine.result()
         status = self._status
-        if status is not None and status.step == "focus":
-            self._result = engine.result()
-            if status.status == "running" and isinstance(engine, FocusEngine):
-                self._status = self._focus_status(engine)
+        if status is None or status.status != "running":
+            return  # итог шага не меняется от новых данных
+        if status.step == "blocks" and isinstance(engine, BlocksEngine):
+            self._status = engine.blocks_status()
+            if self._status.status == "failed" and not self._status.fallback:
+                self._close_engine()
             return
         failure = engine.failure
         if failure is not None:
             self._status = CalibrationProgress("baseline", "failed", 0.0, failure)
             self._close_engine()
-            return
-        self._result = engine.result()
-        if engine.calibrated:
+        elif engine.calibrated:
             self._status = CalibrationProgress("baseline", "done", 1.0)
         else:
             progress = min(1.0, max(0.0, engine.progress))
@@ -192,21 +242,31 @@ class EegProcessor:
         engine = self._engine
         return engine is not None and engine.calibrated
 
-    def export_calibration(self) -> EegBounds | None:
-        """Границы шкалы для сохранения; движок не умеет или не откалиброван - None."""
+    @property
+    def focused(self) -> bool:
+        values = self.export_calibration()
+        return values is not None and values.focused
+
+    @property
+    def eeg_task(self) -> EegTask | None:
+        values = self.export_calibration()
+        return None if values is None else values.task
+
+    def export_calibration(self) -> EegCalibration | None:
+        """Шкала для сохранения; движок не умеет или не откалиброван - None."""
         engine = self._engine
         if engine is None or not engine.calibrated or not isinstance(engine, PersistentEngine):
             return None
         return engine.export_bounds()
 
-    def restore_calibration(self, bounds: EegBounds) -> bool:
+    def restore_calibration(self, values: EegCalibration) -> bool:
         """Новый движок с готовой шкалой; False, если метод не умеет восстанавливаться."""
         engine = self._factory()
         if not isinstance(engine, PersistentEngine):
             engine.close()
             return False
         try:
-            engine.restore_bounds(bounds)
+            engine.restore_bounds(values)
         except ValueError:
             engine.close()
             return False
@@ -220,14 +280,34 @@ class EegProcessor:
         status = self._status
         if status is None or status.status != "running":
             return
+        log.info("калибровка ЭЭГ (%s) прервана: %s", status.step, reason)
         self._status = CalibrationProgress(status.step, "failed", 0.0, reason)
-        if status.step == "focus" and isinstance(self._engine, FocusEngine):
-            self._engine.cancel_focus()  # покой уже измерен и остаётся
-        else:
-            self._close_engine()
+        self._close_engine()
 
     def calibration_status(self) -> CalibrationProgress | None:
         return self._status
+
+    def start_trial(self) -> None:
+        if isinstance(self._engine, TrialEngine):
+            self._engine.start_trial()
+            self._collect_marks()
+
+    def end_trial(self) -> TrialResult:
+        engine = self._engine
+        if not isinstance(engine, TrialEngine):
+            return TrialResult(False, NO_BLOCK_SCALE_REASON)
+        result = engine.end_trial()
+        self._collect_marks()
+        return result
+
+    def cancel_trial(self) -> None:
+        if isinstance(self._engine, TrialEngine):
+            self._engine.cancel_trial()
+            self._collect_marks()
+
+    def drain_marks(self) -> list[EegMark]:
+        out, self._marks = self._marks, []
+        return out
 
     def reading(self) -> Reading:
         engine = self._engine
@@ -247,6 +327,12 @@ class EegProcessor:
 
     def close(self) -> None:
         self.reset()
+
+    def _collect_marks(self) -> None:
+        """Отметки забираются сразу: движок могут закрыть тем же шагом."""
+        if isinstance(self._engine, BlocksEngine):
+            self._marks.extend(self._engine.drain_marks())
+            del self._marks[:-MAX_PENDING_MARKS]
 
     def _close_engine(self) -> None:
         engine, self._engine = self._engine, None

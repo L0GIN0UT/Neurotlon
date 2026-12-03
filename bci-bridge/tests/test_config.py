@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,9 @@ def test_example_file_parses_with_defaults() -> None:
     assert config.emg == BridgeConfig().emg
     assert config.eeg == BridgeConfig().eeg
     assert config.alpha == BridgeConfig().alpha
+    assert config.eeg_blocks == BridgeConfig().eeg_blocks
+    assert config.eeg_scale == BridgeConfig().eeg_scale
+    assert (config.eeg_blocks.emg_low_hz, config.eeg_blocks.emg_high_hz) == (70.0, 90.0)
     assert config.scan_s == 12.0
 
 
@@ -39,12 +43,51 @@ def test_devices_and_overrides() -> None:
     assert config.eeg.calibration_s == 10
 
 
-def test_alpha_section_overrides_numbers() -> None:
-    config = parse_config({"alpha": {"window_s": 3, "artifact_ptp_uv": 120, "calib_min_values": 8}})
-    assert config.alpha.window_s == 3.0
-    assert config.alpha.artifact_ptp_uv == 120.0
-    assert config.alpha.calib_min_values == 8
-    assert config.alpha.step_s == 0.2
+def test_eeg_sections_override_numbers() -> None:
+    config = parse_config(
+        {
+            "alpha": {"gap_ms": 500},
+            "eeg_blocks": {"emg_low_hz": 60, "min_clean_windows": 6, "auc_min": 0.8},
+            "eeg_scale": {"window_s": 3, "ema_tau_s": 2},
+        }
+    )
+    assert config.alpha.gap_ms == 500.0
+    assert config.eeg_blocks.emg_low_hz == 60.0
+    assert (config.eeg_blocks.min_clean_windows, config.eeg_blocks.auc_min) == (6, 0.8)
+    assert (config.eeg_scale.window_s, config.eeg_scale.ema_tau_s) == (3.0, 2.0)
+    assert config.eeg_scale.step_s == 0.2
+
+
+OBSOLETE_ALPHA = {
+    "window_s": 2.0,
+    "step_s": 0.2,
+    "artifact_ptp_uv": 150.0,
+    "artifact_jump_uv": 80.0,
+    "calib_low_pct": 5.0,
+    "calib_high_pct": 50.0,
+    "calib_min_values": 10,
+    "beta_low_hz": 14.0,
+    "beta_high_hz": 30.0,
+    "theta_low_hz": 4.0,
+    "theta_high_hz": 8.0,
+    "focus_rest_pct": 50.0,
+    "focus_task_pct": 50.0,
+    "focus_min_gain": 1.1,
+    "focus_min_separation": 0.5,
+}
+
+
+def test_old_alpha_keys_are_ignored_with_a_log_line(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO):
+        config = parse_config({"alpha": OBSOLETE_ALPHA | {"gap_ms": 200}})
+    assert config.alpha.gap_ms == 200.0
+    assert config.eeg_blocks == BridgeConfig().eeg_blocks
+    [line] = [r.getMessage() for r in caplog.records if "[alpha]" in r.getMessage()]
+    assert all(key in line for key in ("focus_min_gain", "beta_low_hz", "calib_low_pct"))
+
+
+def test_obsolete_values_are_not_checked() -> None:
+    assert parse_config({"alpha": {"calib_low_pct": 60, "focus_task_pct": "x"}})
 
 
 @pytest.mark.parametrize(
@@ -58,20 +101,17 @@ def test_alpha_section_overrides_numbers() -> None:
         {"emg": {"settle_s": "5"}},
         {"emg": {"settle_s": True}},
         {"eeg": {"calibration_s": 8.5}},
-        {"alpha": {"window_s": "2"}},
-        {"alpha": {"calib_min_values": 9.5}},
         {"alpha": {"method": "alpha"}},
-        {"alpha": {"window_s": 0}},
-        {"alpha": {"step_s": -0.2}},
-        {"alpha": {"window_s": 1.0, "step_s": 2.0}},
-        {"alpha": {"band_low_hz": 40, "band_high_hz": 30}},
-        {"alpha": {"band_high_hz": 130}},
-        {"alpha": {"calib_low_pct": 60}},
-        {"alpha": {"calib_high_pct": 101}},
-        {"alpha": {"calib_low_pct": -1}},
         {"alpha": {"gap_ms": -1}},
-        {"alpha": {"calib_min_values": 0}},
-        {"alpha": {"alpha_low_hz": 14}},
+        {"alpha": {"gap_ms": "2"}},
+        {"eeg_blocks": {"nope": 1}},
+        {"eeg_blocks": {"min_clean_windows": 6.5}},
+        {"eeg_blocks": {"emg_low_hz": 40}},
+        {"eeg_blocks": {"emg_high_hz": 130}},
+        {"eeg_scale": {"window_s": 0}},
+        {"eeg_scale": {"step_s": 3}},
+        {"eeg_scale": {"window_s": 13}},
+        {"eeg_scale": {"trial_min_clean_s": True}},
         {"eeg": {"sampling_rate": 80}},
     ],
 )

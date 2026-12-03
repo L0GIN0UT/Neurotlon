@@ -6,8 +6,8 @@
 всем четырём каналам сырого сигнала. Это игровой индекс изменения ритмов относительно своего
 покоя, а не медицинское измерение.
 
-Здесь только чистые функции и маленькие классы без часов и датчиков; к движку моста модуль пока
-не подключён. Все массивы - (n, 4) в мкВ, столбцы O1, O2, T3, T4.
+Здесь только чистые функции и маленькие классы без часов и датчиков, движок - в `alpha`. Все
+массивы - (n, 4) в мкВ, столбцы O1, O2, T3, T4.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import signal as sps
 
-from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S, BlockPhase
+from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S, BlockPhase, EegTask
 
 CHANNELS = 4  # O1, O2, T3, T4
 OCCIPITAL = 2  # первые два канала: O1, O2
@@ -29,7 +29,6 @@ MAD_TO_SIGMA = 1.4826
 LINE_BANDS_HZ = ((45.0, 55.0), (95.0, 105.0))  # сеть 50 Гц и её гармоника
 _EPS = 1e-9
 
-EegTask = Literal["attention", "count"]
 Artifact = Literal["invalid", "ptp", "jump"]
 Failure = Literal["noise", "muscle", "no_difference"]
 
@@ -50,7 +49,7 @@ class EegBlocksConfig:
     band_high_hz: float = 40.0
     notch_hz: float = 50.0
     notch_q: float = 30.0
-    emg_low_hz: float = 60.0
+    emg_low_hz: float = 70.0  # ниже 70 Гц на записях BrainBit есть узкая линия 66,5 Гц
     emg_high_hz: float = 90.0
     welch_segment_s: float = 1.0
     window_s: float = 1.0  # окна приёма, без перекрытия
@@ -335,6 +334,8 @@ class BlockEvaluation:
     clean: tuple[int, ...]  # чистых окон в каждом блоке
     limit: EmgLimit | None  # None - в покое не из чего посчитать
     fallback_possible: bool  # хватает чистого покоя для запасной шкалы
+    s_medians: tuple[float, ...] = ()  # по блокам, окна без амплитудных артефактов; nan - таких нет
+    emg_medians: tuple[float, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -343,6 +344,10 @@ class BlockEvaluation:
 
 def _median(values: Sequence[float]) -> float:
     return float(np.median(np.asarray(values, dtype=np.float64)))
+
+
+def _median_or_nan(values: Sequence[float]) -> float:
+    return _median(values) if values else math.nan
 
 
 def _of_phase(blocks: Sequence[Sequence[Window]], phase: BlockPhase) -> list[Window]:
@@ -376,12 +381,17 @@ def evaluate_blocks(
         n >= cfg.min_clean_windows for name, n in zip(BLOCKS, counts, strict=True) if name == "rest"
     )
 
+    unbroken = [[w for w in block if w.artifact is None] for block in blocks]
+    s_medians = tuple(_median_or_nan([w.s for w in block]) for block in unbroken)
+    emg_medians = tuple(_median_or_nan([w.emg for w in block]) for block in unbroken)
+
     def result(
         failure: Failure | None, k: int = 0, score: float = math.nan, delta: float = math.nan
     ) -> BlockEvaluation:
-        return BlockEvaluation(failure, k, score, delta, counts, limit, fallback)
+        return BlockEvaluation(
+            failure, k, score, delta, counts, limit, fallback, s_medians, emg_medians
+        )
 
-    unbroken = [[w for w in block if w.artifact is None] for block in blocks]
     if limit is None or any(len(block) < cfg.min_clean_windows for block in unbroken):
         return result("noise")
     delta = _median([w.emg for w in _of_phase(unbroken, "task")]) - _median(

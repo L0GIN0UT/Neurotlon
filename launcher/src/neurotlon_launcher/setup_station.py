@@ -24,6 +24,7 @@ from typing import Any
 
 from . import texts
 from .config import DEFAULT_EEG_TASK, ConfigError
+from .disciplines import DEFAULT_REACH_FORCE
 from .game import bridge_listening
 from .sensor_session import MAX_ID, SensorSession
 from .sensors import SCAN_SECONDS, SensorDevice, roles_for
@@ -57,9 +58,17 @@ def form_from(value: Any) -> SetupForm | None:
         fields[key] = item
     task = value.get("eeg_task", DEFAULT_EEG_TASK)
     single = value.get("single_sensor", False)
+    record = value.get("record_signals", False)
     if not isinstance(task, str) or len(task) > 64 or not isinstance(single, bool):
         return None
+    if not isinstance(record, bool):
+        return None
     fields["eeg_task"], fields["single_sensor"] = task, single
+    fields["record_signals"] = record
+    reach = value.get("reach_force", DEFAULT_REACH_FORCE)
+    if not isinstance(reach, int | float) or isinstance(reach, bool):
+        return None
+    fields["reach_force"] = float(reach)  # границы проверяет `SetupService`
     return SetupForm(**fields)
 
 
@@ -116,6 +125,7 @@ class SetupStation(LiveState):
         self._probe_retried = False  # после сетевой ошибки одна повторная проба
         self._probe_error = False  # `error` пришла из автопроверки: при правке формы уходит
         self._defaults = service.defaults()
+        self._recordings_dir = service.recordings_dir()
         self._single = bool(self._defaults["single_sensor"])  # режим одного датчика из формы
         saved_devices = service.sensors.saved_devices()
         self._old_football_roles = bool({"eeg", "emg"} & set(saved_devices))
@@ -176,10 +186,13 @@ class SetupStation(LiveState):
                             "devices",
                             "eeg_task",
                             "single_sensor",
+                            "record_signals",
+                            "reach_force",
                         )
                     },
                     "has_token": defaults["has_token"],
                     "games_bundled": defaults["games_bundled"],
+                    "recordings_dir": self._recordings_dir,
                     "game": self._game,
                     "sensors_available": self._service.sensors.available,
                     "roles": list(self._roles()),

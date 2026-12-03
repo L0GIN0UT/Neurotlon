@@ -3,13 +3,14 @@ import json
 import sys
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
 
 from neurotlon_bridge.client import BridgeClient
 from neurotlon_bridge.emulator import EmulatedSource
-from neurotlon_bridge.scripted import TICK_S, keys_at
+from neurotlon_bridge.scripted import CYCLE_S, TICK_S, keys_at
 from neurotlon_games.check import football_input
 from neurotlon_games.check.__main__ import main, parse_rule, parse_signals, split_command
 from neurotlon_games.check.checks import (
@@ -20,6 +21,7 @@ from neurotlon_games.check.checks import (
     run_check,
 )
 from neurotlon_games.check.harness import CheckBridge
+from neurotlon_games.sdk.launch import REACH_FORCE_DEFAULT
 from neurotlon_launcher.game import DETAIL_TIMEOUT, Crashed, GameRequest, Player
 
 FAKE = [sys.executable, str(Path(__file__).with_name("fake_game.py"))]
@@ -360,7 +362,7 @@ def burst_report(
     bursts: int,
     points: int,
     *,
-    rules: dict[str, int] | None = None,
+    rules: Mapping[str, int | float] | None = None,
     goal: int | None = None,
 ) -> Report:
     from neurotlon_games.check.checks import _check_burst
@@ -402,6 +404,15 @@ def test_game_must_react_to_bursts(discipline: str, rules: dict[str, int]) -> No
     assert statuses(report)["burst"] == "FAIL"
     assert not report.passed
     assert "burst" in details(report, "burst")
+
+
+@pytest.mark.parametrize("discipline", ["darts", "football"])
+@pytest.mark.parametrize(("reach", "status"), [(0.35, "FAIL"), (0.6, "FAIL"), (0.9, "WARN")])
+def test_zero_points_with_a_high_reach_force_is_only_a_warning(
+    discipline: str, reach: float, status: str
+) -> None:
+    report = burst_report(discipline, 4, 0, rules={"throws": 10, "reach_force": reach})
+    assert statuses(report)["burst"] == status
 
 
 def test_burst_check_is_skipped_without_events_and_for_pong() -> None:
@@ -484,6 +495,43 @@ def test_game_receives_signals_rules_and_trial_argument(tmp_path: Path) -> None:
     assert launch["rules"] == {"goal_balls": 5}
 
 
+@pytest.mark.parametrize("discipline", ["darts", "football"])
+@pytest.mark.parametrize("reach", [0.35, 0.6, 0.9])
+def test_the_reach_force_goes_into_launch_rules(discipline: str, reach: float) -> None:
+    options = Options(discipline, ("x",), rules={"reach_force": reach})
+    assert launch_problem(options) is None
+    assert options.launch_extra["rules"] == {"reach_force": reach}
+    assert options.launch_rules.reach_force == reach
+
+
+@pytest.mark.parametrize(
+    ("profile", "signals", "keys"),
+    [
+        ("darts", None, lambda t: keys_at("darts", t)),
+        ("football", ("emg",), lambda t: keys_at("football", t, ("emg",))),
+        ("pong", None, football_input.keys_at),
+    ],
+    ids=["darts", "football-one-sensor", "football-two-sensors"],
+)
+def test_emulator_scripts_give_strikes_that_reach_by_default(
+    profile: str,
+    signals: tuple[str, ...] | None,
+    keys: Callable[[float], set[str]],
+) -> None:
+    """Проверка игры ждёт очков, значит в сценарии должны быть рывки не слабее порога долёта."""
+    now = 0.0
+    source = EmulatedSource(profile, lambda: now, signals=signals)
+    forces: list[float] = []
+    for _ in range(int(CYCLE_S / TICK_S)):
+        now += TICK_S
+        source.set_keys(keys(now))
+        source.tick(TICK_S)
+        for signal in source.signals():
+            if signal != "eeg":
+                forces += [event.force for event in source.drain_strikes(signal)]
+    assert sum(force >= REACH_FORCE_DEFAULT for force in forces) >= 3, forces
+
+
 def test_template_accepts_the_trial_argument() -> None:
     report = check("darts", TEMPLATE, time_scale=20, bridge_speed=50, trial_seconds=5.0)
     assert report.passed, report.format()
@@ -537,7 +585,8 @@ def test_cli_parses_signals_and_rules() -> None:
     assert parse_signals("emg_left, emg_right") == ("emg_left", "emg_right")
     assert parse_rule("throws=10") == ("throws", 10)
     assert parse_rule("single_sensor=true") == ("single_sensor", True)
-    for bad in ("throws", "throws=много", "=1"):
+    assert parse_rule("reach_force=0.35") == ("reach_force", 0.35)
+    for bad in ("throws", "throws=много", "=1", "reach_force=nan", "reach_force=inf"):
         with pytest.raises(argparse.ArgumentTypeError):
             parse_rule(bad)
 
