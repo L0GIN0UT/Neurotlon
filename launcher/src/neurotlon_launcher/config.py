@@ -17,6 +17,7 @@ RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
 EEG_TASKS = ("count", "gaze")  # задача фазы `focus`: счёт в уме или прицеливание взглядом
 DEFAULT_EEG_TASK = "count"
 EEG_METHOD = "alpha"  # единственный метод ЭЭГ стенда: мосту уходит `--eeg-method alpha`
+RECORDINGS_DIR = "recordings"  # внутри data_dir: отладочные записи сигналов моста
 
 log = logging.getLogger(__name__)
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -56,6 +57,7 @@ class LauncherConfig:
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: что делает участник в фазе `focus`
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
+    record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     retired_eeg_method: bool = False  # в файле прежний метод `emotions`: сказать в журнале
 
     def read_token(self) -> str:
@@ -178,6 +180,9 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     single = station.get("single_sensor", False)
     if not isinstance(single, bool):
         raise ConfigError("в [station] single_sensor — true или false")
+    record = station.get("record_signals", False)
+    if not isinstance(record, bool):
+        raise ConfigError("в [station] record_signals — true или false")
     return LauncherConfig(
         server_url=server_url,
         token_file=path_of(_string(data, "token_file")),
@@ -195,5 +200,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         fallback_duration_s=fallback,
         eeg_task=eeg_task,
         single_sensor=single,
+        record_signals=record,
         retired_eeg_method=retired,
     )

@@ -36,7 +36,7 @@ namespace Neurotlon.Games.Darts
         public float AimControlInner = 0.6f;        // 0..1: чем больше, тем дальше от центра окружности гуляет точка
         public float EegSmoothSeconds = 0.6f;       // сглаживание сигнала ЭЭГ
 
-        public float MinForce = NeurotlonStrike.ReachForce;    // слабее дротик не долетает
+        public float MinForce = NeurotlonProtocol.ReachForceDefault;   // launch.rules.reach_force: слабее дротик не долетает
         public float StrikeOnLevel = NeurotlonStrike.DefaultOnLevel;    // мост без burst: рывок это подъём уровня мышцы до этого
         public float StrikeOffLevel = NeurotlonStrike.DefaultOffLevel;  // после опускания до этого
         public float StrikeTimeoutSeconds = NeurotlonBridgeStrikeSource.DefaultStrikeTimeoutSeconds;   // сколько ждать strike

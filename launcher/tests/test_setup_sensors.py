@@ -688,7 +688,11 @@ def test_only_the_station_setting_decides_the_roles_and_is_saved(
     assert made.wait_phase("ok")["roles"] == ["emg"]
     assert made.station.command("setup_save", made.form(eeg_task="gaze", single_sensor=True))
     saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
-    assert saved["station"] == {"eeg_task": "gaze", "single_sensor": True}
+    assert saved["station"] == {
+        "eeg_task": "gaze",
+        "single_sensor": True,
+        "record_signals": False,
+    }
     assert made.service.defaults()["single_sensor"] is True
     made.station.stop()
 

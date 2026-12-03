@@ -18,6 +18,7 @@ from neurotlon_bridge import client as bridge_client
 from neurotlon_contracts.contract import result_problem
 from neurotlon_contracts.eeg_blocks import TRIAL_MIN_S
 from neurotlon_games.sdk import app
+from neurotlon_games.sdk.launch import REACH_FORCE_DEFAULT, REACH_FORCE_MAX, REACH_FORCE_MIN
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "games" / "unity" / "NeurotlonKit" / "Runtime"
@@ -35,7 +36,7 @@ def source(name: str) -> str:
 def serializable_classes(text: str) -> dict[str, set[str]]:
     classes: dict[str, set[str]] = {}
     for name, body in re.findall(r"\[Serializable\]\s*public class (\w+)\s*\{([^{}]*)\}", text):
-        classes[name] = set(re.findall(r"public\s+[\w\[\]]+\s+(\w+)\s*;", body))
+        classes[name] = set(re.findall(r"public\s+[\w\[\]]+\s+(\w+)\s*(?:=\s*[^;]+)?;", body))
     return classes
 
 
@@ -61,6 +62,9 @@ LAUNCH_CS = serializable_classes(source("NeurotlonLaunch.cs"))
 BRIDGE_CS = serializable_classes(source("NeurotlonBridge.cs"))
 RESULT_CS = serializable_classes(source("NeurotlonResult.cs"))
 
+# поля `launch.rules`, которые игры уже читают, а контракт получает отдельным изменением `shared/`
+EXPECTED_IN_CONTRACT = {"reach_force"}
+
 CLASS_TO_SCHEMA: dict[str, tuple[dict[str, set[str]], set[str]]] = {
     "LaunchFile": (LAUNCH_CS, props(LD["Launch"])),
     "LaunchParticipant": (LAUNCH_CS, props(LD["Launch"]["properties"]["participants"]["items"])),
@@ -76,7 +80,10 @@ CLASS_TO_SCHEMA: dict[str, tuple[dict[str, set[str]], set[str]]] = {
     "StrikeMessage": (BRIDGE_CS, props(BD["Strike"])),
     "LaunchRules": (
         LAUNCH_CS,
-        props(LD["PongRules"]) | props(LD["DartsRules"]) | props(LD["FootballRules"]),
+        props(LD["PongRules"])
+        | props(LD["DartsRules"])
+        | props(LD["FootballRules"])
+        | EXPECTED_IN_CONTRACT,
     ),
     "ResultComponents": (RESULT_CS, props(LD["Components"])),
 }
@@ -416,29 +423,48 @@ def test_unity_result_does_not_truncate_set_rows() -> None:
     assert "sets[i].Length" in writer
 
 
-def test_reach_force_matches_the_web_calibration_screen() -> None:
-    """Экран калибровки говорит «долетит» с той же силы, что и игры."""
-    web = ROOT / "web" / "src" / "station" / "calibration.ts"
-    found = re.search(r"export const STRIKE_REACH = ([0-9.]+)", web.read_text(encoding="utf-8"))
-    if found is None:
-        pytest.skip("в web/src/station/calibration.ts этого дерева ещё нет STRIKE_REACH")
-    strike = consts(source("NeurotlonStrike.cs"), "float")
-    assert number(strike, "ReachForce") == float(found.group(1))
+@pytest.mark.parametrize("rules", ["DartsRules", "FootballRules"])
+def test_reach_force_limits_match_the_contract(rules: str) -> None:
+    schema = LD[rules]["properties"].get("reach_force")
+    if schema is None:
+        pytest.skip(f"в схеме {rules} ещё нет reach_force: контракт меняется отдельно")
+    if "$ref" in schema:  # границы могут лежать в общем определении
+        schema = LD[schema["$ref"].rsplit("/", 1)[1]]
+    floats = consts(source("NeurotlonProtocol.cs"), "float")
+    for constant, python, key in (
+        ("ReachForceMin", REACH_FORCE_MIN, "minimum"),
+        ("ReachForceMax", REACH_FORCE_MAX, "maximum"),
+        ("ReachForceDefault", REACH_FORCE_DEFAULT, "default"),
+    ):
+        assert number(floats, constant) == python == schema[key], key
+
+
+def test_reach_force_of_the_kit_matches_the_python_sdk() -> None:
+    floats = consts(source("NeurotlonProtocol.cs"), "float")
+    assert number(floats, "ReachForceMin") == REACH_FORCE_MIN
+    assert number(floats, "ReachForceMax") == REACH_FORCE_MAX
+    assert number(floats, "ReachForceDefault") == REACH_FORCE_DEFAULT
+    launch = source("NeurotlonLaunch.cs")
+    for name in ("Min", "Max", "Default"):
+        assert f"NeurotlonProtocol.ReachForce{name}" in launch
 
 
 @pytest.mark.parametrize(
-    "path",
+    ("tuning", "game"),
     [
-        "Darts/Assets/Scripts/Darts/DartsRules.cs",
-        "Football/Assets/Scripts/Football/FootballTuning.cs",
+        ("Darts/Assets/Scripts/Darts/DartsRules.cs", "Darts/Assets/Scripts/Darts/DartsGame.cs"),
+        (
+            "Football/Assets/Scripts/Football/FootballTuning.cs",
+            "Football/Assets/Scripts/Football/FootballGame.cs",
+        ),
     ],
 )
-def test_games_take_the_reach_force_from_the_kit(path: str) -> None:
-    text = (ROOT / "games" / "unity" / path).read_text(encoding="utf-8")
-    assert "float MinForce = NeurotlonStrike.ReachForce;" in text
-    strike = consts(source("NeurotlonStrike.cs"), "float")
-    assert number(strike, "ReachForce") == 0.45
-    assert number(strike, "DefaultOnLevel") == 0.25
+def test_games_take_the_reach_force_from_the_launch(tuning: str, game: str) -> None:
+    unity = ROOT / "games" / "unity"
+    default = "float MinForce = NeurotlonProtocol.ReachForceDefault;"
+    assert default in (unity / tuning).read_text(encoding="utf-8")
+    assert "tuning.MinForce = Launch.ReachForce;" in (unity / game).read_text(encoding="utf-8")
+    assert number(consts(source("NeurotlonStrike.cs"), "float"), "DefaultOnLevel") == 0.25
 
 
 def test_pong_has_no_time_limit() -> None:

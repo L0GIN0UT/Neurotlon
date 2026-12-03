@@ -97,6 +97,7 @@ namespace Neurotlon.Games.Darts
         protected override void OnLaunchLoaded()
         {
             tuning.Throws = Launch.DartsThrows;
+            tuning.MinForce = Launch.ReachForce;
         }
 
         protected override void OnGameStart()

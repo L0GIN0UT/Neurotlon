@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -154,6 +155,16 @@ class _Run:
     timeline: CycleTimeline | None = None
 
 
+class EmgTap(Protocol):
+    """Наблюдатель канала (отладочная запись). Вызывается под замком канала: не блокирует."""
+
+    def envelope(self, t: float, rms_uv: Floats, levels: Floats | None, step_s: float) -> None:
+        """Точки RMS пачки; `levels` - уровень 0…1, None без калибровки; `t` - последней точки."""
+        ...
+
+    def strike(self, event: StrikeEvent) -> None: ...
+
+
 class EmgProcessor:
     """Один канал ЭМГ: RMS, калибровка (покой + сокращения), уровень усилия.
 
@@ -173,6 +184,8 @@ class EmgProcessor:
         self._contact = True
         self.rest: float | None = None
         self.peak: float | None = None
+        self.spread: float | None = None  # разброс покоя последнего удачного `cycle`
+        self.tap: EmgTap | None = None
         self._run: _Run | None = None
         self._status: CalibrationProgress | None = None
         self._last_rms: float | None = None
@@ -221,6 +234,7 @@ class EmgProcessor:
         """Новый участник: калибровка стирается."""
         self.rest = None
         self.peak = None
+        self.spread = None
         self._run = None
         self._status = None
         self._drop_bursts()
@@ -271,6 +285,7 @@ class EmgProcessor:
             self._status = CalibrationProgress(step, "failed", 0.0, "сначала шаг rest")
             return
         self.peak = None  # любая новая калибровка делает старый максимум недействительным
+        self.spread = None
         self._drop_strikes()
         timeline: CycleTimeline | None = None
         if step == "rest":
@@ -327,6 +342,7 @@ class EmgProcessor:
         self._last_rms = float(values[-1])
         self._cancel_stalled_strike(now)
         self._pushed_at = now
+        self._tap_envelope(values, now)
         self._detect_bursts(values, now)
         run = self._run
         if run is not None and run.points is not None:
@@ -352,7 +368,18 @@ class EmgProcessor:
         for strike in self._detector.take_strikes():
             behind = values.size - 1 - (strike.index - first)
             at = now - behind * step_s
-            self._strikes.append(StrikeEvent(at, strike.force, strike.burst_index))
+            event = StrikeEvent(at, strike.force, strike.burst_index)
+            self._strikes.append(event)
+            if self.tap is not None:
+                self.tap.strike(event)
+
+    def _tap_envelope(self, values: Floats, now: float) -> None:
+        if self.tap is None:
+            return
+        levels = None
+        if self.rest is not None and self.peak is not None and self.peak > self.rest:
+            levels = np.clip((values - self.rest) / (self.peak - self.rest), 0.0, 1.0)
+        self.tap.envelope(now, values, levels, self.cfg.rms_step_ms / 1000.0)
 
     def _cancel_stalled_strike(self, now: float) -> None:
         """Данных давно не было: окно силы склеило бы сигнал до и после паузы."""
@@ -441,6 +468,7 @@ class EmgProcessor:
             return
         self.rest = rest
         self.peak = peak
+        self.spread = spread
         self._status = CalibrationProgress("cycle", "done", 1.0)
 
     # --- выход ---

@@ -1,4 +1,4 @@
-import { Notice } from './Notice.tsx'
+import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
 import * as t from './texts.ts'
 import type { SetupFields, StateView } from './types.ts'
@@ -10,16 +10,40 @@ const EEG_TASKS = [
   { value: 'gaze', label: t.SETUP.eegTaskGaze },
 ]
 
-/** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
-export function StationOptions({
-  state,
-  fields,
-  setFields,
-}: {
+type OptionProps = {
   state: SetupState
   fields: SetupFields
   setFields: (update: (fields: SetupFields) => SetupFields) => void
-}) {
+}
+
+/** Отладочная запись сигналов: только с настоящими датчиками, предупреждение видно всегда. */
+export function RecordOption({ state, fields, setFields }: OptionProps) {
+  if (!state.sensors_available || fields.sensors !== 'hardware') return null
+  return (
+    <div className="setup-field" data-testid="record-signals">
+      <label className="setup-check-row">
+        <input
+          type="checkbox"
+          checked={fields.record_signals ?? false}
+          onChange={(event) => {
+            const record_signals = event.target.checked
+            setFields((f) => ({ ...f, record_signals }))
+          }}
+        />
+        <span>{t.SETUP.recordSignals}</span>
+      </label>
+      <span className="setup-hint warn">{t.SETUP.recordSignalsWarning}</span>
+      {state.recordings_dir && (
+        <span className="setup-hint">
+          {t.SETUP.recordSignalsFolder}: <BreakablePath path={state.recordings_dir} />
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
+export function StationOptions({ state, fields, setFields }: OptionProps) {
   if (state.discipline === 'darts') {
     return (
       <div className="setup-field" data-testid="eeg-task">
