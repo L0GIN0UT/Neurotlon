@@ -41,7 +41,12 @@ from neurotlon_launcher.game import (
 )
 
 from ..sdk.app import TIME_SCALE_ENV
-from ..sdk.launch import RULE_FIELDS, LaunchRules, default_section_limit
+from ..sdk.launch import (
+    REACH_FORCE_DEFAULT,
+    RULE_FIELDS,
+    LaunchRules,
+    default_section_limit,
+)
 from ..sdk.result import goal_problem
 from .harness import CheckBridge, CheckBridgeError
 
@@ -115,7 +120,7 @@ class Options:
     uncalibrated_test: bool = True
     uncalibrated_wait_s: float = UNCALIBRATED_WAIT_S
     signals: tuple[str, ...] | None = None  # `launch.signals`; None: DEFAULT_SIGNALS
-    rules: Mapping[str, int | bool] = field(default_factory=dict)  # `launch.rules`
+    rules: Mapping[str, int | float | bool] = field(default_factory=dict)  # `launch.rules`
     trial_seconds: float | None = None  # дописать к команде `--trial-seconds` (Unity-игры)
     tutorial_read_s: float = TUTORIAL_READ_S  # `--tutorial-read-seconds`; 0: не дописывать
 
@@ -533,6 +538,15 @@ def _check_burst(report: Report, opts: Options, bursts: int, raw: list[dict[str,
             )
         else:
             report.add("PASS", name, f"{sent}, игра набрала очки ({points})")
+        return
+    reach = opts.launch_rules.reach_force
+    if done and reach > REACH_FORCE_DEFAULT:
+        report.add(
+            "WARN",
+            name,
+            f"{sent}, игра доиграла с 0 очков: при reach_force={reach:g} часть импульсов эмулятора "
+            f"не долетает; строгая проверка реакции: reach_force не выше {REACH_FORCE_DEFAULT:g}",
+        )
         return
     throws = opts.launch_rules.throws
     if opts.discipline == "darts" and done and throws < DARTS_STRICT_THROWS:

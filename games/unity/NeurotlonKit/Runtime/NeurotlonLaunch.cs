@@ -21,7 +21,7 @@ namespace Neurotlon
         public int port;
     }
 
-    // Настройки правил всех дисциплин. 0: поле не передано, действует значение по умолчанию из схемы.
+    // Настройки правил всех дисциплин. 0 (у reach_force NaN): поле не передано, действует значение по умолчанию.
     [Serializable]
     public class LaunchRules
     {
@@ -31,6 +31,7 @@ namespace Neurotlon
         public int goal_balls; // футбол
         public int element_limit_s; // футбол
         public bool single_sensor; // футбол
+        public float reach_force = float.NaN; // дартс и футбол; 0 тоже значение, поэтому «не передано» это NaN
     }
 
     [Serializable]
@@ -61,6 +62,8 @@ namespace Neurotlon
         public const string LaunchEnv = "NEUROTLON_LAUNCH";
 
         static readonly Regex CodePattern = new Regex("^NT(0[1-9]|[1-9][0-9])$");
+        // JsonUtility превращает не число (null, true, строка, объект) в 0 или разбирает строку: смотрим на сам текст
+        static readonly Regex ReachForceNotNumber = new Regex(@"""reach_force""\s*:\s*[^-0-9\s]");
 
         public LaunchFile Data { get; private set; }
 
@@ -131,6 +134,17 @@ namespace Neurotlon
             {
                 return InRange(Rules.element_limit_s, NeurotlonProtocol.FootballElementLimitMinSeconds,
                     NeurotlonProtocol.FootballElementLimitMaxSeconds, NeurotlonProtocol.FootballElementLimitDefaultSeconds);
+            }
+        }
+
+        // Порог долёта и докатывания (дартс, футбол). Не передано или не число: по умолчанию; вне границ: ближайшая граница.
+        public float ReachForce
+        {
+            get
+            {
+                float value = Rules.reach_force;
+                if (float.IsNaN(value)) return NeurotlonProtocol.ReachForceDefault;
+                return Math.Max(NeurotlonProtocol.ReachForceMin, Math.Min(NeurotlonProtocol.ReachForceMax, value));
             }
         }
 
@@ -217,6 +231,7 @@ namespace Neurotlon
                 throw new NeurotlonLaunchException("launch.json не разобран: " + e.Message);
             }
             if (data == null) throw new NeurotlonLaunchException("launch.json пустой");
+            if (data.rules != null && ReachForceNotNumber.IsMatch(json)) data.rules.reach_force = float.NaN;
             Validate(data);
             return new NeurotlonLaunch { Data = data };
         }
