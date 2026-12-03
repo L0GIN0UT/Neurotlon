@@ -24,3 +24,4 @@ port = 8765
 [station]
 eeg_task = "count"                        # дартс, задача ЭЭГ: count (счёт в уме) или gaze (прицеливание взглядом)
 single_sensor = false                     # футбол: запасной режим с одним датчиком emg
+record_signals = false                    # отладка: мост пишет сигналы датчиков в data_dir/recordings

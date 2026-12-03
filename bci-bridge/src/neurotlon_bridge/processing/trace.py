@@ -52,6 +52,27 @@ def _num(value: float) -> str:
     return f"{value:.6g}" if math.isfinite(value) else ""
 
 
+def format_row(row: TraceRow, stamp: str, t_s: float) -> str:
+    """Строка CSV в порядке колонок `HEADER`."""
+    return (
+        f"{stamp},{t_s:.3f},{row.phase},{_num(row.rel_alpha)},{_num(row.concentration)},"
+        f"{int(row.valid)},{row.reason},{_num(row.low)},{_num(row.high)},"
+        f"{_num(row.beta_alpha)},{_num(row.theta)},{_num(row.beta_alpha_theta)},"
+        f"{_num(row.rest_ratio)},{_num(row.task_ratio)}\n"
+    )
+
+
+class TeeTrace:
+    """Один ряд метрик нескольким получателям."""
+
+    def __init__(self, *sinks: TraceSink) -> None:
+        self._sinks = sinks
+
+    def write(self, row: TraceRow) -> None:
+        for sink in self._sinks:
+            sink.write(row)
+
+
 class CsvTraceWriter:
     """Пишет `eeg-trace.csv`; при достижении предела старый файл уходит в `.old.csv`.
 
@@ -82,12 +103,7 @@ class CsvTraceWriter:
             if self._file is None:
                 return
             stamp = time.strftime("%H:%M:%S", time.localtime(self._wall()))
-            line = (
-                f"{stamp},{row.t_s:.3f},{row.phase},{_num(row.rel_alpha)},{_num(row.concentration)},"
-                f"{int(row.valid)},{row.reason},{_num(row.low)},{_num(row.high)},"
-                f"{_num(row.beta_alpha)},{_num(row.theta)},{_num(row.beta_alpha_theta)},"
-                f"{_num(row.rest_ratio)},{_num(row.task_ratio)}\n"
-            )
+            line = format_row(row, stamp, row.t_s)
             self._file.write(line)
             self._file.flush()
             self._size += len(line.encode("utf-8"))
