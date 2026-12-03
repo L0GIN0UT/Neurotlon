@@ -337,6 +337,8 @@ def test_rule_defaults_match_schema(discipline: str, schema_name: str) -> None:
     schema = json.loads((shared_dir() / "game-launch.schema.json").read_text(encoding="utf-8"))
     rules = LaunchInfo.from_dict(launch_dict(discipline)).rules
     for name, spec in schema["$defs"][schema_name]["properties"].items():
+        if "$ref" in spec:  # поле может ссылаться на общее определение
+            spec = schema["$defs"][spec["$ref"].rsplit("/", 1)[1]]
         assert getattr(rules, name) == spec["default"], name
 
 

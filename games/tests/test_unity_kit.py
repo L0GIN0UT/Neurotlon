@@ -408,6 +408,8 @@ def test_reach_force_limits_match_the_contract(rules: str) -> None:
     schema = LD[rules]["properties"].get("reach_force")
     if schema is None:
         pytest.skip(f"в схеме {rules} ещё нет reach_force: контракт меняется отдельно")
+    if "$ref" in schema:  # границы могут лежать в общем определении
+        schema = LD[schema["$ref"].rsplit("/", 1)[1]]
     floats = consts(source("NeurotlonProtocol.cs"), "float")
     for constant, python, key in (
         ("ReachForceMin", REACH_FORCE_MIN, "minimum"),
