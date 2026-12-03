@@ -194,6 +194,8 @@ class SensorStatus:
     status: str  # connected | connecting | missing
     state: str  # состояние моста; пока моста нет — `connecting`
     battery: int | None
+    quality: str | None = None  # замечание моста к потоку ЭМГ: poor | bad | flat
+    delivery: float | None = None  # доля дошедших пакетов 0…1
 
 
 @dataclass(frozen=True)
@@ -674,7 +676,18 @@ class CalibrationRun:
             else:
                 status = "connecting"
             title = self._titles.get(signal, signal)
-            items.append(SensorStatus(signal, title, status, state, link.batteries.get(signal)))
+            noted = link.quality.get(signal)
+            items.append(
+                SensorStatus(
+                    signal,
+                    title,
+                    status,
+                    state,
+                    link.batteries.get(signal),
+                    noted.quality if noted else None,
+                    noted.delivery if noted else None,
+                )
+            )
         return tuple(items)
 
     def _segments_total(self, step: PlanStep) -> int | None:
