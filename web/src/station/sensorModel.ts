@@ -10,6 +10,13 @@ export function rssiBars(rssi: number | null): number {
   return 1
 }
 
+/** Замечание волонтёру о потоке ЭМГ; `null`: всё в порядке или значение незнакомо. */
+export function signalWarning(quality: string | null | undefined, delivery: number | null | undefined): string | null {
+  if (quality === 'flat') return t.SIGNAL_WARNING.flat
+  if (quality !== 'poor' && quality !== 'bad') return null
+  return t.SIGNAL_WARNING.badLink(typeof delivery === 'number' ? Math.round(delivery * 100) : null)
+}
+
 /** Текст состояния датчика роли: цвет только дополняет слова. */
 export function linkStatus(d: SensorEntry): { text: string; tone: 'good' | 'warn' | 'bad' | 'muted' } {
   const l = t.SETUP.sensorsLink

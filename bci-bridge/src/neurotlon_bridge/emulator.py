@@ -15,6 +15,7 @@ from .processing.cycle import CycleTimeline, default_segments
 from .processing.eeg import EegConfig
 from .processing.eeg_blocks import BlockSchedule
 from .processing.emg import EmgConfig
+from .processing.link import LinkConfig, link_level, link_reason
 from .source import (
     MAX_PENDING_BURSTS,
     MAX_PENDING_STRIKES,
@@ -23,6 +24,7 @@ from .source import (
     CalibrationRefused,
     CalibrationStep,
     Clock,
+    LinkStatus,
     Reading,
     Segment,
     SensorState,
@@ -83,6 +85,7 @@ class EmulatedSource:
         burst: BurstConfig | None = None,
         emg: EmgConfig | None = None,
         signals: Collection[str] | None = None,
+        link: LinkConfig | None = None,
     ) -> None:
         self._signals = resolve_signals(profile, signals)
         self._clock = clock
@@ -102,6 +105,8 @@ class EmulatedSource:
             s: deque(maxlen=MAX_PENDING_STRIKES) for s in emg_signals
         }
         self._phase_s = 0.0  # сколько прошло от последней точки уровня
+        self._link_cfg = link or LinkConfig()
+        self._link: LinkStatus | None = None  # имитация помех потока ЭМГ
 
     def signals(self) -> tuple[str, ...]:
         return self._signals
@@ -113,6 +118,34 @@ class EmulatedSource:
                 for run in self._runs.values():
                     if run.failed is None and self._progress(run) < 1.0:
                         run.failed = "сбой калибровки (клавиша эмулятора)"
+
+    def set_link(self, delivery: float = 1.0, flat: bool = False) -> None:
+        """Имитация помех у всех сигналов ЭМГ: доля дошедших пакетов или плоский сигнал."""
+        if not 0.0 <= delivery <= 1.0:
+            raise ValueError("доля дошедших пакетов: число от 0 до 1")
+        with self._lock:
+            quality = "flat" if flat else link_level(delivery, "ok", self._link_cfg)
+            self._link = None if quality == "ok" else LinkStatus(quality, delivery)
+            reason = self._blocked_reason()
+            if reason is None:
+                return
+            for name, run in self._runs.items():
+                if name != "eeg" and run.failed is None and self._progress(run) < 1.0:
+                    run.failed = reason
+            for name, detector in self._detectors.items():
+                detector.skip(0)
+                self._bursts[name].clear()
+                self._strikes[name].clear()
+
+    def _blocked_reason(self) -> str | None:
+        if self._link is None or not self._link_cfg.block_on_bad:
+            return None
+        return link_reason(self._link)
+
+    def link(self, signal: str) -> LinkStatus | None:
+        self._check(signal)
+        with self._lock:
+            return None if signal == "eeg" else self._link
 
     def tick(self, dt_s: float) -> None:
         with self._lock:
@@ -132,9 +165,9 @@ class EmulatedSource:
         detector = self._detectors[name]
         now = self._clock()
         offset = EMG_STEP_S - self._phase_s  # до первой точки
-        calibrating = self._calibrating(name)
+        mute = self._calibrating(name) or self._blocked_reason() is not None
         while offset <= dt_s + 1e-12:
-            if calibrating:  # во время калибровки событий нет
+            if mute:  # во время калибровки и при негодной связи событий нет
                 detector.skip(1)
                 offset += EMG_STEP_S
                 continue
@@ -183,6 +216,9 @@ class EmulatedSource:
                 value = min(1.0, max(0.0, self._values[name]))
                 if name == "eeg" and "eeg_artifact" in self._keys:
                     out[name] = Reading(value, False, "artifact")
+                elif name != "eeg" and self._blocked_reason() is not None:
+                    flat = self._link is not None and self._link.quality == "flat"
+                    out[name] = Reading(0.0, False, "no_contact" if flat else "artifact")
                 else:
                     out[name] = Reading(value)
             return out
@@ -216,6 +252,9 @@ class EmulatedSource:
         else:
             duration = CALIBRATION_DURATION_S[step]
         with self._lock:
+            reason = self._blocked_reason() if signal != "eeg" else None
+            if reason is not None:
+                raise CalibrationRefused(reason)
             if step == "focus" and signal == "eeg" and not self._baseline_passed():
                 raise CalibrationRefused(BASELINE_FIRST_REASON)
             self._runs[signal] = _Run(step, self._clock(), duration, timeline)

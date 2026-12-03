@@ -21,6 +21,7 @@ from .processing.eeg import EegConfig
 from .processing.eeg_blocks import EegBlocksConfig, check_sampling_rate
 from .processing.eeg_scale import EegScaleConfig
 from .processing.emg import EmgConfig
+from .processing.link import LinkConfig
 from .source import resolve_signals
 
 CONFIG_NAME = "bridge.toml"
@@ -79,6 +80,7 @@ class BridgeConfig:
     emg: EmgConfig = field(default_factory=EmgConfig)
     eeg: EegConfig = field(default_factory=EegConfig)
     burst: BurstConfig = field(default_factory=BurstConfig)
+    link: LinkConfig = field(default_factory=LinkConfig)
     alpha: AlphaConfig = field(default_factory=AlphaConfig)
     eeg_blocks: EegBlocksConfig = field(default_factory=EegBlocksConfig)
     eeg_scale: EegScaleConfig = field(default_factory=EegScaleConfig)
@@ -115,7 +117,7 @@ def load_config(path: Path | None) -> BridgeConfig:
 
 
 def parse_config(data: dict[str, Any]) -> BridgeConfig:
-    sections = {"devices", "emg", "eeg", "burst", "alpha", "eeg_blocks", "eeg_scale"}
+    sections = {"devices", "emg", "eeg", "burst", "link", "alpha", "eeg_blocks", "eeg_scale"}
     unknown = set(data) - sections - {"calibration", "debug"}
     if unknown:
         raise ConfigError(f"неизвестные разделы: {', '.join(sorted(unknown))}")
@@ -133,6 +135,7 @@ def parse_config(data: dict[str, Any]) -> BridgeConfig:
         emg=_section(EmgConfig, data.get("emg", {}), "emg"),
         eeg=_section(EegConfig, data.get("eeg", {}), "eeg"),
         burst=_section(BurstConfig, data.get("burst", {}), "burst"),
+        link=_section(LinkConfig, data.get("link", {}), "link"),
         alpha=_section(AlphaConfig, _current_alpha(data.get("alpha", {})), "alpha"),
         eeg_blocks=_section(EegBlocksConfig, data.get("eeg_blocks", {}), "eeg_blocks"),
         eeg_scale=_section(EegScaleConfig, data.get("eeg_scale", {}), "eeg_scale"),
@@ -193,7 +196,11 @@ def _section[T](cls: type[T], raw: dict[str, Any], name: str) -> T:
         if key not in defaults:
             raise ConfigError(f"[{name}] неизвестный ключ: {key}")
         default = defaults[key]
-        if isinstance(value, bool):
+        if isinstance(default, bool):
+            if not isinstance(value, bool):
+                raise ConfigError(f"[{name}] {key}: нужно true или false")
+            values[key] = value
+        elif isinstance(value, bool):
             raise ConfigError(f"[{name}] {key}: нужно число")
         if isinstance(default, int):
             if not isinstance(value, int):

@@ -19,6 +19,7 @@ from .source import (
     Clock,
     EegMethod,
     Feature,
+    LinkQuality,
     SensorState,
     SignalSource,
     TrialResult,
@@ -37,6 +38,7 @@ FEATURES: tuple[Feature, ...] = (
     "eeg_trial",
 )
 EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eeg_trial"})
+LINK_INTERVAL_S = 1.0  # как часто повторять `sensor`, когда меняется только доля дошедших пакетов
 MAX_OPEN_STRIKES = 16  # сколько сокращений ждут своей силы; отменённые вытесняются
 
 
@@ -54,6 +56,8 @@ class _Tracking:
     states: dict[str, SensorState]
     calibrations: dict[str, CalibrationProgress | None]
     batteries: dict[str, int | None] = field(default_factory=dict)
+    links: dict[str, tuple[LinkQuality, float | None]] = field(default_factory=dict)
+    link_sent_at: dict[str, float] = field(default_factory=dict)
     calibration_sent_at: dict[str, float] = field(default_factory=dict)
     burst_seq: dict[str, int] = field(default_factory=dict)
     strike_seq: dict[str, dict[int, int]] = field(default_factory=dict)  # BurstEvent.key -> seq
@@ -313,7 +317,7 @@ class BridgeServer:
             t_ms = max(0, int((now - self._t0) * 1000))
             out = [protocol.encode(protocol.Sample(t_ms, self._source.read(t_ms)))]
             out.extend(self._contraction_messages(tracking))
-            out.extend(self._sensor_messages(tracking))
+            out.extend(self._sensor_messages(tracking, now))
             out.extend(self._calibration_messages(tracking, now))
             await self._write(writer, b"".join(out))
             next_t += period
@@ -348,15 +352,29 @@ class BridgeServer:
     def _t_ms(self, t_s: float) -> int:
         return max(0, int((t_s - self._t0) * 1000))
 
-    def _sensor_messages(self, tracking: _Tracking) -> list[bytes]:
+    def _sensor_messages(self, tracking: _Tracking, now: float) -> list[bytes]:
         out: list[bytes] = []
         for name in self._source.signals():
             state = self._source.state(name)
             battery = self._source.battery(name)
-            if state != tracking.states.get(name) or battery != tracking.batteries.get(name):
-                tracking.states[name] = state
-                tracking.batteries[name] = battery
-                out.append(protocol.encode(protocol.Sensor(name, state, battery)))
+            status = self._source.link(name)
+            quality: LinkQuality = "ok" if status is None else status.quality
+            delivery = None
+            if status is not None and quality != "ok" and status.delivery is not None:
+                delivery = round(status.delivery, 2)
+            known, sent = tracking.links.get(name, ("ok", None))
+            due = now - tracking.link_sent_at.get(name, -1e9) >= LINK_INTERVAL_S
+            link_news = quality != known or (delivery != sent and due)
+            changed = state != tracking.states.get(name) or battery != tracking.batteries.get(name)
+            if not (changed or link_news):
+                continue
+            tracking.states[name] = state
+            tracking.batteries[name] = battery
+            tracking.links[name] = (quality, delivery)
+            tracking.link_sent_at[name] = now
+            mentioned = quality if quality != "ok" or known != "ok" else None
+            message = protocol.Sensor(name, state, battery, mentioned, delivery)
+            out.append(protocol.encode(message))
         return out
 
     def _calibration_messages(self, tracking: _Tracking, now: float) -> list[bytes]:

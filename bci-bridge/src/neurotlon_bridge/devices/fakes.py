@@ -66,9 +66,11 @@ class FakeRawSensor:
         self.closed = True
 
     # --- со стороны «SDK» ---
-    def emit_samples(self, rows: Sequence[Sequence[float]]) -> None:
+    def emit_samples(
+        self, rows: Sequence[Sequence[float]], packets: Sequence[tuple[int, int]] | None = None
+    ) -> None:
         assert self.handlers is not None
-        self.handlers.on_samples(rows)
+        self.handlers.on_samples(rows, packets)
 
     def emit_state(self, in_range: bool) -> None:
         assert self.handlers is not None

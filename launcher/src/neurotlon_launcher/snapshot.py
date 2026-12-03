@@ -53,13 +53,17 @@ def _candidates(items: tuple[Candidate, ...]) -> list[dict[str, Any]]:
 
 
 def _sensor_view(sensor: SensorStatus) -> dict[str, Any]:
-    return {
+    view: dict[str, Any] = {
         "signal": sensor.signal,
         "title": sensor.title,
         "status": sensor.status,
         "state": sensor.state,
         "battery": sensor.battery,
     }
+    if sensor.quality is not None:
+        view["quality"] = sensor.quality
+        view["delivery"] = sensor.delivery
+    return view
 
 
 def _step_view(step: StepView) -> dict[str, Any]:

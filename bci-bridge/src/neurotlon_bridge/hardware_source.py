@@ -28,10 +28,11 @@ from .calibration_store import (
 )
 from .config import BridgeConfig, required_devices
 from .devices.base import DeviceBackend, DeviceKind
-from .devices.sdk_sensor import SdkSensor
+from .devices.sdk_sensor import Batch, SdkSensor
 from .processing.alpha import AlphaEngine
 from .processing.eeg import EegEngine, EegProcessor
 from .processing.emg import EmgProcessor
+from .processing.link import EmgLink, Gap, LinkConfig, link_reason
 from .processing.trace import TraceSink
 from .recording import SignalRecorder
 from .source import (
@@ -40,9 +41,12 @@ from .source import (
     NO_BLOCK_SCALE_REASON,
     BurstEvent,
     CalibrationProgress,
+    CalibrationRefused,
     CalibrationStep,
     Clock,
     EegMethod,
+    LinkQuality,
+    LinkStatus,
     Reading,
     Segment,
     SensorState,
@@ -128,14 +132,14 @@ class _Channel:
             if self.sensor.state != "connected":
                 self._abort("датчик отключён")
             self._before_batches()
-            for t, data in batches:
-                self._push(data, t)
+            for batch in batches:
+                self._push(batch)
             self._tick(now)
             if batches:
-                self._updated = batches[-1][0]
+                self._updated = batches[-1].t
         if self.recorder is not None:
-            for t, data in batches:
-                self.recorder.raw(self.name, self._record_hz(), t, data)
+            for t, data, packets in batches:
+                self.recorder.raw(self.name, self._record_hz(), t, data, packets)
             self._record_marks(self.recorder)
             self._record_outcome(self.recorder)
         self.on_change()  # вне замка: источник сам берёт замки каналов
@@ -182,8 +186,11 @@ class _Channel:
     def _before_batches(self) -> None:
         """Подготовка перед пачками (например, частота дискретизации)."""
 
-    def _push(self, data: np.ndarray, now: float) -> None:
+    def _push(self, batch: Batch) -> None:
         raise NotImplementedError
+
+    def link(self) -> LinkStatus | None:
+        return None
 
     def _tick(self, now: float) -> None:
         """Продвинуть время без данных."""
@@ -261,9 +268,18 @@ class _EmgChannel(_Channel):
     kind: DeviceKind = "callibri"
     period_s = EMG_PERIOD_S
 
-    def __init__(self, name: str, sensor: SdkSensor, clock: Clock, processor: EmgProcessor) -> None:
+    def __init__(
+        self,
+        name: str,
+        sensor: SdkSensor,
+        clock: Clock,
+        processor: EmgProcessor,
+        link: LinkConfig,
+    ) -> None:
         super().__init__(name, sensor, clock)
         self._proc = processor
+        self._link = EmgLink(link, clock)
+        self._quality: LinkQuality = "ok"  # о каком уровне уже сказано в журнале
 
     def record_to(self, recorder: SignalRecorder) -> None:
         self.recorder = recorder
@@ -278,6 +294,8 @@ class _EmgChannel(_Channel):
         return {key: value for key, value in found.items() if value is not None}
 
     def _on_reconnect(self) -> None:
+        self._link.reset()
+        self._proc.set_blocked(None)
         self._proc.reset_stream()
         self._updated = None
 
@@ -291,13 +309,64 @@ class _EmgChannel(_Channel):
         contact = self.sensor.state == "connected" and self.sensor.electrode_ok is not False
         self._proc.set_contact(contact)
 
-    def _push(self, data: np.ndarray, now: float) -> None:
-        self._proc.push(data[:, 0] * VOLTS_TO_MICROVOLTS, now)
+    def _push(self, batch: Batch) -> None:
+        fs = self._proc.fs
+        samples = batch.data[:, 0] * VOLTS_TO_MICROVOLTS
+        pieces = self._link.ingest(samples, batch.packets, batch.t, fs)
+        self._follow_link()  # до обработки: на негодных данных калибровка не завершается
+        for piece in pieces:
+            if isinstance(piece, Gap):
+                self._proc.gap(piece.samples)
+            else:
+                self._proc.push(piece.data, batch.t - piece.behind / fs)
 
     def _tick(self, now: float) -> None:
+        self._link.monitor.refresh()
+        self._follow_link()
         self._proc.update(now)
 
+    def _follow_link(self) -> None:
+        """Передать обработчику состояние связи; смену уровня записать в журнал."""
+        self._proc.set_blocked(self._link.blocked_reason())
+        status = self._link.status()
+        if status.quality == self._quality:
+            return
+        was_flat, self._quality = self._quality == "flat", status.quality
+        monitor, flat = self._link.monitor, self._link.flat
+        share = "?" if status.delivery is None else f"{status.delivery:.0%}"
+        reason = link_reason(status)
+        log.log(
+            logging.INFO if status.quality == "ok" else logging.WARNING,
+            "датчик %s: связь %s, доходит %s (пакетов %d, потеряно %d, номер %s), "
+            "разброс %.3g мкВ, на пределе %.0f %%%s",
+            self.name,
+            status.quality,
+            share,
+            monitor.received,
+            monitor.lost,
+            self._link.tracker.last,
+            flat.std_uv,
+            flat.rail * 100,
+            f": {reason}" if reason else "",
+        )
+        if self.recorder is not None and (was_flat or status.quality == "flat"):
+            self.recorder.event(
+                "saturation",
+                self.name,
+                status="end" if was_flat else "start",
+                numbers={"rail": flat.rail, "std_uv": flat.std_uv},
+            )
+
+    def link(self) -> LinkStatus | None:
+        if self.sensor.state != "connected":
+            return None
+        with self._lock:
+            return self._link.status()
+
     def _reading(self) -> Reading:
+        if self._proc.blocked is not None:
+            flat = self._link.status().quality == "flat"
+            return Reading(0.0, False, "no_contact" if flat else "artifact")
         return self._proc.reading()
 
     def start_calibration(
@@ -309,6 +378,8 @@ class _EmgChannel(_Channel):
         if step not in EMG_STEPS:
             raise ValueError(f"шаг {step} не подходит для {self.name}")
         with self._lock:
+            if self._proc.blocked is not None:
+                raise CalibrationRefused(self._proc.blocked)
             self._proc.start_calibration(step, self._clock(), segments)
 
     def calibration_status(self) -> CalibrationProgress | None:
@@ -392,9 +463,9 @@ class _EegChannel(_Channel):
     def _abort(self, reason: str) -> None:
         self._proc.abort_calibration(reason)
 
-    def _push(self, data: np.ndarray, now: float) -> None:
-        if data.shape[1] == 4:
-            self._proc.push(data)
+    def _push(self, batch: Batch) -> None:
+        if batch.data.shape[1] == 4:
+            self._proc.push(batch.data)
 
     def _reading(self) -> Reading:
         return self._proc.reading()
@@ -578,7 +649,7 @@ class HardwareSource:
                     fast_window_s=STARTUP_FAST_S,
                 )
                 processor = EmgProcessor(config.emg, burst=config.burst)
-                self._channels[signal] = _EmgChannel(signal, sensor, clock, processor)
+                self._channels[signal] = _EmgChannel(signal, sensor, clock, processor, config.link)
         self._started = False
         self._eeg_method: EegMethod | None = eeg_method if "eeg" in self._channels else None
         self._eeg_fs = float(config.eeg.sampling_rate)
@@ -780,6 +851,9 @@ class HardwareSource:
     # --- для окна ---
     def battery(self, signal: str) -> int | None:
         return self._channel(signal).sensor.battery
+
+    def link(self, signal: str) -> LinkStatus | None:
+        return self._channel(signal).link()
 
     def serial(self, signal: str) -> str:
         return self._channel(signal).sensor.serial

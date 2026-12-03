@@ -201,6 +201,13 @@ export const SETUP = {
   playersTwo: '2 игрока: слева и справа',
 }
 
+/** Замечания к потоку ЭМГ: калибровка и настройка стенда. */
+export const SIGNAL_WARNING = {
+  badLink: (percent: number | null): string =>
+    percent === null ? 'Плохая связь с датчиком ЭМГ' : `Плохая связь с датчиком ЭМГ: доходит ${percent} %`,
+  flat: 'Сигнал ЭМГ плоский: проверьте электроды',
+}
+
 export const CALIB = {
   title: 'Калибровка датчиков',
   steps: 'Шаги калибровки',

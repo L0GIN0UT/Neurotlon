@@ -58,6 +58,8 @@ class _Link:
     signal: bool
     level: float | None
     error: str | None
+    quality: str | None = None  # замечание к потоку Callibri: poor | bad | flat
+    delivery: float | None = None
 
 
 class _Listener:
@@ -402,6 +404,8 @@ class SensorSession:
             signal=bool(message["signal"]),
             level=message["level"],
             error=message.get("error"),
+            quality=None if message.get("quality") == "ok" else message.get("quality"),
+            delivery=message.get("delivery"),
         )
         serial = str(message["serial"])
         if serial:
@@ -461,7 +465,11 @@ class SensorSession:
             end = self._frozen_at if self._frozen_at is not None else now
             waited = end - found.received - (self._idle_total - found.idle)
             age_s = int((age_ms + max(0.0, waited) * 1000) / 1000)
+        noted: dict[str, Any] = {}
+        if link is not None and link.quality is not None:
+            noted = {"quality": link.quality, "delivery": link.delivery}
         return {
+            **noted,
             "id": found.id,
             "name": str(item["name"]),
             "kind": str(item["kind"]),

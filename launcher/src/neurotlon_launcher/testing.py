@@ -17,6 +17,7 @@ from neurotlon_launcher.bridge_link import (
     LinkView,
     SampleRecord,
     SignalBatch,
+    SignalQuality,
     StepProgress,
     StrikeRecord,
     follow_progress,
@@ -197,6 +198,7 @@ class FakeLink:
         self.hello: Hello | None = None
         self.states: dict[str, str] = {}
         self.batteries: dict[str, int | None] = {}
+        self.quality: dict[str, SignalQuality] = {}
         self.calibrated: set[str] = set()
         self.focused: set[str] = set()
         self.progress: dict[str, StepProgress] = {}
@@ -218,6 +220,7 @@ class FakeLink:
             dict(self.progress),
             self.generation,
             frozenset(self.focused),
+            dict(self.quality),
         )
 
     def calibrate(self, signal: str, step: str, task: str | None = None) -> bool:

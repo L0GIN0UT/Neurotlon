@@ -446,9 +446,15 @@ class _SdkRawSensor:
             rows: list[tuple[float, ...]]
             if self._kind == "brainbit":
                 rows = [(float(p.O1), float(p.O2), float(p.T3), float(p.T4)) for p in packets]
-            else:
-                rows = [(float(v),) for p in packets for v in p.Samples]
-            self._handlers.on_samples(rows)
+                self._handlers.on_samples(rows)
+                return
+            rows = [(float(v),) for p in packets for v in p.Samples]
+            marks: list[tuple[int, int]] | None
+            try:
+                marks = [(int(p.PackNum), len(p.Samples)) for p in packets]
+            except (AttributeError, TypeError, ValueError):
+                marks = None  # без номеров потери не видны, но сигнал идёт
+            self._handlers.on_samples(rows, marks)
 
     def _on_state(self, _sensor: Any, state: Any) -> None:
         with contextlib.suppress(Exception):

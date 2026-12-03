@@ -137,14 +137,16 @@ class Collector:
         self.states: list[bool] = []
         self.electrodes: list[bool] = []
         self.battery: list[int] = []
+        self.packets: list[Any] = []
 
     def handlers(self) -> SensorHandlers:
         return SensorHandlers(
             self.on_samples, self.states.append, self.battery.append, self.electrodes.append
         )
 
-    def on_samples(self, rows: Any) -> None:
+    def on_samples(self, rows: Any, packets: Any = None) -> None:
         self.rows.append(rows)
+        self.packets.append(packets)
 
 
 def make_backend() -> NeuroSdkBackend:
@@ -199,8 +201,12 @@ def test_callibri_callbacks_convert_and_swallow_errors(sdk: type[SdkScanner]) ->
     raw = make_backend().open_sensor("CA1", "callibri", col.handlers())
     raw.start_signal()
     assert "StartSignal" in sensor.log
-    sensor.signalDataReceived(sensor, [Packet(Samples=[1e-6, 2e-6]), Packet(Samples=[3e-6])])  # type: ignore[attr-defined]
+    first, second = Packet(PackNum=65500, Samples=[1e-6, 2e-6]), Packet(PackNum=0, Samples=[3e-6])
+    sensor.signalDataReceived(sensor, [first, second])  # type: ignore[attr-defined]
     assert col.rows == [[(1e-6,), (2e-6,), (3e-6,)]]
+    assert col.packets == [[(65500, 2), (0, 1)]]
+    sensor.signalDataReceived(sensor, [Packet(Samples=[4e-6])])  # type: ignore[attr-defined]
+    assert col.rows[-1] == [(4e-6,)] and col.packets[-1] is None  # без номера сигнал не теряется
     sensor.signalDataReceived(sensor, [object()])  # type: ignore[attr-defined]  # битый пакет не бросает
     sensor.sensorStateChanged(sensor, State.StateOutOfRange)  # type: ignore[attr-defined]
     sensor.electrodeStateChanged(sensor, types.SimpleNamespace(name="Detached"))  # type: ignore[attr-defined]

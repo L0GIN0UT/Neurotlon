@@ -11,6 +11,7 @@ import logging
 import threading
 from collections import deque
 from collections.abc import Sequence
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -20,8 +21,12 @@ from .base import DeviceBackend, DeviceKind, DeviceNotFoundError, RawSensor, Sen
 
 log = logging.getLogger(__name__)
 
-Batch = tuple[float, NDArray[np.float64]]
-"""Момент прихода и массив (n, столбцы) в вольтах."""
+
+class Batch(NamedTuple):
+    t: float  # момент прихода
+    data: NDArray[np.float64]  # (n, столбцы) в вольтах
+    packets: tuple[tuple[int, int], ...] | None = None  # (PackNum, отсчётов) на пакет
+
 
 SILENCE_RESTART_S = 2.0
 RESTART_INTERVAL_S = 3.0
@@ -168,7 +173,9 @@ class SdkSensor:
         )
 
     # --- колбэки SDK ---
-    def _on_samples(self, rows: Sequence[Sequence[float]]) -> None:
+    def _on_samples(
+        self, rows: Sequence[Sequence[float]], packets: Sequence[tuple[int, int]] | None = None
+    ) -> None:
         try:
             if not self._accepting:
                 return
@@ -177,7 +184,8 @@ class SdkSensor:
                 return
             now = self._clock()
             with self._buffer_lock:
-                self._buf.append((now, arr))
+                marks = None if packets is None else tuple(packets)
+                self._buf.append(Batch(now, arr, marks))
                 self._last_data = now
         except Exception:
             self.callback_errors += 1

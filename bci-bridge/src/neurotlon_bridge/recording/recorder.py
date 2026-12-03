@@ -25,6 +25,7 @@ from typing import IO, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from ..processing.link import PacketMarks, PacketTracker
 from ..processing.trace import HEADER as METRICS_HEADER
 from ..processing.trace import TraceRow, format_row
 from ..source import Clock
@@ -38,6 +39,7 @@ PARTS_IN_LIMIT = 4  # одна папка не больше этой доли п
 QUEUE_SIZE = 4000  # около 40 с при двух Callibri и BrainBit
 GAP_S = 2.0  # пауза в данных дольше этой начинает новый файл EDF/BDF
 DROP_LOG_S = 10.0
+LOSS_EVENT_S = 1.0  # `packet_loss` не чаще
 CLOSE_TIMEOUT_S = 5.0
 VOLTS_TO_MICROVOLTS = 1e6
 EEG_CHANNELS = ("O1", "O2", "T3", "T4")
@@ -49,6 +51,7 @@ EVENT_NUMBERS = (
     *("rest", "peak", "spread", "force", "rise"),  # ЭМГ
     *("k", "m_rest", "sd_rest", "emg_med", "emg_sd", "z_b_p90", "z_hi", "focused", "auc"),  # ЭЭГ
     *("s_med", "emg_delta", "clean", "duration_s", "clean_s"),  # блоки и проба
+    *("delivery", "lost", "received", "pack_from", "pack_to", "rail", "std_uv"),  # связь ЭМГ
 )
 EVENTS_HEADER = (
     *("wall_time", "t_s", "event", "signal", "step", "status", "label"),
@@ -61,8 +64,17 @@ Floats = NDArray[np.float64]
 class SignalRecorder(Protocol):
     """Куда мост отдаёт то, что нужно записать. Вызовы не блокируют и не бросают."""
 
-    def raw(self, signal: str, fs: float, t: float, volts: Floats) -> None:
-        """Пачка (n, каналы) в вольтах; `t` - момент прихода (последнего отсчёта)."""
+    def raw(
+        self,
+        signal: str,
+        fs: float,
+        t: float,
+        volts: Floats,
+        packets: PacketMarks | None = None,
+    ) -> None:
+        """Пачка (n, каналы) в вольтах; `t` - момент прихода (последнего отсчёта).
+
+        `packets` - номера пакетов с числом отсчётов: по ним метки времени учитывают потери."""
         ...
 
     def envelope(
@@ -100,7 +112,69 @@ class _Stream:
     edf: EdfWriter
     fs: float
     t0: float
-    count: int = 0
+    count: int = 0  # отсчётов в файле вместе с заполненными потерями
+    last: Floats | None = None  # последний отсчёт: от него заполняется потеря
+
+
+@dataclass
+class _Part:
+    """Непрерывный кусок пачки: пакеты и сколько отсчётов пропало перед каждым."""
+
+    chunks: list[tuple[int, Floats, int | None]]  # (пропало перед, отсчёты, номер пакета)
+    restart: bool = False  # счётчик сброшен или пропало дольше `GAP_S`: прежний файл не продолжать
+    behind: int = 0  # отсчётов (с пропавшими) в пачке после куска
+
+    @property
+    def span(self) -> int:
+        inner = sum(hole for hole, _, _ in self.chunks[1:])
+        return inner + sum(len(data) for _, data, _ in self.chunks)
+
+
+@dataclass
+class _Losses:
+    """Пакеты одного сигнала с прошлого события `packet_loss`."""
+
+    tracker: PacketTracker
+    since: float
+    received: int = 0
+    lost: int = 0
+    first: int | None = None  # номер перед первой потерей
+    latest: int = 0
+
+
+def _parts(
+    losses: _Losses, fs: float, t: float, volts: Floats, marks: PacketMarks | None
+) -> list[_Part]:
+    """Разрезать пачку по номерам пакетов; без номеров - один кусок как есть."""
+    if marks is None or sum(count for _, count in marks) != len(volts):
+        return [_Part([(0, volts, None)])]
+    parts: list[_Part] = []
+    start = 0
+    for number, count in marks:
+        chunk = volts[start : start + count]
+        start += count
+        if count <= 0:
+            continue
+        previous = losses.tracker.last
+        step = losses.tracker.push(number, t, count / fs)
+        if step.kind == "duplicate":
+            continue
+        losses.received += 1
+        losses.lost += step.lost
+        losses.latest = number
+        if step.lost and losses.first is None:
+            losses.first = previous
+        hole = step.lost * count
+        restart = step.kind == "reset" or hole > GAP_S * fs
+        if restart or not parts:
+            parts.append(_Part([(hole, chunk, number)], restart))
+        else:
+            parts[-1].chunks.append((hole, chunk, number))
+    behind = 0
+    for part in reversed(parts):
+        part.behind = behind
+        behind += part.span + part.chunks[0][0]
+    return parts
 
 
 class _Folder:
@@ -194,6 +268,7 @@ class FileRecorder:
         self._unreported = 0
         self._drop_logged = float("-inf")
         self._part = 1
+        self._losses: dict[str, _Losses] = {}
         root.mkdir(parents=True, exist_ok=True)  # нет доступа - OSError сразу, при запуске
         prune(root, limit_bytes - self._part_limit)
         self._folder = self._open_folder()
@@ -208,8 +283,17 @@ class FileRecorder:
         return self._folder.path
 
     # --- приём (из потоков обработки) ---
-    def raw(self, signal: str, fs: float, t: float, volts: Floats) -> None:
-        self._put(partial(self._write_raw, signal, fs, t, np.array(volts, dtype=np.float64)))
+    def raw(
+        self,
+        signal: str,
+        fs: float,
+        t: float,
+        volts: Floats,
+        packets: PacketMarks | None = None,
+    ) -> None:
+        copy = np.array(volts, dtype=np.float64)
+        marks = None if packets is None else tuple(packets)
+        self._put(partial(self._write_raw, signal, fs, t, copy, marks))
 
     def envelope(
         self, signal: str, t: float, rms_uv: Floats, levels: Floats | None, step_s: float
@@ -314,6 +398,8 @@ class FileRecorder:
         try:
             if not self._failed:
                 self._report_drops()
+                for signal in self._losses:
+                    self._report_losses(signal, self._clock())
                 self._write_event(
                     self._clock(), self._wall(), ("recording_end", "", "", "", ""), {}, ""
                 )
@@ -349,30 +435,70 @@ class FileRecorder:
         self._folder = self._open_folder()
         prune(self._root, self._limit - self._part_limit, keep=self._folder.path)
 
-    def _write_raw(self, signal: str, fs: float, t: float, volts: Floats) -> None:
+    def _write_raw(
+        self, signal: str, fs: float, t: float, volts: Floats, marks: PacketMarks | None
+    ) -> None:
         columns = len(EEG_CHANNELS) if signal == "eeg" else 1
         if volts.ndim != 2 or volts.shape[1] != columns or len(volts) == 0 or fs <= 0:
             return
-        n = len(volts)
+        losses = self._losses.get(signal)
+        if losses is None:
+            losses = self._losses[signal] = _Losses(PacketTracker(), t)
+        for part in _parts(losses, fs, t, volts, marks):
+            self._write_part(signal, fs, t - part.behind / fs, part)
+        if t - losses.since >= LOSS_EVENT_S:
+            self._report_losses(signal, t)
+
+    def _write_part(self, signal: str, fs: float, t: float, part: _Part) -> None:
+        """`t` - момент последнего отсчёта куска. Новый файл только после настоящей паузы."""
         folder = self._folder
         stream = folder.streams.get(signal)
+        lead = part.chunks[0][0]  # пропало между прежней пачкой и этой
         if (
             stream is None
             or stream.fs != fs
-            or abs(t - stream.t0 - (stream.count + n) / fs) > GAP_S
+            or part.restart
+            or abs(t - stream.t0 - (stream.count + lead + part.span) / fs) > GAP_S
         ):
-            start = t - n / fs
+            start = t - part.span / fs
             wall = self._wall() - (self._clock() - start)
             stream = folder.new_stream(signal, fs, start, wall)
-        first = stream.t0 - self._born + stream.count / fs
-        text = "".join(
-            f"{first + i / fs:.4f},{','.join(f'{v:.9g}' for v in row)}\n"
-            for i, row in enumerate(volts.tolist())
-        )
+        lines: list[str] = []
+        filled: list[Floats] = []
+        numbered = part.chunks[0][2] is not None
+        for hole, chunk, number in part.chunks:
+            if hole and stream.last is not None:  # EDF непрерывен: потерю заполняем прямой
+                line = np.linspace(stream.last, chunk[0], hole + 2)[1:-1]
+                filled.append(line)
+                stream.count += hole
+            first = stream.t0 - self._born + stream.count / fs
+            tail = "" if number is None else f",{number}"
+            lines.extend(
+                f"{first + i / fs:.4f},{','.join(f'{v:.9g}' for v in row)}{tail}\n"
+                for i, row in enumerate(chunk.tolist())
+            )
+            filled.append(chunk)
+            stream.count += len(chunk)
+            stream.last = chunk[-1]
         names = EEG_CHANNELS if signal == "eeg" else (signal,)
-        folder.rows(f"{signal}.csv", ",".join(["t_s", *(f"{c}_V" for c in names)]), text)
-        folder.written += stream.edf.write(volts * VOLTS_TO_MICROVOLTS)
-        stream.count += n
+        header = ["t_s", *(f"{c}_V" for c in names), *(["pack"] if numbered else [])]
+        folder.rows(f"{signal}.csv", ",".join(header), "".join(lines))
+        folder.written += stream.edf.write(np.concatenate(filled) * VOLTS_TO_MICROVOLTS)
+
+    def _report_losses(self, signal: str, t: float) -> None:
+        losses = self._losses[signal]
+        if losses.lost:
+            numbers = {
+                "delivery": losses.received / (losses.received + losses.lost),
+                "lost": float(losses.lost),
+                "received": float(losses.received),
+                "pack_to": float(losses.latest),
+            }
+            if losses.first is not None:
+                numbers["pack_from"] = float(losses.first)
+            what = ("packet_loss", signal, "", "", "")
+            self._write_event(t, self._wall(), what, numbers, "")
+        losses.since, losses.received, losses.lost, losses.first = t, 0, 0, None
 
     def _write_envelope(
         self, signal: str, t: float, rms_uv: Floats, levels: Floats | None, step_s: float

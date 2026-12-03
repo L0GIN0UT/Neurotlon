@@ -103,6 +103,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="с --emulate: сигналы подаются сами по сценарию, клавиши не нужны",
     )
+    parser.add_argument(
+        "--emulate-delivery",
+        type=float,
+        default=1.0,
+        help="с --emulate: доля дошедших пакетов ЭМГ 0…1 (проверка плохой связи)",
+    )
+    parser.add_argument(
+        "--emulate-flat", action="store_true", help="с --emulate: плоский сигнал ЭМГ"
+    )
     return parser
 
 
@@ -153,6 +162,9 @@ def main(
         print(
             f"Ошибка настроек: --record-limit-mb не меньше {MIN_RECORD_LIMIT_MB}", file=sys.stderr
         )
+        return EXIT_CONFIG
+    if not 0.0 <= args.emulate_delivery <= 1.0:
+        print("Ошибка настроек: --emulate-delivery от 0 до 1", file=sys.stderr)
         return EXIT_CONFIG
     if args.emulate:
         if args.record_dir is not None:
@@ -284,6 +296,7 @@ def _wait_for_eof(
 
 def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
     source = EmulatedSource(args.profile, time.monotonic, signals=signals)
+    source.set_link(args.emulate_delivery, args.emulate_flat)
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
     if args.auto:
         from .scripted import ScriptedInput

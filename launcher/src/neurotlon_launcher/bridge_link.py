@@ -73,6 +73,14 @@ class Reading:
 
 
 @dataclass(frozen=True)
+class SignalQuality:
+    """Замечание моста к потоку ЭМГ: `poor`, `bad` или `flat` и доля дошедших пакетов."""
+
+    quality: str
+    delivery: float | None = None
+
+
+@dataclass(frozen=True)
 class SampleRecord:
     seq: int  # номер в этой связи: растёт без разрывов, в отличие от `t_ms` моста
     t_ms: int
@@ -109,6 +117,7 @@ class LinkView:
     progress: Mapping[str, StepProgress] = field(default_factory=dict)
     generation: int = 0  # растёт с каждым новым `hello` (мост перезапускался или переподключились)
     focused: frozenset[str] = frozenset()  # сигналы ЭЭГ со шкалой с пройденной задачей
+    quality: Mapping[str, SignalQuality] = field(default_factory=dict)  # только с замечаниями
 
     @property
     def emulated(self) -> bool:
@@ -174,6 +183,15 @@ def parse_hello(data: dict[str, Any]) -> Hello:
     return Hello(tuple(signals), features, name, calibrated, focused)
 
 
+def parse_quality(data: dict[str, Any]) -> SignalQuality | None:
+    """Замечание из сообщения `sensor`; нет поля, `ok` или не строка - замечаний нет."""
+    quality = data.get("quality")
+    if not isinstance(quality, str) or quality == "ok":
+        return None
+    delivery = _number(data.get("delivery"))
+    return SignalQuality(quality, None if delivery is None else min(1.0, max(0.0, delivery)))
+
+
 def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
     signal, step, status = data.get("signal"), data.get("step"), data.get("status")
     if not (isinstance(signal, str) and isinstance(step, str) and isinstance(status, str)):
@@ -237,6 +255,7 @@ class SocketBridgeLink:
         self._hello: Hello | None = None
         self._states: dict[str, str] = {}
         self._batteries: dict[str, int | None] = {}
+        self._quality: dict[str, SignalQuality] = {}
         self._calibrated: set[str] = set()
         self._focused: set[str] = set()
         self._progress: dict[str, StepProgress] = {}
@@ -263,6 +282,7 @@ class SocketBridgeLink:
                 dict(self._progress),
                 self._generation,
                 frozenset(self._focused),
+                dict(self._quality),
             )
 
     def recent(
@@ -385,6 +405,7 @@ class SocketBridgeLink:
                 self._generation += 1
                 self._states = dict(hello.signals)
                 self._batteries = {}
+                self._quality = {}
                 self._calibrated = set(hello.calibrated)
                 self._focused = set(hello.focused)
                 self._progress = {}
@@ -401,6 +422,11 @@ class SocketBridgeLink:
                     self._states[signal] = str(data.get("state", ""))
                     battery = _number(data.get("battery"))
                     self._batteries[signal] = None if battery is None else int(battery)
+                    quality = parse_quality(data)
+                    if quality is None:
+                        self._quality.pop(signal, None)
+                    else:
+                        self._quality[signal] = quality
             case "calibration":
                 parsed = parse_progress(data)
                 if parsed is not None:

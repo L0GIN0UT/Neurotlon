@@ -22,6 +22,7 @@ from .source import (
     EegMethod,
     Feature,
     InvalidReason,
+    LinkQuality,
     Phase,
     Reading,
     Segment,
@@ -43,6 +44,7 @@ _EEG_TASKS = frozenset(get_args(EegTask))
 _TRIAL_EVENTS = frozenset(get_args(TrialEvent))
 _EEG_METHODS = frozenset(get_args(EegMethod))
 _FEATURES = frozenset(get_args(Feature))
+_QUALITIES = frozenset(get_args(LinkQuality))
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,8 @@ class Sensor:
     signal: str
     state: SensorState
     battery: int | None = None
+    quality: LinkQuality | None = None  # поток ЭМГ; нет поля - замечаний нет
+    delivery: float | None = None  # доля дошедших пакетов 0…1
 
 
 @dataclass(frozen=True)
@@ -169,6 +173,10 @@ def to_dict(msg: Message) -> dict[str, Any]:
             out: dict[str, Any] = {"type": "sensor", "signal": msg.signal, "state": msg.state}
             if msg.battery is not None:
                 out["battery"] = msg.battery
+            if msg.quality is not None:
+                out["quality"] = msg.quality
+            if msg.delivery is not None:
+                out["delivery"] = _clamp(msg.delivery)
             return out
         case Calibration():
             out = {
@@ -297,6 +305,10 @@ def _optional_task(value: object) -> EegTask | None:
     return cast(EegTask, value) if isinstance(value, str) and value in _EEG_TASKS else None
 
 
+def _optional_quality(value: object) -> LinkQuality | None:
+    return cast(LinkQuality, value) if isinstance(value, str) and value in _QUALITIES else None
+
+
 def _parse_reading(raw: object) -> Reading:
     if not isinstance(raw, dict):
         raise ValueError("bad reading")
@@ -414,6 +426,18 @@ def _decode_strike(data: dict[str, Any]) -> Strike | None:
     )
 
 
+def _decode_sensor(data: dict[str, Any]) -> Sensor:
+    battery = data.get("battery")
+    delivery = _optional_number(data, "delivery")
+    return Sensor(
+        _enum(data.get("signal"), _SIGNALS, "signal"),
+        _state(data.get("state")),
+        None if battery is None else int(_number(battery, "battery")),
+        _optional_quality(data.get("quality")),
+        None if delivery is None else _clamp(delivery),
+    )
+
+
 def _decode_calibrate(data: dict[str, Any]) -> Calibrate:
     step = _step(data)
     duration = _optional_number(data, "duration_s")
@@ -447,12 +471,7 @@ def _decode(line: bytes | str) -> Message | None:
             readings = {n: _parse_reading(r) for n, r in raw_signals.items() if n in _SIGNALS}
             return Sample(int(_number(data.get("t_ms"), "t_ms")), readings)
         case "sensor":
-            battery = data.get("battery")
-            return Sensor(
-                _enum(data.get("signal"), _SIGNALS, "signal"),
-                _state(data.get("state")),
-                None if battery is None else int(_number(battery, "battery")),
-            )
+            return _decode_sensor(data)
         case "calibration":
             reason = data.get("reason")
             return Calibration(

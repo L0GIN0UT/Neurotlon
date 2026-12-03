@@ -26,6 +26,10 @@
     "InvalidReason": {
       "enum": ["artifact", "no_contact", "disconnected", "stale", "not_calibrated"]
     },
+    "LinkQuality": {
+      "$comment": "поток ЭМГ: poor - предупреждение, bad - плохая связь, flat - сигнал плоский",
+      "enum": ["ok", "poor", "bad", "flat"]
+    },
     "CalibrationStep": {
       "enum": ["rest", "contract", "cycle", "baseline", "focus", "blocks"]
     },
@@ -147,7 +151,9 @@
         "type": { "const": "sensor" },
         "signal": { "$ref": "#/$defs/SignalName" },
         "state": { "$ref": "#/$defs/SensorState" },
-        "battery": { "type": "integer", "minimum": 0, "maximum": 100 }
+        "battery": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "quality": { "$ref": "#/$defs/LinkQuality" },
+        "delivery": { "type": "number", "minimum": 0, "maximum": 1 }
       }
     },
     "Calibration": {

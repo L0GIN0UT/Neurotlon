@@ -63,6 +63,10 @@ export interface SensorEntry {
   level: number | null
   /** Причина сбоя по-русски (при `link === 'failed'`). */
   error: string | null
+  /** Замечание к потоку ЭМГ: `poor`, `bad` или `flat`; без замечаний поля нет. */
+  quality?: string | null
+  /** Доля дошедших пакетов 0…1. */
+  delivery?: number | null
 }
 
 export interface SensorsView {
@@ -96,6 +100,10 @@ export interface SensorView {
   status?: string
   state: string
   battery: number | null
+  /** Замечание к потоку ЭМГ: `poor`, `bad` или `flat`; без замечаний поля нет. */
+  quality?: string | null
+  /** Доля дошедших пакетов 0…1. */
+  delivery?: number | null
 }
 
 export interface CalibrationPartView {

@@ -22,6 +22,7 @@ import numpy as np
 
 from neurotlon_contracts.sensor_devices import MAX_ADDRESS, MAX_NAME, clean_text
 
+from ..processing.link import EmgLink, LinkConfig
 from ..source import Clock
 from .base import (
     DeviceError,
@@ -49,6 +50,7 @@ SIGNAL_FRESH_S = 2.0  # отсчёты не старше: `signal` истинн�
 CONNECT_TIMEOUT_S = 20.0
 LEVEL_FULL_V = 3e-4  # RMS, которой соответствует уровень 1 (300 мкВ): грубая шкала без калибровки
 LEVEL_WINDOW_S = 0.25
+DELIVERY_STEP = 0.05  # сдвиг доли дошедших пакетов, который считается изменением
 SAMPLE_BUFFER = 4000
 PROBE_STEP_S = 0.05
 CLOSE_TIMEOUT_S = 9.0  # лаунчер ждёт выхода поиска 10 с (`launcher/discovery.py`)
@@ -87,6 +89,7 @@ class _Link:
         self._contact: bool | None = None
         self._error = ""
         self._hz = 1000
+        self._quality = EmgLink(LinkConfig(), clock)  # только Callibri
         self.raw: RawSensor | None = None
         self.cancelled = False
         self.abandoned = False
@@ -95,12 +98,18 @@ class _Link:
     def handlers(self) -> SensorHandlers:
         return SensorHandlers(self._on_samples, self._on_state, self._on_battery, self._on_contact)
 
-    def _on_samples(self, rows: Sequence[Sequence[float]]) -> None:
+    def _on_samples(
+        self, rows: Sequence[Sequence[float]], packets: Sequence[tuple[int, int]] | None = None
+    ) -> None:
         try:
             values = [float(row[0]) for row in rows]
             with self._lock:
+                now = self._clock()
                 self._samples.extend(values)
-                self._last_data = self._clock()
+                self._last_data = now
+                if self.kind == "callibri":
+                    microvolts = np.asarray(values, dtype=float) * 1e6
+                    self._quality.ingest(microvolts, packets, now, self._hz)
         except Exception:
             log.debug("битый пакет отсчётов", exc_info=True)
 
@@ -160,6 +169,13 @@ class _Link:
                 "signal": signal,
                 "level": level,
             }
+            if signal and self.kind == "callibri":
+                self._quality.monitor.refresh()
+                status = self._quality.status()
+                if status.quality != "ok":
+                    message["quality"] = status.quality
+                    if status.delivery is not None:
+                        message["delivery"] = round(status.delivery, 2)
             if self._error:
                 message["error"] = self._error
             return message
@@ -583,8 +599,10 @@ class DiscoveryService:
         message = link.view()
         key = tuple(
             message.get(name)
-            for name in ("state", "serial", "battery", "contact", "signal", "error")
+            for name in ("state", "serial", "battery", "contact", "signal", "error", "quality")
         )
+        delivery = message.get("delivery")
+        key += (None if delivery is None else round(delivery / DELIVERY_STEP),)
         level = message["level"]
         previous = None if force else self._sent.links.get(link.address)
         if previous is not None:
