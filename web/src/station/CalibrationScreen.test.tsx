@@ -235,7 +235,7 @@ describe('calibration screen', () => {
     await screen.findByText('Проверка сигнала')
   })
 
-  it('draws a small static dot for EEG: no pulsing animation', async () => {
+  it('draws a static dot for EEG: no pulsing animation', async () => {
     await show(
       calibrating({
         steps: [step({ status: 'done' }), baselineStep({ status: 'running' })],

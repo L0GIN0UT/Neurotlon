@@ -2056,11 +2056,12 @@ body:has(.station) {
   box-shadow: 0 0 0 2px rgb(255 255 255 / 35%);
 }
 
+/* точка взгляда: крупная, цвета дисциплины, без свечения и движения */
 .baseline-dot {
-  width: 4.5rem;
-  height: 4.5rem;
+  width: 10rem;
+  height: 10rem;
   border-radius: 50%;
-  background: #fff;
+  background: var(--accent);
 }
 
 .calib-connecting {
@@ -2648,10 +2649,6 @@ body:has(.station) {
   color: var(--text);
 }
 
-.phase-focus .baseline-dot {
-  box-shadow: 0 0 0 0.8rem color-mix(in srgb, var(--phase) 55%, transparent);
-}
-
 .phase-focus .gaze-target {
   stroke: var(--phase);
 }
@@ -2688,7 +2685,7 @@ body:has(.station) {
 /* три строки с равными краями: точка стоит на одном месте на покое, задаче и отсчёте */
 .phase-gaze {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 10rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 11rem minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 0;
