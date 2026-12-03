@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { ContactMap } from './ContactMap.tsx'
 import { Icon } from './Icon.tsx'
 import { Notice } from './Notice.tsx'
 import * as t from './texts.ts'
@@ -191,6 +192,7 @@ function AssignedRow({
             <span className="setup-hint">{t.SETUP.sensorsLevelHint}</span>
           </div>
         )}
+        {d.kind === 'brainbit' && d.link === 'connected' && d.electrodes && <ContactMap electrodes={d.electrodes} />}
       </div>
       <button type="button" className="setup-action" onClick={() => send({ action: 'sensors_unassign', value: { role } })}>
         {t.SETUP.sensorsDisconnect}
