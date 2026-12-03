@@ -47,7 +47,7 @@ namespace Neurotlon.Games.Darts.Tests
         public void FocusIsNotDoneWhileConcentrationIsLow()
         {
             var t = new DartsTutorial();
-            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.59f, 5f));
+            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.39f, 5f));
             Assert.AreEqual(0f, t.FocusHeld, 1e-6f);
         }
 
@@ -55,8 +55,31 @@ namespace Neurotlon.Games.Darts.Tests
         public void FocusIsDoneAfterHalfASecondAtOrAboveTheLevel()
         {
             var t = new DartsTutorial();
-            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.6f, 0.4f));
-            Assert.IsTrue(Run(t, DartsTutorial.FocusStep, 0.6f, 0.2f));
+            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.4f, 0.4f));
+            Assert.IsTrue(Run(t, DartsTutorial.FocusStep, 0.4f, 0.2f));
+        }
+
+        // Слабый участник: сигнал ходит от 0,2 до 0,55 с периодом 6 с и до 0,6 не доходит. Через сглаживание правил
+        // шаг всё равно проходится за одну попытку.
+        [Test]
+        public void AWeakEegSignalPassesTheFocusStepThroughTheRules()
+        {
+            var t = new DartsTutorial();
+            var rules = Practice();
+            bool passed = false;
+            for (float time = 0f; time < NeurotlonTutorial.StepSeconds && !passed; time += Dt)
+            {
+                rules.Step(Dt, 0.375f - 0.175f * (float)Math.Cos(time * Math.PI / 3.0));
+                passed = t.Update(DartsTutorial.FocusStep, Dt, rules.Concentration);
+            }
+            Assert.IsTrue(passed);
+        }
+
+        [Test]
+        public void ARestingEegSignalDoesNotPassTheFocusStep()
+        {
+            var t = new DartsTutorial();
+            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.15f, NeurotlonTutorial.StepSeconds));
         }
 
         [Test]

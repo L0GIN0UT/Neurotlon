@@ -1,7 +1,7 @@
 namespace Neurotlon.Games.Darts
 {
     // Условия шагов обучения дартса без Unity: тестируются отдельно. По шагу на механику, каждый волонтёр может пропустить.
-    // Шаг 0 «Сосредоточение»: сосредоточение держится не ниже FocusLevel непрерывно FocusHoldSeconds.
+    // Шаг 0 «Внимание»: сигнал eeg (после сглаживания правил) держится не ниже FocusLevel непрерывно FocusHoldSeconds.
     // Шаг 1 «Бросок»: засчитан по событию DartsEventKind.Throw (дротик вылетел).
     // Шаг 2 «Сильный бросок»: дротик долетел до мишени (слабый не долетает).
     public sealed class DartsTutorial
@@ -11,7 +11,9 @@ namespace Neurotlon.Games.Darts
         public const int StrongStep = 2;
         public const int StepCount = 3;
 
-        public const float FocusLevel = 0.6f;
+        // Личная шкала ЭЭГ: 0 это покой, 1 это верх задачи (90-й перцентиль калибровки), обычный уровень слабого участника
+        // на задаче около 0,4: порог выше он мог бы не достать.
+        public const float FocusLevel = 0.4f;
         public const float FocusHoldSeconds = 0.5f;
 
         float focusHeld;
@@ -19,7 +21,7 @@ namespace Neurotlon.Games.Darts
         bool reached;
         bool done;
 
-        // Сколько секунд подряд сосредоточение не ниже порога.
+        // Сколько секунд подряд сигнал не ниже порога.
         public float FocusHeld { get { return focusHeld; } }
 
         // Шаг уже засчитан (остаётся true, пока показано «Готово»).
