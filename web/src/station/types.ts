@@ -33,6 +33,8 @@ export interface SetupFormView {
   devices?: Record<string, string>
   /** Задача калибровки ЭЭГ в дартсе: `attention` или `count`. */
   eeg_task: string
+  /** Дартс, задача на внимание: `calm`, `fast` или `very_fast`; у старого ядра нет. */
+  dot_speed?: string
   /** Футбол: запасной режим с одним датчиком; назначается только здесь, на стенде. */
   single_sensor: boolean
   /** Отладка: мост пишет сигналы датчиков на диск; по умолчанию выключено. */
@@ -157,6 +159,8 @@ export type StateView =
       sensors: SensorView[]
       /** Настройка стенда: задача ЭЭГ, `attention` или `count`. */
       eeg_task?: string
+      /** Настройка стенда: скорость точки; у старого ядра нет. */
+      dot_speed?: string
       /** Настройка стенда: порог долёта; у старого ядра нет. */
       reach_force?: number
       steps: CalibrationStepView[]

@@ -44,7 +44,7 @@ from .calibration import (
 )
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
-from .config import DEFAULT_EEG_TASK
+from .config import DEFAULT_DOT_SPEED, DEFAULT_EEG_TASK, DotSpeed
 from .disciplines import (
     DEFAULT_DURATION_S,
     DEFAULT_REACH_FORCE,
@@ -251,6 +251,7 @@ class StationMachine:
         bridge_link: BridgeLinkFactory | None = None,
         single_sensor: bool = False,
         eeg_task: EegTask = DEFAULT_EEG_TASK,
+        dot_speed: DotSpeed = DEFAULT_DOT_SPEED,
         reach_force: float = DEFAULT_REACH_FORCE,
     ) -> None:
         self.discipline = discipline
@@ -266,6 +267,7 @@ class StationMachine:
         # режим одного датчика футбола: только настройка стенда
         self._single_sensor = discipline == "football" and single_sensor
         self.eeg_task: EegTask = eeg_task
+        self.dot_speed: DotSpeed = dot_speed  # только для окна: точка в задаче на внимание
         self.reach_force = reach_force  # порог долёта: игре в `rules`, окну в проверку рывка
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(

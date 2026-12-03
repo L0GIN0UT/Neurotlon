@@ -2660,12 +2660,12 @@ body:has(.station) {
 }
 
 /* три строки с равными краями: центр точки стоит на одном месте на отсчёте, покое и задаче.
-   Середина вмещает круг движения (радиус 0,15 высоты окна) и саму точку (0,07 высоты) */
+   Середина вмещает наибольший круг движения (`MAX_AREA_RADIUS`, 0,18 высоты окна) и саму точку (0,07) */
 .phase-calm {
   --phase: var(--accent);
   --dot: 7vh;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) calc(30vh + var(--dot)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) calc(36vh + var(--dot)) minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 0;
