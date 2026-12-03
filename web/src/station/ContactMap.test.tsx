@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CalibrationScreen } from './CalibrationScreen.tsx'
 import type { CalibratingState } from './calibration.ts'
 import { calibrating, eegStep, step } from './calibrationFixtures.ts'
-import { ContactMap } from './ContactMap.tsx'
-import { badBack, contactHints, qualityOf } from './electrodes.ts'
+import { CompactContactMap, ContactMap } from './ContactMap.tsx'
+import { badBack, contactHints, contactLine, qualityOf } from './electrodes.ts'
 import { SensorList } from './SensorList.tsx'
 import type { Command, ElectrodeView, SensorEntry } from './types.ts'
 
@@ -115,6 +115,36 @@ describe('the head map', () => {
   })
 })
 
+describe('the compact map of the setup screen', () => {
+  it('shows only names and marks, keeping the words for hover and screen readers', () => {
+    render(<CompactContactMap electrodes={set({ O2: ['bad', 'mains'], T3: ['unstable', 'noise'] })} />)
+    const o2 = screen.getByTestId('electrode-O2')
+    expect(o2.querySelector('text')?.textContent).toBe('O2')
+    expect(o2.querySelector('title')?.textContent).toBe('O2: Плохо')
+    expect(screen.getByTestId('electrode-T3').querySelector('text')?.textContent).toBe('T3')
+    expect(screen.getByRole('img').getAttribute('aria-label')).toContain('T3: Неустойчиво')
+    expect(screen.queryByTestId('electrode-forehead')).toBeNull()
+    expect(screen.queryByText('Посадка электродов')).toBeNull()
+  })
+
+  it('differs by the mark, not only by colour', () => {
+    render(<CompactContactMap electrodes={set({ O2: ['bad', 'mains'], T3: ['unstable', 'noise'] })} />)
+    const mark = (name: string) => screen.getByTestId(`electrode-${name}`).querySelector('path')?.getAttribute('d')
+    expect(new Set(['O1', 'O2', 'T3'].map(mark)).size).toBe(3)
+  })
+
+  it.each([
+    [set(), 'Электроды сидят хорошо'],
+    [set({ T4: ['unstable', 'noise'], O2: ['bad', 'mains'] }), 'Поправьте: правый задний, правый боковой. Раздвиньте волосы и прижмите.'],
+    [NONE, 'Нет данных: подождите несколько секунд.'],
+    [set({ O1: ['bad'], O2: ['bad'], T3: ['bad'], T4: ['bad'] }), 'Поправьте все: проверьте лоб и затяните ободок.'],
+  ])('says one short line', (electrodes, line) => {
+    expect(contactLine(electrodes)).toBe(line)
+    render(<CompactContactMap electrodes={electrodes} />)
+    expect(screen.getByTestId('contact-hint').textContent).toBe(line)
+  })
+})
+
 const brainbit = (over: Partial<SensorEntry>): SensorEntry => ({
   id: 'AA:01',
   name: 'BrainBit',
@@ -143,6 +173,8 @@ describe('the setup screen', () => {
   it('shows the map in the block of a connected headband and follows updates', () => {
     const { rerender } = render(list(brainbit({ electrodes: set({ O1: ['bad', 'mains'] }) })))
     expect(screen.getByTestId('role-eeg').contains(screen.getByTestId('contact-map'))).toBe(true)
+    expect(screen.getByTestId('contact-hint').textContent).toContain('Поправьте: левый задний.')
+    expect(screen.queryByTestId('electrode-forehead')).toBeNull()
     expect(screen.getByTestId('electrode-O1').getAttribute('data-quality')).toBe('bad')
     rerender(list(brainbit({})))
     expect(screen.getByTestId('electrode-O1').getAttribute('data-quality')).toBe('good')

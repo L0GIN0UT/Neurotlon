@@ -24,6 +24,16 @@ function hint(e: ElectrodeView): string {
   return texts[e.reason ?? 'mains'](place)
 }
 
+/** Короткая строка для настройки стенда: что поправить, без разбора причин. */
+export function contactLine(electrodes: readonly ElectrodeView[]): string {
+  const texts = t.CONTACT.short
+  const rated = ELECTRODE_ORDER.map((name) => qualityOf(electrodes, name))
+  if (rated.every((q) => q === 'bad')) return texts.allBad
+  const wrong = ELECTRODE_ORDER.filter((name) => RANK[qualityOf(electrodes, name)] > 0)
+  if (wrong.length > 0) return texts.fix(wrong.map((name) => texts.places[name]).join(', '))
+  return rated.includes('none') ? texts.noData : texts.allGood
+}
+
 /** Что поправить: не больше двух строк, сначала плохие, среди равных затылочные. */
 export function contactHints(electrodes: readonly ElectrodeView[]): string[] {
   const rated = ELECTRODE_ORDER.map((name) => qualityOf(electrodes, name))

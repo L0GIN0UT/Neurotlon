@@ -1440,6 +1440,17 @@ body:has(.station) {
   white-space: nowrap;
 }
 
+/* назначенный датчик: «Отключить» в шапке карточки, на одной линии с названием роли */
+.sensor-row.assigned {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 0.4rem;
+}
+
+.sensor-row.assigned .sensor-main > b {
+  line-height: 3.6rem;
+}
+
 .setup-action:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -2721,7 +2732,33 @@ body:has(.station) {
   color: var(--warn);
 }
 
-/* схема посадки электродов: в настройке и перед калибровкой */
+/* посадка в настройке стенда: маленькая схема и строка рядом */
+.contact-compact {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+}
+
+.contact-compact .contact-head {
+  flex: none;
+  width: 17rem;
+}
+
+.contact-compact .electrode text {
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.contact-line {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.35;
+}
+
+/* полная схема посадки электродов: перед калибровкой */
 .contact {
   display: flex;
   flex-direction: column;
