@@ -113,15 +113,16 @@ export interface EegScene {
   /** Текст над точкой и под ней. */
   word: string
   hint: string
-  /** Крупное число над точкой: от него считают. */
+  /** Число, от которого считают: в строке над точкой после `word`, за ним `tail`. */
   countFrom: number | null
+  tail: string
   /** Точка движется; иначе стоит в центре. */
   moving: boolean
 }
 
 /** Что в центре экрана прямо сейчас: по ходу шага от моста. */
 export function eegScene(state: CalibratingState, step: CalibrationStepView): EegScene {
-  const calm = { prep: false, countFrom: null, moving: false }
+  const calm = { prep: false, countFrom: null, tail: '', moving: false }
   if (step.status !== 'running' || (step.phase !== 'rest' && step.phase !== 'task')) {
     return { ...calm, word: t.CALIB.getReady, hint: t.CALIB.readyHint }
   }
@@ -135,7 +136,11 @@ export function eegScene(state: CalibratingState, step: CalibrationStepView): Ee
     const what = !task ? t.CALIB.eeg.nowRest : kind === 'count' ? now.count(from) : now.attention
     return { ...calm, prep: true, word: t.CALIB.eeg.now(what, Math.max(1, Math.ceil(left))), hint: texts.hint }
   }
-  return { ...calm, ...texts, countFrom: task && kind === 'count' ? from : null, moving: task && kind === 'attention' }
+  if (task && kind === 'count' && from !== null) {
+    const { lead, tail } = t.CALIB.eeg.countFrom
+    return { ...calm, word: lead, countFrom: from, tail, hint: texts.hint }
+  }
+  return { ...calm, ...texts, moving: task && kind === 'attention' }
 }
 
 /** «Шаг 2 из 4» на ЭЭГ: номер блока; пока мост его не назвал — null. */

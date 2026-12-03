@@ -2679,22 +2679,14 @@ body:has(.station) {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
+/* число, от которого считают: внутри строки, цветом дисциплины */
 .calm-number {
-  margin: 0;
-  font-size: 8rem;
-  font-weight: 900;
-  line-height: 1;
-  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--accent);
 }
 
 .calm-area {
   display: grid;
   place-items: center;
-}
-
-/* над числом для счёта остаётся мало места: оно заходит в пустую область движения */
-.calm-above:has(.calm-number) {
-  margin-bottom: -9vh;
 }
 
 /* точка: цвета дисциплины, без свечения */

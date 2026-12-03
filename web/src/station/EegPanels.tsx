@@ -43,12 +43,15 @@ export function CalmPanel({ step, state, send }: { step: CalibrationStepView; st
         <div className="calm-above" aria-live="polite" aria-atomic="true">
           <p className="calm-word" data-testid={scene.prep ? 'eeg-prep' : undefined}>
             {scene.word}
+            {scene.countFrom !== null && (
+              <>
+                <span className="calm-number" data-testid="count-start">
+                  {scene.countFrom}
+                </span>
+                {scene.tail}
+              </>
+            )}
           </p>
-          {scene.countFrom !== null && (
-            <p className="calm-number" data-testid="count-start">
-              {scene.countFrom}
-            </p>
-          )}
         </div>
         <div className="calm-area">
           <span ref={dot} className="calm-dot" data-testid="calm-dot" aria-hidden />

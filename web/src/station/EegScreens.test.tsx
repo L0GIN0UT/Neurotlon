@@ -62,7 +62,7 @@ describe('the explanation before the EEG step', () => {
     [
       'counting',
       COUNT,
-      'Будет четыре коротких шага, всего около минуты. Когда на экране только точка — отдыхайте и смотрите на неё. Когда над точкой появится число — считайте в уме: отнимайте от него по 3, снова и снова. Например: 100, 97, 94, 91… Считайте молча, губы не двигаются. Сбились — начните снова с числа на экране.',
+      'Будет четыре коротких шага, всего около минуты. Когда на экране только точка — отдыхайте и смотрите на неё. Когда появится задание с числом — считайте в уме: отнимайте от него по 3, снова и снова. Например: 100, 97, 94, 91… Считайте молча, губы не двигаются. Сбились — начните снова с числа на экране.',
     ],
   ])('tells what will happen (%s)', (_name, task, expected) => {
     render(view(intro(task)))
@@ -125,21 +125,29 @@ describe('rest and task', () => {
 
   it.each([
     [MOVING, 'Следите за точкой глазами', 'Голова неподвижна'],
-    [COUNT, 'Отнимайте по 3 в уме', 'Молча, губы не двигаются'],
+    [COUNT, 'Считайте в уме от 100, отнимая по 3', 'Молча, губы не двигаются'],
   ])('names the task (%o)', (task, word, hint) => {
     render(view(work(task, { count_start: task === COUNT ? 100 : null })))
     expect(text()).toContain(word)
     expect(text()).toContain(hint)
   })
 
-  it('shows the number to count from above the dot, only in the counting task', () => {
-    const { rerender } = render(view(work(COUNT, { count_start: 100 })))
+  it('puts the number to count from into the one line above the dot, only in the counting task', () => {
+    const { rerender } = render(view(work(COUNT, { count_start: 92 })))
     const number = screen.getByTestId('count-start')
-    expect(number.textContent).toBe('100')
+    expect(number.textContent).toBe('92')
+    expect(number.parentElement?.textContent).toBe('Считайте в уме от 92, отнимая по 3')
+    expect(document.querySelectorAll('.calm-above p')).toHaveLength(1)
     expect(number.compareDocumentPosition(dot()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    rerender(view(rest(COUNT, { count_start: 100 })))
+    rerender(view(rest(COUNT, { count_start: 92 })))
     expect(screen.queryByTestId('count-start')).toBeNull()
     rerender(view(work(MOVING)))
+    expect(screen.queryByTestId('count-start')).toBeNull()
+  })
+
+  it('names the counting task without a number if the bridge gave none', () => {
+    render(view(work(COUNT)))
+    expect(text()).toContain('Считайте в уме, отнимая по 3')
     expect(screen.queryByTestId('count-start')).toBeNull()
   })
 
