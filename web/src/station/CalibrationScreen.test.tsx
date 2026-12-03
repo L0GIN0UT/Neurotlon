@@ -207,7 +207,7 @@ describe('calibration screen', () => {
         steps: [step({ status: 'done' }), baselineStep()],
       }),
     )
-    expect(screen.getByText('Приготовьтесь: скоро начнётся калибровка ЭЭГ')).toBeTruthy()
+    expect(screen.getByTestId('eeg-timer').textContent).toContain('До начала')
     expect(screen.getByTestId('big-digit').textContent).toBe('3')
     act(() =>
       FakeEventSource.events()?.emitRaw(
