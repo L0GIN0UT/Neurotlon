@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -105,6 +105,62 @@ class SdkSensor:
     def sampling_hz(self) -> int | None:
         raw = self._raw
         return None if raw is None else raw.sampling_hz
+
+    def silent_for(self, now: float) -> float:
+        """Сколько секунд нет отсчётов при живой связи (с начала потока, если их не было)."""
+        baseline = self._last_data if self._last_data is not None else self._signal_started
+        return 0.0 if baseline is None else max(0.0, now - baseline)
+
+    # --- самовосстановление (команды из рабочего потока, выполняются в фоне) ---
+    def restart_stream(self) -> bool:
+        """StopSignal + StartSignal в фоне. False - датчик занят подключением или закрывается."""
+        return self._background("restart", self._restart_worker)
+
+    def reconnect(self) -> bool:
+        """Освободить и подключить заново только этот датчик, в фоне."""
+        if self._closing or self._connect_thread_alive():
+            return False
+        self._accepting = False
+        self._state = "connecting"
+        self.reconnects += 1  # канал сбросит поток, как после потери связи
+        return self._background("reconnect", self._reconnect_worker)
+
+    def _background(self, what: str, target: Callable[[], None]) -> bool:
+        if self._closing or self._connect_thread_alive():
+            return False
+        self._connect_thread = threading.Thread(
+            target=target, name=f"{what}-{self.serial or self.address}", daemon=True
+        )
+        self._connect_thread.start()
+        return True
+
+    def _restart_worker(self) -> None:
+        with self._life:
+            raw = self._raw
+            if raw is None or self._closing:
+                return
+            try:
+                raw.stop_signal()
+            except Exception as exc:  # поток мог уже стоять: всё равно запускаем
+                self.error = f"StopSignal: {exc}"
+            try:
+                raw.start_signal()
+            except Exception as exc:
+                self.error = f"StartSignal: {exc}"
+                return
+            self.restarts += 1
+            self._signal_started = self._clock()
+            self._last_data = None
+
+    def _reconnect_worker(self) -> None:
+        with self._life:
+            self._release_locked(self._raw)
+            self._state = "disconnected"
+            if self._closing:
+                return
+        self._last_attempt = None
+        self._failed_at = None
+        self.connect()
 
     # --- подключение ---
     def connect_async(self) -> None:

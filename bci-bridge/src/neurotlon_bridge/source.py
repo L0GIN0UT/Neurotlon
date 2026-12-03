@@ -15,7 +15,9 @@ CalibrationStep = Literal["rest", "contract", "cycle", "baseline", "focus", "blo
 CalibrationStatus = Literal["running", "done", "failed"]
 Phase = Literal["tense", "relax"]  # сегменты `cycle`; у `blocks` фазы `BlockPhase`
 TrialEvent = Literal["start", "end", "applied", "kept"]
-LinkQuality = Literal["ok", "poor", "bad", "flat"]  # качество потока ЭМГ
+# качество потока датчика: доставка (`poor`, `bad`), сигнал ЭМГ (`flat` - сигнала нет, `rail` -
+# упирается в предел входа), мост сам восстанавливает связь (`recovering`)
+LinkQuality = Literal["ok", "poor", "bad", "flat", "rail", "recovering"]
 EegMethod = Literal["emotions", "alpha"]
 EEG_METHODS: tuple[EegMethod, ...] = get_args(EegMethod)  # сверяется со схемой в тестах
 Feature = Literal[
@@ -172,7 +174,7 @@ class SignalSource(Protocol):
         ...
 
     def link(self, signal: str) -> LinkStatus | None:
-        """Качество потока ЭМГ; None - не измеряется (ЭЭГ, нет связи, эмулятор без помех)."""
+        """Качество потока датчика; None - не измеряется (нет связи, эмулятор без помех)."""
         ...
 
     def start_calibration(

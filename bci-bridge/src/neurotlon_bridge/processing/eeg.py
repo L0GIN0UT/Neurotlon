@@ -152,6 +152,13 @@ class BlocksEngine(Protocol):
 
 
 @runtime_checkable
+class GapEngine(Protocol):
+    """Движок, который учитывает потерянные отсчёты (`alpha`): расписание идёт по часам."""
+
+    def gap(self, samples: int) -> None: ...
+
+
+@runtime_checkable
 class TrialEngine(Protocol):
     """Движок, уточняющий шкалу по пробе."""
 
@@ -217,6 +224,18 @@ class EegProcessor:
         if engine is None or len(volts) == 0:
             return
         engine.push(volts)
+        self._after_data(engine)
+
+    def gap(self, samples: int) -> None:
+        """Потерянные отсчёты: движок, который умеет (`GapEngine`), учитывает их как пустые,
+        и шаги по расписанию идут по часам. Окна с разрывом не считаются чистыми."""
+        engine = self._engine
+        if engine is None or samples <= 0 or not isinstance(engine, GapEngine):
+            return
+        engine.gap(samples)
+        self._after_data(engine)
+
+    def _after_data(self, engine: EegEngine) -> None:
         self._collect_marks()
         self._result = engine.result()
         status = self._status

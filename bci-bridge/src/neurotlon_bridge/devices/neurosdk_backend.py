@@ -331,6 +331,21 @@ def _rssi(sdk_info: Any) -> int | None:
     return value if -127 <= value < 0 else None
 
 
+def _brainbit_marks(packets: Sequence[Any]) -> list[tuple[int, int]] | None:
+    """BrainBit: `PackNum` у каждого отсчёта; соседние с одним номером - один пакет."""
+    marks: list[tuple[int, int]] = []
+    try:
+        for p in packets:
+            number = int(p.PackNum)
+            if marks and marks[-1][0] == number:
+                marks[-1] = (number, marks[-1][1] + 1)
+            else:
+                marks.append((number, 1))
+    except (AttributeError, TypeError, ValueError):
+        return None  # без номеров потери видны только по часам
+    return marks
+
+
 def _release(sdk_sensor: Any) -> None:
     for attr in (
         "signalDataReceived",
@@ -446,7 +461,7 @@ class _SdkRawSensor:
             rows: list[tuple[float, ...]]
             if self._kind == "brainbit":
                 rows = [(float(p.O1), float(p.O2), float(p.T3), float(p.T4)) for p in packets]
-                self._handlers.on_samples(rows)
+                self._handlers.on_samples(rows, _brainbit_marks(packets))
                 return
             rows = [(float(v),) for p in packets for v in p.Samples]
             marks: list[tuple[int, int]] | None
