@@ -265,6 +265,10 @@ def test_new_shapes_match_station_api(name: str) -> None:
         # режим с одним датчиком задаётся на стенде: его пишет лаунчер, сервер не хранит
         assert launch["properties"].pop("single_sensor")["type"] == "boolean"
         assert "single_sensor" not in api["properties"]
+    if name in ("DartsRules", "FootballRules"):
+        # порог долёта тоже настройка стенда
+        assert launch["properties"].pop("reach_force") == {"$ref": "#/$defs/ReachForce"}
+        assert "reach_force" not in api["properties"]
     assert api == launch
 
 

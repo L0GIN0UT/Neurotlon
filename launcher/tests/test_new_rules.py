@@ -367,13 +367,14 @@ def test_football_duration_covers_both_elements() -> None:
 
 
 def test_launch_rules_agree_with_signals() -> None:
-    assert launch_rules("darts", {}, False) is None
-    assert launch_rules("football", {}, True) == {"single_sensor": True}
+    assert launch_rules("darts", {}, False) == {"reach_force": 0.6}
+    assert launch_rules("football", {}, True) == {"single_sensor": True, "reach_force": 0.6}
     for station in (True, False):  # значение сервера ничего не решает
         server = {**FOOTBALL_RULES, "single_sensor": not station}
         assert launch_rules("football", server, station) == {
             **FOOTBALL_RULES,
             "single_sensor": station,
+            "reach_force": 0.6,
         }
 
 
@@ -506,7 +507,7 @@ def test_game_starts_only_after_the_task_and_gets_signals_and_rules() -> None:
     request = rig.runner.requests[0]
     assert (request.signals, request.rules, request.max_points) == (
         ("eeg", "emg"),
-        {"throws": 3},
+        {"throws": 3, "reach_force": 0.6},
         6,
     )
 
@@ -525,7 +526,7 @@ def test_football_session_signals_follow_only_the_station_setting(
     assert isinstance(state, Calibrating)
     assert state.signals == signals
     assert state.duration == 200
-    assert state.rules == {**rules, "single_sensor": local}
+    assert state.rules == {**rules, "single_sensor": local, "reach_force": 0.6}
 
 
 def test_offline_football_without_cache_uses_the_station_mode() -> None:
@@ -535,7 +536,7 @@ def test_offline_football_without_cache_uses_the_station_mode() -> None:
     assert isinstance(state, Calibrating)
     assert (state.signals, state.rules, state.max_points) == (
         ("emg",),
-        {"single_sensor": True},
+        {"single_sensor": True, "reach_force": 0.6},
         None,
     )
 

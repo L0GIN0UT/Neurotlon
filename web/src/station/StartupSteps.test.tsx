@@ -44,6 +44,7 @@ const setup = (over: Partial<SetupState> = {}): SetupState => ({
     eeg_task: 'count',
     single_sensor: false,
     record_signals: false,
+    reach_force: 0.6,
   },
   has_token: true,
   games_bundled: true,
