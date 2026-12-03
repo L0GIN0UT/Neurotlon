@@ -1,0 +1,22 @@
+"""Протокол калибровки ЭЭГ блоками (`shared/bridge-protocol.md`, «Калибровка ЭЭГ блоками»).
+
+Общие числа моста, лаунчера и игр: не копировать, а импортировать отсюда.
+"""
+
+from __future__ import annotations
+
+from typing import Final, Literal
+
+BlockPhase = Literal["rest", "task"]
+
+BLOCK_S: Final = 15
+"""Длительность одного блока, с."""
+
+PREP_S: Final = 3
+"""Отсчёт перед каждым блоком, с."""
+
+BLOCKS: Final[tuple[BlockPhase, ...]] = ("rest", "task", "rest", "task")
+"""Фазы блоков по порядку."""
+
+TRIAL_MIN_S: Final = 30
+"""Раньше этого времени пробу с ЭЭГ не заканчивают: по ней уточняется шкала, с."""
