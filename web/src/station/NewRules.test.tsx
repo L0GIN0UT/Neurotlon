@@ -302,6 +302,7 @@ describe('station settings on the setup screen', () => {
       sensors: 'hardware',
       eeg_task: 'count',
       single_sensor: false,
+      record_signals: false,
     },
     has_token: true,
     games_bundled: true,

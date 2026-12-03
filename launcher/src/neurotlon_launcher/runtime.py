@@ -11,15 +11,17 @@ from types import TracebackType
 from . import texts
 from .api import HttpStationApi, StationApiError, Unauthorized
 from .bridge_link import BridgeLinkFactory, SocketBridgeLink
-from .config import EEG_METHOD, ConfigError, LauncherConfig
+from .config import EEG_METHOD, RECORDINGS_DIR, ConfigError, LauncherConfig
 from .disciplines import signals_for
-from .game import SubprocessGameRunner, bridge_answers
+from .game import GameRunner, SubprocessGameRunner, bridge_answers
+from .game_marks import MarkedRunner
 from .heartbeat import HeartbeatLoop
 from .machine import StationMachine
 from .outbox import Outbox
 from .recovery import recover_active
 from .sender import Sender
 from .sensors import (
+    RECORD_DIR,
     STOP_ON_STDIN_EOF,
     BridgeProcess,
     BridgeStatus,
@@ -46,7 +48,7 @@ class StationRuntime:
         )
         self.outbox = Outbox(data_dir / "outbox.db")
         self.sender = Sender(self.outbox, self.api)
-        runner = SubprocessGameRunner(
+        runner: GameRunner = SubprocessGameRunner(
             config.game_command,
             config.game_workdir,
             data_dir,
@@ -63,6 +65,8 @@ class StationRuntime:
             self.api.close()
             self.outbox.close()
             raise
+        if config.record_signals and config.bridge_mode == "hardware" and self.bridge:
+            runner = MarkedRunner(runner, self.bridge.mark)  # начало и конец игры в записи
         self.machine = StationMachine(
             discipline,
             self.api,
@@ -107,6 +111,9 @@ class StationRuntime:
         else:
             args += ["--headless", "--config", str(config.token_file.parent / "bridge.toml")]
             args += ["--state-dir", str(config.data_dir)]  # калибровка переживает перезапуск моста
+            if config.record_signals:
+                args += [RECORD_DIR, str(config.data_dir / RECORDINGS_DIR)]
+                log.warning("bridge: запись сигналов для отладки включена")
         args.append(STOP_ON_STDIN_EOF)  # закрыв свой канал, лаунчер просит отпустить датчики
         log.info("bridge: mode=%s, command=%s", config.bridge_mode, args)
         return BridgeProcess(args, config.bridge_mode)
