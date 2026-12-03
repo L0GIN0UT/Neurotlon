@@ -214,10 +214,10 @@ def test_device_not_found_keeps_other_channel_alive() -> None:
     src = HardwareSource("pong", config, backend, FakeClock(), threaded=False)
     src.start()
     deadline = time.monotonic() + 3
-    while src.state("emg_left") != "connected" and time.monotonic() < deadline:
+    wanted = ("connected", "disconnected")  # датчики подключаются в своих потоках, ждём оба
+    while (src.state("emg_left"), src.state("emg_right")) != wanted and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert src.state("emg_left") == "connected"
-    assert src.state("emg_right") == "disconnected"
+    assert (src.state("emg_left"), src.state("emg_right")) == wanted
     readings = src.read(0)
     assert (readings["emg_right"].valid, readings["emg_right"].reason) == (False, "disconnected")
     src.close()

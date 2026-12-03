@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 from typing import TextIO
 
@@ -24,7 +25,9 @@ from .devices.discovery import DiscoveryService
 log = logging.getLogger(__name__)
 
 TICK_S = 0.1  # как часто главный цикл опрашивает сервис и пишет сообщения
-JOIN_S = 3.0  # сколько ждём рабочий поток при выходе (подключение может висеть в SDK)
+JOIN_S = 5.0  # даём начатому подключению закончиться: тогда датчик отключается по правилам
+CLOSE_TOTAL_S = 9.0  # весь выход; лаунчер ждёт 10 с и только потом завершает принудительно
+CLOSE_MIN_S = 3.0  # не меньше этого остаётся на отключение датчиков
 
 Inbox = queue.Queue[str | None]
 
@@ -127,12 +130,20 @@ class DiscoverySession:
 
     def close(self) -> None:
         """Отпустить датчики и сканер, дописать оставшиеся сообщения."""
+        started = time.monotonic()
+
+        def left() -> float:
+            return CLOSE_TOTAL_S - (time.monotonic() - started)
+
         with self._queued_lock:
             self._queued.clear()  # ожидающие подключения не начинать
         self._jobs.put(None)
         if self._worker is not None:
             self._worker.join(JOIN_S)
-        self._service.close()
+        self._service.close(max(CLOSE_MIN_S, left()))
+        if self._worker is not None:  # отменённое подключение дочищает за собой
+            self._worker.join(max(0.0, left()))
+        log.info("поиск: датчики отпущены за %.1f с", time.monotonic() - started)
         self.flush()
 
 

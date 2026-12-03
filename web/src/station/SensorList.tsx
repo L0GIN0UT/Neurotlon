@@ -275,6 +275,7 @@ export function SensorList({
   rolesKnown = roles.length > 0,
   send,
   notice = null,
+  frozen = false,
 }: {
   sensors: SensorsView | undefined
   roles: string[]
@@ -284,12 +285,16 @@ export function SensorList({
   rolesKnown?: boolean
   send: (command: Command) => void
   notice?: string | null
+  /** Поиск закрывается после сохранения: это не «ничего не нашли». */
+  frozen?: boolean
 }) {
   const view = sensors ?? IDLE
   const scanning = view.phase === 'scanning'
   const inRange = view.devices.filter((d) => d.in_range).length
   const byRole = new Map(view.devices.filter((d) => d.role !== null).map((d) => [d.role as string, d]))
   const assignedRoles = new Set(byRole.keys())
+  // все найденные уже назначены ролям — это не «датчики не найдены»
+  const nothingFound = view.phase === 'stopped' && inRange === 0
   const free = view.devices.filter((d) => d.role === null)
 
   // Строка, на которую нажали «Подключить», исчезает из списка: фокус переходит к строке роли.
@@ -354,7 +359,7 @@ export function SensorList({
         </section>
       )}
 
-      {(free.length > 0 || view.phase === 'scanning' || view.phase === 'stopped') && (
+      {(free.length > 0 || (!frozen && (scanning || nothingFound))) && (
       <section aria-labelledby="sensors-found-title">
         <h3 className="sensors-title" id="sensors-found-title">
           {t.SETUP.sensorsFoundTitle}
@@ -365,7 +370,7 @@ export function SensorList({
               <FoundRow key={d.id} d={d} roles={roles} titles={titles} rolesKnown={rolesKnown} assignedRoles={assignedRoles} send={send} onAssigned={setPending} />
             ))}
           </ul>
-        ) : view.phase === 'stopped' ? (
+        ) : nothingFound ? (
           <Notice tone="warn" testId="sensors-none">
             <b>{t.SETUP.sensorsNone}</b>
             <ul>

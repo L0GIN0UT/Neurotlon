@@ -740,3 +740,64 @@ def test_switching_the_single_sensor_mode_keeps_the_assignments(tmp_path: Path) 
     assert made.station.command("setup_save", made.form())
     assert set(made.service.sensors.saved_devices()) == {"emg_left", "emg_right"}
     made.station.stop()
+
+
+# --- сохранено: список замирает, датчики отпускаются ---
+
+
+def ready_to_save(rig: Rig) -> None:
+    rig.start()
+    rig.check()
+    rig.assign("eeg", BB)
+    rig.assign("emg", CA1)
+    wait_until(lambda: rig.row(CA1)["link"] == "connected")
+    assert rig.check()["phase"] == "ok"
+
+
+def test_the_saved_phase_keeps_the_last_sensor_list_while_the_search_closes(rig: Rig) -> None:
+    ready_to_save(rig)
+    before = rig.sensors()
+    released = threading.Event()
+    closing = threading.Event()
+    real_close = rig.session.close
+
+    def slow_close() -> None:
+        real_close()  # связи уже сброшены, список поиска «остановлен»
+        closing.set()
+        assert released.wait(5)
+
+    rig.session.close = slow_close  # type: ignore[method-assign]
+    saving = threading.Thread(target=rig.station.command, args=("setup_save", rig.form()))
+    saving.start()
+    try:
+        assert closing.wait(5)
+        time.sleep(0.1)  # фоновый шаг успел опубликовать новый снимок
+        assert rig.state()["phase"] == "saved"
+        assert rig.sensors() == before
+        assert rig.row(CA1)["link"] == "connected"
+        assert not rig.station.saved.is_set()
+    finally:
+        released.set()
+        saving.join(5)
+    assert rig.station.saved.is_set()
+    assert rig.sensors() == before
+
+
+def test_releasing_bluetooth_for_the_emulator_does_not_freeze_the_screen(rig: Rig) -> None:
+    rig.start()
+    released = threading.Event()
+    real_halt = rig.session.halt
+
+    def slow_halt(final: bool = False) -> None:
+        assert released.wait(5)
+        real_halt(final)
+
+    rig.session.halt = slow_halt  # type: ignore[method-assign]
+    started = time.monotonic()
+    assert rig.station.command("setup_check", rig.form(sensors="emulate"))
+    assert time.monotonic() - started < 1.0  # команда не ждёт отключения
+    assert rig.state()["phase"] == "checking"
+    rig.station.tick()  # замок станции свободен
+    released.set()
+    wait_until(lambda: rig.state()["phase"] != "checking")
+    assert rig.spawner.last.killed

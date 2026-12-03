@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from neurotlon_contracts.contract import SchemaUnavailableError, eeg_methods
 from neurotlon_contracts.sensor_devices import DeviceRef
 
 from . import texts
@@ -29,8 +28,8 @@ from .api import (
 from .config import (
     DEFAULT_BRIDGE_HOST,
     DEFAULT_BRIDGE_PORT,
-    DEFAULT_EEG_METHOD,
     DEFAULT_EEG_TASK,
+    EEG_METHOD,
     EEG_TASKS,
     ConfigError,
     load_config,
@@ -51,7 +50,6 @@ FOOTBALL_ROLE_TITLES = {"emg_left": "датчик 1 (влево)", "emg_right": 
 SENSORS_MODE = "Режим датчиков: настоящие датчики или эмулятор"
 NO_BRIDGE_IN_BUILD = "Мост датчиков не входит в эту установку: выберите «запускаю мост отдельно»"
 SENSORS_DUPLICATE = "Один и тот же датчик назначен двум сигналам"
-EEG_METHOD_BAD = "Метод ЭЭГ: выберите один из предложенных"
 EEG_TASK_BAD = "Задача ЭЭГ: выберите одну из предложенных"
 
 URL_REQUIRED = "Введите адрес сервера, например https://192.168.1.10"
@@ -95,9 +93,6 @@ class SetupForm:
     sensors: str = ""  # hardware | emulate; пусто — мост запускают отдельно (external)
     # сигнал -> датчик; из окна не приходит: назначение ведёт ядро (`SensorSession`)
     devices: dict[str, DeviceRef] = field(default_factory=dict)
-    eeg_method: str = (
-        DEFAULT_EEG_METHOD  # метод ЭЭГ: alpha | emotions (bridge-protocol.schema.json)
-    )
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача фазы `focus`, count | gaze
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
 
@@ -165,7 +160,6 @@ class SetupService:
             "sensors": "hardware" if self.sensors.available else "",
             # для прежнего окна: сигнал -> серийный номер; назначение ведёт `state.sensors`
             "devices": {r: d.serial for r, d in self.sensors.saved_devices().items() if d.serial},
-            "eeg_method": DEFAULT_EEG_METHOD,
             "eeg_task": DEFAULT_EEG_TASK,
             "single_sensor": False,
             "has_token": bool(self.saved_token()),
@@ -180,7 +174,6 @@ class SetupService:
         form["game_path"] = "" if self._is_bundled(saved_game) else saved_game
         form["ca_file"] = str(config.ca_file) if config.ca_file else ""
         form["camera"] = config.camera_name or ""
-        form["eeg_method"] = config.eeg_method
         form["eeg_task"] = config.eeg_task
         form["single_sensor"] = config.single_sensor
         if config.bridge_mode in ("hardware", "emulate"):
@@ -301,12 +294,6 @@ class SetupService:
             return SENSORS_MODE
         if form.sensors and not self.sensors.available:
             return NO_BRIDGE_IN_BUILD
-        try:
-            allowed = eeg_methods()
-        except SchemaUnavailableError as exc:
-            return str(exc)
-        if form.eeg_method not in allowed:
-            return EEG_METHOD_BAD
         if form.eeg_task not in EEG_TASKS:
             return EEG_TASK_BAD
         if form.sensors == "hardware":
@@ -356,7 +343,7 @@ class SetupService:
             lines += [
                 "[bridge]",
                 f'mode = "{form.sensors}"',
-                f"eeg_method = {_toml(form.eeg_method)}",
+                f"eeg_method = {_toml(EEG_METHOD)}",
                 "",
             ]
             if form.sensors == "hardware":

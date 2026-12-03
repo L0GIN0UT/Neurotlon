@@ -1,8 +1,11 @@
 """Фоновый поиск: `DiscoveryService` на подделке сканера с расписанием и виртуальными часами."""
 
+import logging
 import threading
 import time
 from typing import Any
+
+import pytest
 
 from neurotlon_bridge.devices.base import (
     BluetoothUnavailableError,
@@ -566,3 +569,53 @@ def test_closing_a_link_twice_releases_the_sensor_once() -> None:
     rig.service.release(CA1)
     rig.service.close()
     assert raw.stop_calls == 1
+
+
+def test_close_releases_links_in_parallel_and_logs_the_time_of_each(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(callibri(CA1), callibri(CA2))
+    rig.service.set_scan(True)
+    rig.step()
+    rig.service.connect(CA1, "callibri")
+    rig.service.connect(CA2, "callibri")
+    rig.raw(CA1).close_delay_s = rig.raw(CA2).close_delay_s = 0.6
+    started = time.monotonic()
+    with caplog.at_level(logging.INFO):
+        rig.service.close()
+    assert time.monotonic() - started < 1.1  # не сумма отключений
+    assert rig.raw(CA1).closed and rig.raw(CA2).closed and rig.scanner.closed
+    released = [r.getMessage() for r in caplog.records if "отпущен за" in r.getMessage()]
+    assert len(released) == 2
+
+
+def test_close_waits_for_a_connect_in_progress_and_releases_the_late_sensor() -> None:
+    rig = Rig(callibri(CA1))
+    rig.service.set_scan(True)
+    rig.step()
+    gate = rig.scanner.connect_gate = threading.Event()
+    worker = threading.Thread(target=rig.service.connect, args=(CA1, "callibri"))
+    worker.start()
+    deadline = time.monotonic() + 2
+    while f"connect:{CA1}" not in rig.scanner.events and time.monotonic() < deadline:
+        time.sleep(0.01)
+    threading.Timer(0.5, gate.set).start()
+    rig.service.close()
+    assert rig.raw(CA1).closed  # к возврату `close` датчик уже отключён
+    assert rig.scanner.closed
+    worker.join(2)
+
+
+def test_close_does_not_wait_for_a_hung_disconnect_longer_than_the_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = Rig(callibri(CA1))
+    rig.service.set_scan(True)
+    rig.step()
+    rig.service.connect(CA1, "callibri")
+    rig.raw(CA1).close_delay_s = 1.5
+    started = time.monotonic()
+    rig.service.close(0.2)
+    assert time.monotonic() - started < 1.0
+    assert "не завершилось" in caplog.text
+    assert rig.scanner.closed

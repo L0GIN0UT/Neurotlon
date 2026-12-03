@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -182,3 +186,56 @@ def test_hardware_passes_method_to_source_and_server(
     assert code == 0
     assert seen == [method]
     assert recording_server[0].kwargs["eeg_method"] == method
+
+
+def test_hardware_bridge_releases_the_sensors_when_its_stdin_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed: list[str] = []
+    real = hardware_source.HardwareSource
+
+    class Recording(real):  # type: ignore[valid-type, misc]
+        def close(self) -> None:
+            super().close()
+            closed.append("source")
+
+    monkeypatch.setattr(hardware_source, "HardwareSource", Recording)
+    config = write_config(tmp_path, '[devices]\neeg = "BB1"\nemg = "C1"\n')
+    backend = FakeBackend([FakeRawSensor("brainbit", "BB1"), FakeRawSensor("callibri", "C1")])
+    code = main(
+        ["--headless", "--port", "0", "--config", str(config), "--stop-on-stdin-eof"],
+        backend_factory=factory_for(backend),
+        stdin=io.StringIO(""),
+    )
+    assert code == 0
+    assert closed == ["source"] and backend.closed
+
+
+def test_bridge_process_exits_cleanly_when_the_pipe_closes() -> None:
+    """Настоящий канал: stdin переносится на свой дескриптор, конец канала завершает мост."""
+    args = ["--emulate", "--auto", "--headless", "--port", "0", "--stop-on-stdin-eof"]
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "neurotlon_bridge", *args],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    assert proc.stderr is not None
+    try:
+        seen = ""
+        while "bridge listening" not in seen:
+            line = proc.stderr.readline()
+            assert line, seen
+            seen += line
+        assert proc.poll() is None  # пока канал открыт, мост работает
+        _, errors = proc.communicate(timeout=30)  # закрывает stdin
+        assert proc.returncode == 0, errors
+        assert "stdin закрыт" in errors
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

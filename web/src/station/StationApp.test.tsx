@@ -71,7 +71,7 @@ const readyState = (): StateView => ({
   error: null,
   discipline: 'pong',
   players_needed: 2,
-  form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: '', devices: {}, eeg_method: 'alpha', eeg_task: 'count', single_sensor: false },
+  form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: '', devices: {}, eeg_task: 'count', single_sensor: false },
   has_token: false,
   games_bundled: true,
   game: 'C:/Neurotlon/games/Pong/Pong.exe',
@@ -180,6 +180,40 @@ describe('StationApp', () => {
     expect(actions).toEqual(['type_char', 'submit_input'])
   })
 
+  it('does not call the restart after saving a lost link', async () => {
+    render(<StationApp />)
+    act(() =>
+      FakeEventSource.last?.emit(
+        snapshot(
+          {
+            kind: 'setup',
+            phase: 'saved',
+            error: null,
+            discipline: 'darts',
+            players_needed: 1,
+            form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: '', eeg_task: 'count', single_sensor: false },
+            has_token: true,
+            games_bundled: true,
+            game: '',
+            sensors_available: false,
+            roles: [],
+            scan: { seconds: 15, phase: 'idle', devices: [], error: null },
+          },
+          '',
+        ),
+      ),
+    )
+    await screen.findByTestId('setup-launch')
+    act(() => {
+      const source = FakeEventSource.last
+      if (source) {
+        source.readyState = FakeEventSource.CLOSED
+        source.onerror?.()
+      }
+    })
+    expect(screen.queryByText('Нет связи с лаунчером')).toBeNull()
+  })
+
   it('warns when the launcher link is lost', async () => {
     render(<StationApp />)
     act(() => {
@@ -210,7 +244,7 @@ describe('StationApp', () => {
           camera: '',
           sensors: '',
           devices: {},
-          eeg_method: 'alpha', eeg_task: 'count', single_sensor: false,
+          eeg_task: 'count', single_sensor: false,
         },
         has_token: false,
         games_bundled: false,
@@ -244,7 +278,7 @@ describe('StationApp', () => {
           ca_file: '',
           camera: '',
           sensors: '',
-          eeg_method: 'alpha', eeg_task: 'count', single_sensor: false,
+          eeg_task: 'count', single_sensor: false,
         },
       })
 
@@ -326,7 +360,7 @@ describe('StationApp', () => {
                 camera: '',
                 sensors: '',
                 devices: {},
-                eeg_method: 'alpha', eeg_task: 'count', single_sensor: false,
+                eeg_task: 'count', single_sensor: false,
               },
               has_token: false,
               games_bundled: false,
@@ -396,7 +430,6 @@ describe('StationApp', () => {
         sensors: { phase: 'idle' | 'scanning' | 'stopped' | 'error'; devices: object[]; error: string | null }
         mode: string
         devices: Record<string, string>
-        eegMethod: string
         available: boolean
       }> = {},
     ): Snapshot =>
@@ -414,7 +447,6 @@ describe('StationApp', () => {
             camera: '',
             sensors: overrides.mode ?? 'hardware',
             devices: overrides.devices ?? {},
-            eeg_method: overrides.eegMethod ?? 'alpha',
             eeg_task: 'count',
             single_sensor: false,
           },
@@ -506,31 +538,6 @@ describe('StationApp', () => {
       expect((await screen.findByTestId('sensors-notice')).textContent).toContain('Сначала введите токен станции')
     })
 
-    it('offers the eeg method only when the discipline has an eeg sensor and sends the choice', async () => {
-      const fetchMock = vi.fn().mockResolvedValue({ ok: true })
-      vi.stubGlobal('fetch', fetchMock)
-      render(<StationApp />)
-      act(() => FakeEventSource.last?.emit(withSensors({ roles: ['emg_left', 'emg_right'], discipline: 'pong' })))
-      await screen.findByText('Датчик игрока 1 (слева)')
-      expect(screen.queryByTestId('eeg-method')).toBeNull()
-
-      act(() => FakeEventSource.last?.emit(withSensors({ roles: ['eeg', 'emg'], discipline: 'darts' })))
-      const select = await screen.findByRole('combobox', { name: 'Метод ЭЭГ' })
-      expect(select.textContent).toContain('Относительная альфа (способ из нейробиатлона)')
-      fireEvent.click(select)
-      fireEvent.click(screen.getByRole('option', { name: 'NeuroSDK Emotions' }))
-      fireEvent.change(screen.getByLabelText(/Токен станции/), { target: { value: 'secret-token-0123456789' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
-      expect(lastBody(fetchMock).value.eeg_method).toBe('emotions')
-    })
-
-    it('hides the eeg method when sensors are launched separately', async () => {
-      render(<StationApp />)
-      act(() => FakeEventSource.last?.emit(withSensors({ mode: '', roles: ['eeg', 'emg'], discipline: 'darts' })))
-      await screen.findByRole('combobox', { name: 'Датчики' })
-      expect(screen.queryByTestId('eeg-method')).toBeNull()
-    })
-
     it('hides the sensor list and scanning for the emulator', async () => {
       render(<StationApp />)
       act(() => FakeEventSource.last?.emit(withSensors({ mode: 'emulate', roles: ['eeg', 'emg'], discipline: 'darts' })))
@@ -578,7 +585,7 @@ describe('StationApp', () => {
                 camera: '',
                 sensors: '',
                 devices: {},
-                eeg_method: 'alpha', eeg_task: 'count', single_sensor: false,
+                eeg_task: 'count', single_sensor: false,
               },
               has_token: false,
               games_bundled: true,
@@ -612,7 +619,7 @@ describe('StationApp', () => {
             error: null,
             discipline: null,
             players_needed: null,
-            form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: 'hardware', devices: {}, eeg_method: 'alpha', eeg_task: 'count', single_sensor: false },
+            form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: 'hardware', devices: {}, eeg_task: 'count', single_sensor: false },
             has_token: false,
             games_bundled: false,
             game: '',
@@ -673,7 +680,7 @@ describe('StationApp', () => {
           error: null,
           discipline: null,
           players_needed: null,
-          form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: 'hardware', devices: {}, eeg_method: 'alpha', eeg_task: 'count', single_sensor: false },
+          form: { server_url: 'https://h', game_path: '', ca_file: '', camera: '', sensors: 'hardware', devices: {}, eeg_task: 'count', single_sensor: false },
           has_token: false,
           games_bundled: false,
           game: '',

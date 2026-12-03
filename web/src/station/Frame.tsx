@@ -40,7 +40,9 @@ export function Chip({
 }
 
 function LinkChip({ snapshot, connection }: { snapshot: Snapshot | null; connection: Connection }) {
-  if (connection === 'lost') return <Chip tone="bad" icon="offline">{t.BRIDGE_LOST}</Chip>
+  // после «Сохранить» ядро само выходит и запускается заново: обрыв связи тут не ошибка
+  const restarting = snapshot?.state.kind === 'setup' && snapshot.state.phase === 'saved'
+  if (connection === 'lost' && !restarting) return <Chip tone="bad" icon="offline">{t.BRIDGE_LOST}</Chip>
   const online = snapshot?.status.online
   if (online === true) return <Chip tone="good" icon="dot">{t.LINK.live}</Chip>
   if (online === false) return <Chip tone="warn" icon="offline">{t.LINK.lost}</Chip>

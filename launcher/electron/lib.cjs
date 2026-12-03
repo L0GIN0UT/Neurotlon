@@ -9,7 +9,8 @@ const RESTART_DELAY_MS = 2000
 const CRASH_WINDOW_MS = 60_000
 const MAX_CRASHES = 5
 const READY_TIMEOUT_MS = 60_000 // холодный запуск PyInstaller с антивирусом бывает долгим
-const STOP_TIMEOUT_MS = 3000
+const STOP_TIMEOUT_MS = 12_000 // ядро ждёт мост до 10 с: датчики должны отключиться по правилам
+const QUIET_RESTART_MS = 5000 // после «Сохранить» прежнее окно остаётся столько без заставки
 const AUTO_RETRIES = 2 // сколько раз повторить запуск ядра само, прежде чем показать ошибку
 const LOG_MAX_BYTES = 1024 * 1024
 
@@ -112,10 +113,21 @@ function shouldAutoRetry(attempt) {
   return attempt <= AUTO_RETRIES
 }
 
+/** Выход по просьбе (настройки сохранены): на экране уже видно, что стенд запускается. */
+const isQuietRestart = (code) => code === EXIT_RESTART
+
+/**
+ * Пора ли показывать заставку. При тихом перезапуске прежнее окно остаётся на экране, пока новое
+ * ядро не промолчит `QUIET_RESTART_MS`; без окна заставка нужна сразу.
+ */
+function splashDue({ quiet, elapsedMs, hasWindow }) {
+  return !quiet || !hasWindow || elapsedMs >= QUIET_RESTART_MS
+}
+
 /** Текст под заставкой во время запуска. */
 function startingDetail(attempt, seconds) {
   const retry = attempt > 1 ? ` (попытка ${attempt})` : ''
-  return `Подождите, идёт запуск${retry}… ${seconds} с`
+  return `Подождите немного${retry}… ${seconds} с`
 }
 
 /** JS для страницы-заставки: переключает состояние и подставляет тексты (через textContent). */
@@ -261,11 +273,13 @@ module.exports = {
   AUTO_RETRIES,
   EXIT_RESTART,
   LOG_MAX_BYTES,
+  QUIET_RESTART_MS,
   READY_TIMEOUT_MS,
   STOP_TIMEOUT_MS,
   contentSecurityPolicy,
   createLog,
   isInside,
+  isQuietRestart,
   KILL_VERIFIED_SCRIPT,
   LIST_PROCESSES_SCRIPT,
   killOrphans,
@@ -279,6 +293,7 @@ module.exports = {
   selectOrphans,
   shortcutAction,
   shouldAutoRetry,
+  splashDue,
   splashScript,
   splitCommand,
   startingDetail,

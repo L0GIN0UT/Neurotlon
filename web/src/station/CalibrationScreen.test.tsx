@@ -91,7 +91,7 @@ describe('calibration screen', () => {
     expect(screen.getByText('НАПРЯГИТЕ').closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite')
     expect(screen.getByText('Ожидает')).toBeTruthy()
     expect(screen.getByText('Датчик ЭМГ: подключён, 61 %')).toBeTruthy()
-    expect(screen.getByText('Метод ЭЭГ: альфа')).toBeTruthy()
+    expect(screen.queryByText(/Метод ЭЭГ/)).toBeNull()
   })
 
   it('switches the word to relax', async () => {
@@ -383,7 +383,6 @@ describe('calibration screen', () => {
           { signal: 'emg_left', state: 'connected', battery: 90 },
           { signal: 'emg_right', state: 'connected', battery: 80 },
         ],
-        eeg_method: null,
         steps: pongSteps({ status: 'running', phase: 'tense', phase_left_s: 2 }),
         current: 'pong-cycle',
       }),
@@ -402,7 +401,6 @@ describe('calibration screen', () => {
     await show(
       calibrating({
         players: [anna, boris],
-        eeg_method: null,
         steps: pongSteps({
           status: 'failed',
           reason_text: 'нет контакта',
@@ -443,7 +441,6 @@ describe('calibration screen', () => {
     await show(
       calibrating({
         players: [anna, boris],
-        eeg_method: null,
         steps: pongSteps({ status: 'done' }),
         current: 'pong-cycle',
         ready: true,

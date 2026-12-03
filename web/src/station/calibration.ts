@@ -107,6 +107,23 @@ export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task ===
 export const eegPrompt = (step: CalibrationStepView, task: EegTask): { word: string; hint: string } =>
   step.step === 'focus' ? t.CALIB.focus[task] : { word: t.CALIB.baselineLook, hint: t.CALIB.baselineHint }
 
+/** «Шаг 2 из 3 · ЭЭГ: покой»: где участник в калибровке. */
+export function stepNumber(state: CalibratingState, step: CalibrationStepView): string {
+  const title = stepTitle(step)
+  const prefix = `${t.CALIB.titleHead} `
+  const what =
+    step.step !== 'cycle' ? t.CALIB.eegShort[step.step] : title.startsWith(prefix) ? title.slice(prefix.length) : title
+  const index = state.steps.findIndex((s) => s.id === step.id)
+  return t.CALIB.stepNumber(index + 1, state.steps.length, what)
+}
+
+/** На покое ЭЭГ: что будет следующим. Задачи нет или она пропущена: обещать нечего. */
+export function nextTaskHint(state: CalibratingState, step: CalibrationStepView): string | null {
+  if (step.step !== 'baseline') return null
+  const coming = state.steps.some((s) => s.step === 'focus' && !isPassed(s))
+  return coming ? t.CALIB.focus[eegTask(state)].next : null
+}
+
 /** Шаги, где участник смотрит и не двигается (оба шага ЭЭГ). */
 export const isEegStep = (step: CalibrationStepView): boolean => step.step !== 'cycle'
 

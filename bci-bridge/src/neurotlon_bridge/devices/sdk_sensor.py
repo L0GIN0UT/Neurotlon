@@ -27,6 +27,7 @@ SILENCE_RESTART_S = 2.0
 RESTART_INTERVAL_S = 3.0
 RETRY_INTERVAL_S = 3.0
 BACKOFF_FACTORS = (1, 2, 4, 10)  # 3, 6, 12, 30 с при базовых 3 с
+FAST_RETRY_S = 1.5  # пауза после неудачи, пока идёт быстрое окно после старта
 JOIN_TIMEOUT_S = 20.0
 BUFFER_BATCHES = 20000
 
@@ -43,6 +44,8 @@ class SdkSensor:
         restart_interval_s: float = RESTART_INTERVAL_S,
         retry_interval_s: float = RETRY_INTERVAL_S,
         address: str = "",
+        fast_window_s: float = 0.0,
+        fast_retry_s: float = FAST_RETRY_S,
     ) -> None:
         self.serial = serial
         self.address = address
@@ -52,6 +55,11 @@ class SdkSensor:
         self._silence_s = silence_restart_s
         self._restart_s = restart_interval_s
         self._retry_s = retry_interval_s
+        self._born = clock()  # старт моста: отсюда быстрое окно и время в журнале
+        self._fast_window_s = fast_window_s
+        self._fast_retry_s = fast_retry_s
+        self._attempts = 0
+        self._failed_at: float | None = None
         self._buffer_lock = threading.Lock()
         self._life = threading.Lock()  # raw и команды устройству
         self._buf: deque[Batch] = deque(maxlen=BUFFER_BATCHES)
@@ -112,6 +120,9 @@ class SdkSensor:
         """Блокирующее подключение (секунды); не вызывать из игрового цикла."""
         self._state = "connecting"
         self._last_attempt = self._clock()
+        self._attempts += 1
+        attempt = self._attempts
+        label = f"{self.kind} {self.serial or self.address}"
         raw: RawSensor | None = None
         self._battery_from_callback = False
         self._electrode_ok = None  # контакт новой связи ещё неизвестен
@@ -130,13 +141,23 @@ class SdkSensor:
                     self._battery = raw.battery()
                 self._state = "connected"
                 self._not_found_streak = 0
+            took = self._clock() - self._born
+            log.info("датчик %s подключён: попытка %d, %.1f с от старта", label, attempt, took)
         except Exception as exc:
-            if isinstance(exc, DeviceNotFoundError):
+            now = self._clock()
+            if isinstance(exc, DeviceNotFoundError) and not self._fast(now):
                 self._not_found_streak += 1
             else:
                 self._not_found_streak = 0
-            log.warning("датчик %s не подключился: %s", self.serial, exc)
+            log.warning(
+                "датчик %s не подключился: попытка %d, %.1f с от старта: %s",
+                label,
+                attempt,
+                now - self._born,
+                exc,
+            )
             self.error = str(exc)
+            self._failed_at = now
             with self._life:
                 self._release_locked(raw)
                 self._state = "disconnected"
@@ -201,8 +222,7 @@ class SdkSensor:
             return False
         now = self._clock()
         if self._state == "disconnected" and self._raw is None:
-            last = self._last_attempt
-            if last is None or now - last >= self._retry_delay():
+            if self._retry_due(now):
                 self.connect_async()
             return False
         if self._state != "connected":
@@ -214,6 +234,16 @@ class SdkSensor:
             self._last_restart = now
             return self._restart_signal()
         return False
+
+    def _fast(self, now: float) -> bool:
+        return now - self._born < self._fast_window_s
+
+    def _retry_due(self, now: float) -> bool:
+        """В быстром окне пауза считается от конца неудачной попытки, дальше от её начала."""
+        if self._fast(now) and self._failed_at is not None:
+            return now - self._failed_at >= self._fast_retry_s
+        last = self._last_attempt
+        return last is None or now - last >= self._retry_delay()
 
     def _retry_delay(self) -> float:
         """Пауза до новой попытки: растёт, пока датчик не находится поиском."""

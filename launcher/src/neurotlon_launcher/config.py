@@ -10,14 +10,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from neurotlon_contracts.contract import SchemaUnavailableError, eeg_methods
-
 DISCIPLINES = ("darts", "football", "pong")
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 8765
+RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
 EEG_TASKS = ("count", "gaze")  # задача фазы `focus`: счёт в уме или прицеливание взглядом
 DEFAULT_EEG_TASK = "count"
-DEFAULT_EEG_METHOD = "alpha"  # метод ЭЭГ нового стенда (значения: bridge-protocol.schema.json)
+EEG_METHOD = "alpha"  # единственный метод ЭЭГ стенда: мосту уходит `--eeg-method alpha`
 
 log = logging.getLogger(__name__)
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -55,7 +54,6 @@ class LauncherConfig:
     ca_file: Path | None = None
     allow_insecure_http: bool = False
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
-    eeg_method: str = DEFAULT_EEG_METHOD  # передаётся мосту аргументом --eeg-method
     eeg_task: str = DEFAULT_EEG_TASK  # дартс: что делает участник в фазе `focus`
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
 
@@ -94,6 +92,14 @@ def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
     return value
 
 
+def _check_eeg_method(value: object) -> None:
+    """Метод ЭЭГ на стенде один. Прежний выбор `emotions` в сохранённом файле не ошибка."""
+    if value == RETIRED_EEG_METHOD:
+        log.info('[bridge] eeg_method = "emotions" не используется: мост запускается с alpha')
+    elif value != EEG_METHOD:
+        raise ConfigError(f'в [bridge] eeg_method — только "{EEG_METHOD}"')
+
+
 def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     """Относительные пути считаются от папки с `launcher.toml`."""
 
@@ -130,13 +136,7 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     mode = bridge.get("mode", "external")
     if mode not in ("external", "hardware", "emulate"):
         raise ConfigError("в [bridge] mode — external, hardware или emulate")
-    eeg_method = bridge.get("eeg_method", DEFAULT_EEG_METHOD)
-    try:
-        allowed = eeg_methods()
-    except SchemaUnavailableError as exc:
-        raise ConfigError(str(exc)) from exc
-    if eeg_method not in allowed:
-        raise ConfigError(f"в [bridge] eeg_method — одно из: {', '.join(allowed)}")
+    _check_eeg_method(bridge.get("eeg_method", EEG_METHOD))
     camera = data.get("camera_index", 0)
     if not isinstance(camera, int) or isinstance(camera, bool) or camera < 0:
         raise ConfigError("camera_index должен быть целым числом, не меньше 0")
@@ -187,7 +187,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         ca_file=path_of(ca_file) if ca_file else None,
         allow_insecure_http=insecure,
         fallback_duration_s=fallback,
-        eeg_method=eeg_method,
         eeg_task=eeg_task,
         single_sensor=single,
     )

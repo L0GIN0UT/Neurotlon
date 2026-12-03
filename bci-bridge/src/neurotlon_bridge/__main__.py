@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import queue
 import sys
 import threading
@@ -73,6 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--headless", action="store_true", help="без окна")
     parser.add_argument(
+        "--stop-on-stdin-eof",
+        action="store_true",
+        help="с --headless: отпустить датчики и выйти, когда закроют stdin (так делает лаунчер)",
+    )
+    parser.add_argument(
         "--json", action="store_true", help="с --scan: список датчиков в JSON (для лаунчера)"
     )
     parser.add_argument(
@@ -128,7 +134,7 @@ def main(
         return EXIT_CONFIG
     if args.emulate:
         return _emulate(args, signals)
-    return _hardware(args, factory, signals)
+    return _hardware(args, factory, signals, stdin)
 
 
 def _signals(args: argparse.Namespace) -> tuple[str, ...]:
@@ -190,6 +196,40 @@ def _discover(make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO) -> in
     return EXIT_OK
 
 
+def _own_stdin() -> TextIO | None:
+    """Канал лаунчера под своим дескриптором, а на месте стандартного ввода пустое устройство.
+
+    Канал читается всё время работы; на Windows библиотека, заглянувшая в это время в
+    стандартный ввод, зависла бы до конца чтения.
+    """
+    if sys.stdin is None:
+        return None
+    standard = sys.stdin.fileno()
+    pipe = os.dup(standard)
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, standard)
+    os.close(empty)
+    return os.fdopen(pipe, encoding="utf-8", errors="replace")
+
+
+def _serve_headless(server: BridgeServer, args: argparse.Namespace, stdin: TextIO | None) -> None:
+    """Без окна: до Ctrl+C, а с `--stop-on-stdin-eof` ещё и до закрытия stdin."""
+    channel = (stdin or _own_stdin()) if args.stop_on_stdin_eof else None
+    with contextlib.suppress(KeyboardInterrupt):
+        if channel is None:
+            asyncio.run(server.serve_forever())
+            return
+        thread = BridgeThread(server)
+        thread.start()
+        try:
+            with contextlib.suppress(OSError, ValueError):
+                while channel.readline():
+                    pass  # команд по этому каналу нет: важен только его конец
+            logging.getLogger(__name__).info("stdin закрыт: останавливаемся")
+        finally:
+            thread.stop()
+
+
 def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
     source = EmulatedSource(args.profile, time.monotonic, signals=signals)
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
@@ -198,8 +238,7 @@ def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
 
         ScriptedInput(source, args.profile).start()
     if args.headless:
-        with contextlib.suppress(KeyboardInterrupt):
-            asyncio.run(server.serve_forever())
+        _serve_headless(server, args, None)
         return EXIT_OK
     from .window import run_window
 
@@ -220,7 +259,12 @@ def _state_dir(args: argparse.Namespace) -> Path:
     return config_file.parent if config_file is not None else Path.cwd()
 
 
-def _hardware(args: argparse.Namespace, factory: BackendFactory, signals: tuple[str, ...]) -> int:
+def _hardware(
+    args: argparse.Namespace,
+    factory: BackendFactory,
+    signals: tuple[str, ...],
+    stdin: TextIO | None,
+) -> int:
     from .hardware_source import HardwareSource
 
     try:
@@ -257,8 +301,7 @@ def _hardware(args: argparse.Namespace, factory: BackendFactory, signals: tuple[
     source.start()
     try:
         if args.headless:
-            with contextlib.suppress(KeyboardInterrupt):
-                asyncio.run(server.serve_forever())
+            _serve_headless(server, args, stdin)
         else:
             from .window import run_window
 
@@ -269,7 +312,9 @@ def _hardware(args: argparse.Namespace, factory: BackendFactory, signals: tuple[
             finally:
                 thread.stop()
     finally:
+        started = time.monotonic()
         source.close()
+        logging.getLogger(__name__).info("датчики отпущены за %.1f с", time.monotonic() - started)
     return EXIT_OK
 
 

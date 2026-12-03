@@ -31,7 +31,6 @@ export interface SetupFormView {
   sensors: string
   /** Старые ядра ещё присылают; веб его не читает и не отправляет. */
   devices?: Record<string, string>
-  eeg_method: string
   /** Задача фазы `focus` в дартсе: `count` (счёт в уме) или `gaze` (прицеливание взглядом). */
   eeg_task: string
   /** Футбол: запасной режим с одним датчиком; назначается только здесь, на стенде. */
@@ -140,7 +139,6 @@ export type StateView =
       players: CandidateView[]
       link: 'connecting' | 'live' | 'lost'
       sensors: SensorView[]
-      eeg_method: string | null
       /** Настройка стенда: что показывать на шаге `focus`; у старого ядра нет. */
       eeg_task?: string
       steps: CalibrationStepView[]

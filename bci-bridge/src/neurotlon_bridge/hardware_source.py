@@ -53,6 +53,7 @@ VOLTS_TO_MICROVOLTS = 1e6
 EMG_PERIOD_S = 0.02
 EEG_PERIOD_S = 0.04
 CLOSE_TIMEOUT_S = 30.0
+STARTUP_FAST_S = 60.0  # столько после старта повторы идут без растущих пауз
 
 
 def _nothing() -> None:
@@ -100,8 +101,10 @@ class _Channel:
         self._running = False
         if self._thread is not None:
             self._thread.join(timeout=2)
+        started = time.monotonic()
         self.sensor.close()
         self._close_processor()
+        log.info("датчик %s отпущен за %.1f с", self.name, time.monotonic() - started)
 
     def _close_processor(self) -> None:
         """Освободить ресурсы обработчика."""
@@ -402,7 +405,14 @@ class HardwareSource:
         factory = engine_factory or make_engine_factory(eeg_method, config, clock, eeg_trace)
         for signal, ref in plan.items():
             if signal == "eeg":
-                sensor = SdkSensor(ref.serial, "brainbit", backend, clock, address=ref.address)
+                sensor = SdkSensor(
+                    ref.serial,
+                    "brainbit",
+                    backend,
+                    clock,
+                    address=ref.address,
+                    fast_window_s=STARTUP_FAST_S,
+                )
                 self._channels[signal] = _EegChannel(
                     signal,
                     sensor,
@@ -411,7 +421,14 @@ class HardwareSource:
                     config.eeg.sampling_rate,
                 )
             else:
-                sensor = SdkSensor(ref.serial, "callibri", backend, clock, address=ref.address)
+                sensor = SdkSensor(
+                    ref.serial,
+                    "callibri",
+                    backend,
+                    clock,
+                    address=ref.address,
+                    fast_window_s=STARTUP_FAST_S,
+                )
                 processor = EmgProcessor(config.emg, burst=config.burst)
                 self._channels[signal] = _EmgChannel(signal, sensor, clock, processor)
         self._started = False

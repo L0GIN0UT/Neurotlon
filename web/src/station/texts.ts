@@ -166,13 +166,6 @@ export const SETUP = {
     emg_left: 'Датчик 1 (влево)',
     emg_right: 'Датчик 2 (вправо)',
   } as Record<string, string>,
-  eegMethod: 'Метод ЭЭГ',
-  eegMethodAlpha: 'Относительная альфа (способ из нейробиатлона)',
-  eegMethodEmotions: 'NeuroSDK Emotions',
-  eegMethodHint: {
-    alpha: 'Доля альфа-ритма по затылочным каналам, шкала по калибровке с открытыми глазами.',
-    emotions: 'Расслабление из библиотеки NeuroSDK Emotions.',
-  } as Record<string, string>,
   sensorsNeedCheck: 'Введите токен станции: станет понятно, какие датчики нужны.',
   sensorsDeviceKind: { brainbit: 'BrainBit', callibri: 'Callibri' } as Record<string, string>,
   roles: {
@@ -192,7 +185,9 @@ export const SETUP = {
   check: 'Проверить подключение',
   checking: 'Проверяем…',
   save: 'Сохранить и запустить',
-  saved: 'Сохранено. Запускаем стенд…',
+  launchSaved: 'Настройки сохранены',
+  launchRelease: 'Отпускаем датчики',
+  launchStart: 'Запускаем стенд…',
   connected: 'Подключена станция',
   playersOne: '1 игрок',
   playersTwo: '2 игрока: слева и справа',
@@ -212,9 +207,23 @@ export const CALIB = {
   baselineLook: 'Покой: смотрите на точку, глаза открыты',
   baselineHint: 'Спокойно дышите и не двигайтесь',
   focus: {
-    count: { word: 'Молча считайте: 100 − 7 − 7 и дальше', hint: 'Не шевелите губами, глаза открыты' },
-    gaze: { word: 'Смотрите в центр мишени и мысленно прицеливайтесь', hint: 'Не двигайтесь, глаза открыты' },
+    count: {
+      title: 'Задача: счёт в уме',
+      word: 'Молча считайте: 100 − 7 − 7 и дальше',
+      hint: 'Не шевелите губами, глаза открыты',
+      countdown: 'Сейчас: считайте в уме 100 − 7 − 7…',
+      next: 'Дальше: счёт в уме, 20 с',
+    },
+    gaze: {
+      title: 'Задача: прицеливание взглядом',
+      word: 'Смотрите в центр мишени и мысленно прицеливайтесь',
+      hint: 'Не двигайтесь, глаза открыты',
+      countdown: 'Сейчас: смотрите в центр мишени и прицеливайтесь',
+      next: 'Дальше: прицеливание взглядом, 20 с',
+    },
   },
+  stepNumber: (n: number, total: number, what: string): string => `Шаг ${n} из ${total} · ${what}`,
+  eegShort: { baseline: 'ЭЭГ: покой', focus: 'ЭЭГ: задача' },
   retryTask: 'Повторить задачу',
   redoRest: 'Перекалибровать покой',
   cycleLead: 'Расслабляйте и напрягайте мышцу с датчиком по подсказкам',
@@ -291,7 +300,6 @@ export const CALIB = {
   burstLabel: 'отметка',
   sensorsLabel: 'Датчики',
   sensorWord: 'Датчик',
-  methodLabel: 'Метод ЭЭГ',
   sensorNames: {
     eeg: 'Датчик ЭЭГ',
     emg: 'Датчик ЭМГ',
@@ -311,7 +319,6 @@ export const CALIB = {
     missing: 'не найден',
     emulated: 'эмуляция',
   } as Record<string, string>,
-  eegMethods: { alpha: 'альфа', emotions: 'Emotions' } as Record<string, string>,
 }
 
 /** Причины недействительного сигнала по протоколу моста → подписи на графике. */

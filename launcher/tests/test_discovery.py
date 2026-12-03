@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from neurotlon_contracts.discovery import DISCOVERY_MARK, encode_message
+from neurotlon_launcher import discovery
 from neurotlon_launcher.discovery import DiscoveryClient, PopenDiscoveryProcess
 from neurotlon_launcher.testing_discovery import FakeProcess, devices, item, link, wait_until
 
@@ -241,3 +242,23 @@ def test_real_process_streams_are_closed_after_close() -> None:
     proc = process._proc
     assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
     assert proc.stdin.closed and proc.stdout.closed and proc.stderr.closed
+
+
+def test_close_gives_the_search_ten_seconds_to_release_sensors_and_logs_the_wait(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    waits: list[float] = []
+
+    class Slow(FakeProcess):
+        def wait(self, timeout: float) -> bool:
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    process = Slow()
+    client, _ = started(process)
+    with caplog.at_level(logging.INFO):
+        client.close()
+    assert discovery.QUIT_WAIT_S == 10.0
+    assert 10.0 in waits
+    assert "поиск датчиков вышел сам за" in caplog.text
+    assert "принудительно" not in caplog.text
