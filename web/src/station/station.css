@@ -1164,6 +1164,11 @@ body:has(.station) {
   opacity: 0.8;
 }
 
+.setup-hint.warn {
+  color: var(--warn);
+  opacity: 1;
+}
+
 .setup-input {
   display: flex;
   gap: 0.8rem;

@@ -31,6 +31,7 @@ from .processing.alpha import AlphaEngine
 from .processing.eeg import EegBounds, EegEngine, EegProcessor
 from .processing.emg import EmgProcessor
 from .processing.trace import TraceSink
+from .recording import SignalRecorder
 from .source import (
     EEG_STEPS,
     EMG_STEPS,
@@ -71,6 +72,8 @@ class _Channel:
         self.sensor = sensor
         self._clock = clock
         self.on_change: Callable[[], None] = _nothing  # шаг мог изменить калибровку
+        self.recorder: SignalRecorder | None = None  # отладочная запись, обычно нет
+        self._reported: tuple[str, str] | None = None  # какой исход калибровки уже записан
         self._lock = threading.Lock()
         self._updated: float | None = None
         self._seen_reconnects = 0
@@ -126,7 +129,40 @@ class _Channel:
             self._tick(now)
             if batches:
                 self._updated = batches[-1][0]
+        if self.recorder is not None:
+            for t, data in batches:
+                self.recorder.raw(self.name, self._record_hz(), t, data)
+            self._record_outcome(self.recorder)
         self.on_change()  # вне замка: источник сам берёт замки каналов
+
+    def record_start(self, step: CalibrationStep) -> None:
+        if self.recorder is not None:
+            self._reported = (step, "running")
+            self.recorder.event("calibration_start", self.name, step=step)
+
+    def _record_outcome(self, recorder: SignalRecorder) -> None:
+        """Конец шага калибровки: итог и числа, один раз."""
+        status = self.calibration_status()
+        if status is None or status.status == "running":
+            return
+        if (status.step, status.status) == self._reported:
+            return
+        self._reported = (status.step, status.status)
+        recorder.event(
+            "calibration_end",
+            self.name,
+            step=status.step,
+            status=status.status,
+            reason=status.reason or "",
+            numbers=self.calibration_numbers(),
+        )
+
+    def calibration_numbers(self) -> dict[str, float]:
+        """Числа действующей калибровки для записи."""
+        raise NotImplementedError
+
+    def _record_hz(self) -> float:
+        raise NotImplementedError
 
     def _on_reconnect(self) -> None:
         raise NotImplementedError
@@ -175,6 +211,9 @@ class _Channel:
     def drain_strikes(self) -> list[StrikeEvent]:
         return []
 
+    def record_to(self, recorder: SignalRecorder) -> None:
+        raise NotImplementedError
+
     def reset(self) -> None:
         raise NotImplementedError
 
@@ -193,6 +232,22 @@ class _Channel:
         raise NotImplementedError
 
 
+class _EmgRecordTap:
+    """`EmgTap`: огибающая и силы рывков канала уходят в запись."""
+
+    def __init__(self, name: str, recorder: SignalRecorder) -> None:
+        self._name = name
+        self._recorder = recorder
+
+    def envelope(
+        self, t: float, rms_uv: np.ndarray, levels: np.ndarray | None, step_s: float
+    ) -> None:
+        self._recorder.envelope(self._name, t, rms_uv, levels, step_s)
+
+    def strike(self, event: StrikeEvent) -> None:
+        self._recorder.event("strike", self._name, t=event.t_s, numbers={"force": event.force})
+
+
 class _EmgChannel(_Channel):
     kind: DeviceKind = "callibri"
     period_s = EMG_PERIOD_S
@@ -200,6 +255,18 @@ class _EmgChannel(_Channel):
     def __init__(self, name: str, sensor: SdkSensor, clock: Clock, processor: EmgProcessor) -> None:
         super().__init__(name, sensor, clock)
         self._proc = processor
+
+    def record_to(self, recorder: SignalRecorder) -> None:
+        self.recorder = recorder
+        self._proc.tap = _EmgRecordTap(self.name, recorder)
+
+    def _record_hz(self) -> float:
+        return float(self.sensor.sampling_hz or self._proc.fs)
+
+    def calibration_numbers(self) -> dict[str, float]:
+        with self._lock:
+            found = {"rest": self._proc.rest, "peak": self._proc.peak, "spread": self._proc.spread}
+        return {key: value for key, value in found.items() if value is not None}
 
     def _on_reconnect(self) -> None:
         self._proc.reset_stream()
@@ -283,6 +350,24 @@ class _EegChannel(_Channel):
         super().__init__(name, sensor, clock)
         self._proc = processor
         self._sampling_hz = sampling_hz
+
+    def record_to(self, recorder: SignalRecorder) -> None:
+        self.recorder = recorder
+
+    def _record_hz(self) -> float:
+        return self._sampling_hz
+
+    def calibration_numbers(self) -> dict[str, float]:
+        with self._lock:
+            bounds = self._proc.export_calibration()
+        if bounds is None:
+            return {}
+        numbers = {"low": bounds.low, "high": bounds.high}
+        if bounds.ratio is not None:
+            numbers |= {"rest": bounds.ratio.rest, "spread": bounds.ratio.spread}
+            if bounds.ratio.task is not None:
+                numbers["task"] = bounds.ratio.task
+        return numbers
 
     def _on_reconnect(self) -> None:
         self._proc.abort_calibration("связь с датчиком прервалась")
@@ -395,6 +480,7 @@ class HardwareSource:
         wall_clock: Callable[[], float] = time.time,
         eeg_trace: TraceSink | None = None,
         signals: Collection[str] | None = None,
+        recorder: SignalRecorder | None = None,
     ) -> None:
         self._signals = resolve_signals(profile, signals)
         # ConfigError до любых подключений
@@ -440,6 +526,10 @@ class HardwareSource:
         self._wall_clock = wall_clock
         self._store_lock = threading.Lock()
         self._saved: dict[str, Stamped] = {}  # что сейчас лежит в хранилище
+        self._recorder = recorder
+        if recorder is not None:
+            for channel in self._channels.values():
+                channel.record_to(recorder)
         try:
             self._restore()
         except Exception:  # битый файл не должен мешать запуску моста
@@ -478,6 +568,9 @@ class HardwareSource:
             if self._channels[name].restore_scale(stamped.scale):
                 self._saved[name] = stamped
                 log.info("калибровка %s восстановлена с диска", name)
+                if self._recorder is not None:
+                    numbers = self._channels[name].calibration_numbers()
+                    self._recorder.event("calibration_restored", name, numbers=numbers)
         if self._saved != record.signals:  # часть не восстановилась (метод emotions)
             self._write_store()
 
@@ -559,7 +652,9 @@ class HardwareSource:
         segments: tuple[Segment, ...] | None = None,
         duration_s: float | None = None,
     ) -> None:
-        self._channel(signal).start_calibration(step, segments, duration_s)
+        channel = self._channel(signal)
+        channel.start_calibration(step, segments, duration_s)
+        channel.record_start(step)
         self._sync_store()  # новый шаг делает прежнюю шкалу сигнала недействительной
 
     def calibration_status(self, signal: str) -> CalibrationProgress | None:
@@ -574,6 +669,8 @@ class HardwareSource:
     def reset(self) -> None:
         for channel in self._channels.values():
             channel.reset()
+        if self._recorder is not None:
+            self._recorder.event("calibration_reset")
         self._sync_store()
 
     def is_calibrated(self, signal: str) -> bool:
