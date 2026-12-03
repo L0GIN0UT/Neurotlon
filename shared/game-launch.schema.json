@@ -7,9 +7,9 @@
     "Discipline": { "enum": ["darts", "football", "pong"] },
     "SessionId": { "type": "string", "format": "uuid" },
     "SignalName": { "enum": ["eeg", "emg", "emg_left", "emg_right"] },
-    "StrikeReach": {
-      "const": 0.45,
-      "description": "Сила strike, с которой бросок долетает и удар докатывается: одна для игр и экрана проверки сигнала."
+    "ReachForce": {
+      "type": "number", "minimum": 0.35, "maximum": 0.9, "default": 0.6,
+      "description": "Порог долёта: сила strike, с которой бросок долетает и удар докатывается. Настройка стенда."
     },
     "PongRules": {
       "type": "object",
@@ -27,7 +27,8 @@
     "DartsRules": {
       "type": "object",
       "properties": {
-        "throws": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 }
+        "throws": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
+        "reach_force": { "$ref": "#/$defs/ReachForce" }
       }
     },
     "FootballRules": {
@@ -44,7 +45,8 @@
         "single_sensor": {
           "type": "boolean", "default": false,
           "description": "Запасной режим с одним датчиком emg."
-        }
+        },
+        "reach_force": { "$ref": "#/$defs/ReachForce" }
       }
     },
     "Components": {

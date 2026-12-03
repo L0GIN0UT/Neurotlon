@@ -521,7 +521,9 @@ def test_without_any_settings_no_limit_and_no_rules_are_passed(
     rig.confirm_through("NT07")
     rig.machine.tick()
     request = rig.runner.requests[0]
-    rules = {"single_sensor": False} if discipline == "football" else None  # настройка стенда
+    rules: dict[str, object] = {"reach_force": 0.6}  # только настройки стенда
+    if discipline == "football":
+        rules["single_sensor"] = False
     assert (request.duration_s, request.max_points, request.rules) == (duration, None, rules)
     assert isinstance(rig.state, Playing) and rig.state.offline
 

@@ -22,6 +22,7 @@ const setup = (sensors = 'hardware', record = false): SetupState => ({
     eeg_task: 'count',
     single_sensor: false,
     record_signals: record,
+    reach_force: 0.6,
   },
   has_token: true,
   games_bundled: true,

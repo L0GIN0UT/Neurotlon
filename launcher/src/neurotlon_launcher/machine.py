@@ -43,7 +43,13 @@ from .calibration import (
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
 from .config import DEFAULT_EEG_TASK
-from .disciplines import DEFAULT_DURATION_S, launch_rules, session_duration, signals_for
+from .disciplines import (
+    DEFAULT_DURATION_S,
+    DEFAULT_REACH_FORCE,
+    launch_rules,
+    session_duration,
+    signals_for,
+)
 from .game import (
     Aborted,
     Crashed,
@@ -243,6 +249,7 @@ class StationMachine:
         bridge_link: BridgeLinkFactory | None = None,
         single_sensor: bool = False,
         eeg_task: str = DEFAULT_EEG_TASK,
+        reach_force: float = DEFAULT_REACH_FORCE,
     ) -> None:
         self.discipline = discipline
         self.state: State = Idle()
@@ -257,6 +264,7 @@ class StationMachine:
         # режим одного датчика футбола: только настройка стенда
         self._single_sensor = discipline == "football" and single_sensor
         self.eeg_task = eeg_task
+        self.reach_force = reach_force  # порог долёта: игре в `rules`, окну в проверку рывка
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="machine-io"
@@ -536,7 +544,7 @@ class StationMachine:
             max_points,
             offline,
             signals_for(self.discipline, self._single_sensor),
-            launch_rules(self.discipline, rules, self._single_sensor),
+            launch_rules(self.discipline, rules, self._single_sensor, self.reach_force),
         )
 
     def _start(self, state: Starting) -> None:

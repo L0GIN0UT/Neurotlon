@@ -692,6 +692,7 @@ def test_only_the_station_setting_decides_the_roles_and_is_saved(
         "eeg_task": "gaze",
         "single_sensor": True,
         "record_signals": False,
+        "reach_force": 0.6,
     }
     assert made.service.defaults()["single_sensor"] is True
     made.station.stop()

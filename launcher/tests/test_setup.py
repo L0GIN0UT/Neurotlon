@@ -198,6 +198,7 @@ def test_defaults_are_empty_without_config(tmp_path: Path) -> None:
         "eeg_task": "count",
         "single_sensor": False,
         "record_signals": False,
+        "reach_force": 0.6,
         "games_bundled": False,
         "has_token": False,
     }
