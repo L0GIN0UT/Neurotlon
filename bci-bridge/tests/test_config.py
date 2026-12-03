@@ -126,6 +126,8 @@ def test_burst_defaults_and_overrides() -> None:
     assert config.burst.confirm_points == 4
     assert config.burst.release_ms == 100.0
     assert config.burst.fire_level == 0.3  # остальное по умолчанию
+    assert (config.burst.rearm_drop, config.burst.rearm_ms) == (0.2, 100.0)
+    assert (config.burst.background_ms, config.burst.background_rise) == (300.0, 0.4)
 
 
 def test_example_file_burst_section_matches_defaults() -> None:
@@ -143,6 +145,10 @@ def test_example_file_burst_section_matches_defaults() -> None:
         {"arm_window_ms": 0},
         {"fire_level": 2},
         {"min_interval_ms": -5},
+        {"rearm_drop": 1.5},
+        {"rearm_ms": 0},
+        {"background_ms": 0},
+        {"background_rise": -0.1},
     ],
 )
 def test_burst_section_rejects_bad_values(section: dict[str, object]) -> None:
