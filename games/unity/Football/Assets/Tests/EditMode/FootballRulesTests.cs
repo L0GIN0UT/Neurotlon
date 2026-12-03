@@ -223,6 +223,35 @@ namespace Neurotlon.Games.Football.Tests
             Assert.Greater(soft.Distance, Shot.Plan(t, t.MinForce - 0.01f, 0f).Distance);
         }
 
+        [TestCase(0.35f)]
+        [TestCase(0.6f)]
+        [TestCase(0.9f)]
+        public void TheReachForceMovesTheThresholdAndTheSpeedScale(float reach)
+        {
+            var t = new FootballTuning { MinForce = reach, KeeperEnabled = false };
+            var weak = Shot.Plan(t, reach - 0.01f, 0f);
+            Assert.AreEqual(ShotOutcome.Short, weak.Outcome);
+            Assert.Less(weak.Distance, t.KeeperDistance);
+            Assert.Greater(weak.Duration, 0f);
+            var edge = Shot.Plan(t, reach, 0f);
+            Assert.AreEqual(ShotOutcome.Goal, edge.Outcome);
+            Assert.AreEqual(0f, edge.Power, 1e-5f);
+            Assert.AreEqual(t.MinShotSpeed, edge.Speed, 1e-4f);
+            var full = Shot.Plan(t, 1f, 0f);
+            Assert.AreEqual(1f, full.Power, 1e-5f);
+            Assert.AreEqual(t.MaxShotSpeed, full.Speed, 1e-4f);
+            var middle = Shot.Plan(t, (1f + reach) * 0.5f, 0f);
+            Assert.AreEqual((t.MinShotSpeed + t.MaxShotSpeed) * 0.5f, middle.Speed, 1e-3f);
+        }
+
+        [Test]
+        public void TheTutorialSandboxKeepsTheReachForce()
+        {
+            var t = new FootballTuning { MinForce = 0.9f };
+            foreach (var step in FootballTutorial.Steps)
+                Assert.AreEqual(0.9f, FootballTutorial.Sandbox(t, step).MinForce);
+        }
+
         // --- манекен ---
 
         [Test]
@@ -383,6 +412,7 @@ namespace Neurotlon.Games.Football.Tests
             Assert.AreEqual(90f, t.SnakeSeconds);
             Assert.AreEqual(90f, t.GateSeconds);
             Assert.AreEqual(0.25f, t.StrikeOnLevel);
+            Assert.AreEqual(0.6f, t.MinForce);
         }
 
         // Строка result.json футбола из примера контракта. Её же проверяет по схеме games/tests/test_unity_kit.py.

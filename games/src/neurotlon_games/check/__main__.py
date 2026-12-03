@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -77,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="КЛЮЧ=ЗНАЧЕНИЕ",
         help="настройка rules в launch.json, можно несколько раз (throws=10, goal_balls=3, "
-        "points_to_win=3, sets=3)",
+        "points_to_win=3, sets=3, reach_force=0.35)",
     )
     parser.add_argument(
         "--trial-seconds",
@@ -148,16 +149,19 @@ def parse_signals(text: str) -> tuple[str, ...]:
     return names
 
 
-def parse_rule(text: str) -> tuple[str, int | bool]:
+def parse_rule(text: str) -> tuple[str, int | float | bool]:
     name, sep, value = text.partition("=")
     if sep and name:
         if value in ("true", "false"):
             return name, value == "true"
-        try:
-            return name, int(value)
-        except ValueError:
-            pass
-    raise argparse.ArgumentTypeError(f"ожидается ключ=целое|true|false, а не {text!r}")
+        for number in (int, float):
+            try:
+                parsed = number(value)
+            except ValueError:
+                continue
+            if math.isfinite(parsed):  # NaN и бесконечность в JSON не пишутся
+                return name, parsed
+    raise argparse.ArgumentTypeError(f"ожидается ключ=число|true|false, а не {text!r}")
 
 
 def split_command(argv: Sequence[str]) -> tuple[list[str], list[str]]:

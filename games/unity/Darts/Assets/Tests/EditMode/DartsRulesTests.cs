@@ -109,10 +109,35 @@ namespace Neurotlon.Games.Darts.Tests
         public void ForceAtTheThresholdReachesTheBoard()
         {
             var r = Bullseye();
-            Assert.AreEqual(0.45f, r.Tuning.MinForce);
-            ThrowOnce(r, 0.45f);
+            Assert.AreEqual(0.6f, r.Tuning.MinForce);
+            ThrowOnce(r, 0.6f);
             Assert.IsFalse(r.ShortThrow);
             Assert.AreEqual(2, r.Score);
+        }
+
+        [TestCase(0.35f)]
+        [TestCase(0.6f)]
+        [TestCase(0.9f)]
+        public void TheReachForceMovesTheThresholdAndTheSpeedScale(float reach)
+        {
+            var tuning = new DartsTuning { MinForce = reach, CircleMaxFactor = 0.01f, CircleMinRadius = 0.001f };
+            var weak = new DartsRules(tuning, Seeded(2));
+            Assert.IsTrue(weak.Throw(reach - 0.01f));
+            Assert.IsTrue(weak.ShortThrow);
+            Assert.Less(weak.Reach, 1f);
+            Assert.LessOrEqual(weak.Reach, tuning.ShortReachMax);
+            var edge = new DartsRules(tuning, Seeded(2));
+            Assert.IsTrue(edge.Throw(reach));
+            Assert.IsFalse(edge.ShortThrow);
+            Assert.AreEqual(tuning.FlightSecondsWeak, edge.FlightSeconds, 1e-5f, "на пороге самый медленный");
+            RunUntil(edge, () => edge.ThrowsMade == 1);
+            Assert.AreEqual(2, edge.Score);
+            var middle = new DartsRules(tuning, Seeded(2));
+            Assert.IsTrue(middle.Throw((1f + reach) * 0.5f));
+            Assert.AreEqual((tuning.FlightSecondsWeak + tuning.FlightSecondsStrong) * 0.5f, middle.FlightSeconds, 1e-4f);
+            var full = new DartsRules(tuning, Seeded(2));
+            Assert.IsTrue(full.Throw(1f));
+            Assert.AreEqual(tuning.FlightSecondsStrong, full.FlightSeconds, 1e-5f, "при максимуме самый быстрый");
         }
 
         [Test]
@@ -120,7 +145,7 @@ namespace Neurotlon.Games.Darts.Tests
         {
             var slow = NewRules();
             var fast = NewRules();
-            slow.Throw(0.5f);
+            slow.Throw(0.65f);
             fast.Throw(1f);
             Assert.Less(fast.FlightSeconds, slow.FlightSeconds);
             Assert.AreEqual(fast.Tuning.FlightSecondsStrong, fast.FlightSeconds, 1e-5f);
@@ -191,7 +216,7 @@ namespace Neurotlon.Games.Darts.Tests
         [Test]
         public void WeakBurstFromTheBridgeFallsShort()
         {
-            ThrowByBridgeBurst(0.15f, true);
+            ThrowByBridgeBurst(0.55f, true);
         }
 
         [Test]

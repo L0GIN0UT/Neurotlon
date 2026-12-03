@@ -179,12 +179,18 @@ namespace Neurotlon.Games.Darts.Tests
         [Test]
         public void ReachesAndPower()
         {
-            float min = NeurotlonStrike.ReachForce;
-            Assert.AreEqual(0.45f, min);
-            Assert.IsFalse(NeurotlonStrike.Reaches(0.4f, min));
-            Assert.IsTrue(NeurotlonStrike.Reaches(0.45f, min));
+            float min = NeurotlonProtocol.ReachForceDefault;
+            Assert.AreEqual(0.6f, min);
+            Assert.IsFalse(NeurotlonStrike.Reaches(0.59f, min));
+            Assert.IsTrue(NeurotlonStrike.Reaches(0.6f, min));
             Assert.AreEqual(0f, NeurotlonStrike.Power01(0.1f, min), 1e-5f);
-            Assert.AreEqual(0.5f, NeurotlonStrike.Power01(0.725f, min), 1e-5f);
+            Assert.AreEqual(0.5f, NeurotlonStrike.Power01(0.8f, min), 1e-5f);
+            foreach (float edge in new[] { NeurotlonProtocol.ReachForceMin, NeurotlonProtocol.ReachForceMax })
+            {
+                Assert.AreEqual(0f, NeurotlonStrike.Power01(edge, edge), 1e-5f);
+                Assert.AreEqual(1f, NeurotlonStrike.Power01(1f, edge), 1e-5f);
+                Assert.AreEqual(0.5f, NeurotlonStrike.Power01((1f + edge) * 0.5f, edge), 1e-5f);
+            }
             Assert.AreEqual(0.25f, NeurotlonStrike.DefaultOnLevel, "рывок без burst срабатывает раньше: бывает и слабый бросок");
             Assert.AreEqual(0.2f, NeurotlonStrike.DefaultOffLevel);
             Assert.AreEqual(1f, NeurotlonStrike.Power01(1f, min), 1e-5f);

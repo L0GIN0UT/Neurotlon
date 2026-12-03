@@ -355,6 +355,42 @@ def test_launch_rejects_bad_rules() -> None:
         LaunchInfo.from_dict(launch_dict("pong", rules={"sets": 2}))
 
 
+@pytest.mark.parametrize("discipline", ["darts", "football"])
+@pytest.mark.parametrize("value", [0.35, 0.6, 0.9])
+def test_launch_reads_the_reach_force(discipline: str, value: float) -> None:
+    info = LaunchInfo.from_dict(launch_dict(discipline, rules={"reach_force": value}))
+    assert info.rules.reach_force == value
+
+
+@pytest.mark.parametrize("extra", [{}, {"rules": {}}])
+def test_launch_without_the_reach_force_uses_the_default(extra: dict[str, object]) -> None:
+    assert LaunchInfo.from_dict(launch_dict("darts", **extra)).rules.reach_force == 0.6
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, 0.35),
+        (0.0, 0.35),
+        (-1, 0.35),
+        (0.34, 0.35),
+        (0.91, 0.9),
+        (45, 0.9),
+        (10**400, 0.9),
+        (float("inf"), 0.9),
+        (float("-inf"), 0.35),
+        (float("nan"), 0.6),
+        (None, 0.6),
+        ("0.8", 0.6),
+        (True, 0.6),
+        ([0.8], 0.6),
+    ],
+)
+def test_the_reach_force_is_normalized(value: object, expected: float) -> None:
+    # напрямую, без схемы: после изменения контракта она сама может отклонять такие значения
+    assert LaunchRules(reach_force=value).reach_force == expected  # type: ignore[arg-type]
+
+
 # --- подробности результата и strike ---
 
 

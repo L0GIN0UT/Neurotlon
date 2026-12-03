@@ -129,6 +129,7 @@ namespace Neurotlon.Games.Football
         protected override void OnLaunchLoaded()
         {
             tuning.Balls = Launch.FootballGoalBalls;
+            tuning.MinForce = Launch.ReachForce;
             tuning.SnakeSeconds = tuning.GateSeconds = Launch.FootballElementLimitSeconds;
             muscleSignals = Launch.Signals;
             mode = SensorSetup.ModeFor(muscleSignals);

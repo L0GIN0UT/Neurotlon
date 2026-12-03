@@ -16,7 +16,6 @@ namespace Neurotlon
     // Что игра делает с силой рывка. Чистые функции.
     public static class NeurotlonStrike
     {
-        public const float ReachForce = 0.45f;          // с этой силы бросок долетает, удар докатывается; то же число, что STRIKE_REACH в web
         public const float DefaultOnLevel = 0.25f;      // мост без burst: рывок это подъём уровня до этого порога
         public const float DefaultOffLevel = 0.2f;      // после того как уровень опускался до этого
 
