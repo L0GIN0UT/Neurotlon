@@ -53,9 +53,17 @@ def test_samples_are_buffered_and_drained() -> None:
     clock.advance(0.02)
     raw.emit_samples([[3e-6]])
     batches = sensor.drain()
-    assert [round(t, 2) for t, _ in batches] == [100.0, 100.02]
-    assert batches[0][1].shape == (2, 1)
+    assert [round(b.t, 2) for b in batches] == [100.0, 100.02]
+    assert batches[0].data.shape == (2, 1)
+    assert batches[0].packets is None
     assert sensor.drain() == []
+
+
+def test_packet_numbers_travel_with_the_samples() -> None:
+    sensor, raw, _, _ = make()
+    sensor.connect()
+    raw.emit_samples([[1e-6], [2e-6]], [(7, 2)])
+    assert sensor.drain()[0].packets == ((7, 2),)
 
 
 def test_eeg_rows_keep_four_columns() -> None:

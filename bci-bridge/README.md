@@ -25,6 +25,7 @@ uv run neurotlon-bridge --profile football --signals emg                  # фу
 - `--state-dir путь` — каталог для `calibration.json` (по умолчанию рядом с `bridge.toml`);
 - `--record-dir путь` — отладочная запись сигналов в этот каталог (см. ниже); без аргумента ничего не пишется;
 - `--record-limit-mb 500` — предел общего размера записей, не меньше 10;
+- `--emulate-delivery 0.5`, `--emulate-flat` — с `--emulate`: имитация плохой связи и плоского сигнала ЭМГ;
 - `--headless` — без окна;
 - `--stop-on-stdin-eof` — с `--headless`: когда stdin закрыт, остановить сервер, отключить датчики и выйти. Так делает
   лаунчер (у моста свой канал). Если сервер моста упал сам, процесс выходит с кодом `4`, и лаунчер запускает его
@@ -66,6 +67,11 @@ uv run neurotlon-bridge --scan
   8 с; поиск `--discover` отключает подключённые датчики сразу, а начатое подключение ждёт отдельно. Датчики
   отключаются параллельно, в журнале `датчик <сигнал> отпущен за X с` и `датчики отпущены за X с`.
   Поиск (`--discover`) пишет `датчик <вид> <адрес> отпущен за X с` и `поиск: датчики отпущены за X с`.
+- Связь ЭМГ (раздел `[link]` в `bridge.toml`): по номерам пакетов считается доля дошедших за 5 с. Меньше 90 % —
+  предупреждение, меньше 80 % — плохая связь; сигнал на пределе входа или неподвижный — плоский. При плохой связи и
+  плоском сигнале (`block_on_bad = true`) уровень непригоден, рывки не выдаются, калибровка ЭМГ прерывается без
+  сохранения шкалы. Потеря до 5 пакетов заполняется интерполяцией; длиннее — незакрытый `strike` отменяется. В журнале
+  строка `датчик <сигнал>: связь ...` при каждой смене состояния.
 - На каждый датчик свой поток, свой обработчик и своя калибровка. В понге два Callibri работают одновременно и состояние не делят.
 - ЭМГ: полоса 20–450 Гц, режекция 50 Гц, RMS за 100 мс каждые 20 мс. Калибровка: `rest` (медиана RMS за 5 с), затем `contract`
   (3 сокращения по 3 с с паузой 1 с, максимум — медиана пиков). Уровень `(rms - покой) / (максимум - покой)`, обрезан до 0…1.
@@ -129,12 +135,12 @@ uv run neurotlon-bridge --scan
 | `eeg_001.bdf` | BDF+C, 24 бита: каналы O1, O2, T3, T4, 250 Гц, мкВ (диапазон ±500 000, шаг 0,06) |
 | `eeg.csv` | `t_s,O1_V,O2_V,T3_V,T4_V`: отсчёты в вольтах, как отдал SDK |
 | `emg_001.edf` | EDF+C, 16 бит: сырая ЭМГ, мкВ (диапазон ±20 000, шаг 0,61; вышедшее за диапазон обрезается, в CSV цело) |
-| `emg.csv` | `t_s,emg_V` |
+| `emg.csv` | `t_s,emg_V,pack`: `pack` — номер пакета Callibri; `t_s` учитывает потерянные пакеты |
 | `emg_envelope.csv` | `t_s,rms_uv,level`: RMS каждые 20 мс и уровень 0…1 (пусто без калибровки) |
 | `eeg_metrics.csv` | те же колонки, что у `eeg-trace.csv` (метод `alpha`): `phase,s,emg,z,value,valid,reason,label` |
-| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `strike` (`force`), `game_start`, `game_end`, `dropped` |
+| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `strike` (`force`), `packet_loss` (не чаще раза в секунду: `delivery`, `lost`, `received`, `pack_from`, `pack_to`), `saturation` (`status` `start` или `end`, `rail`, `std_uv`), `game_start`, `game_end`, `dropped` |
 
-В понге и футболе файлы называются по сигналам: `emg_left`, `emg_right`. `t_s` — секунды от запуска записи, общие для всех файлов. Пауза в данных дольше 2 с начинает следующий файл EDF/BDF (`_002`).
+В понге и футболе файлы называются по сигналам: `emg_left`, `emg_right`. `t_s` — секунды от запуска записи, общие для всех файлов. Настоящая пауза в данных дольше 2 с (или сброс счётчика пакетов с паузой) начинает следующий файл EDF/BDF (`_002`); потерянные пакеты ЭМГ в EDF заполнены прямой, в CSV их строк нет.
 
 - Пишет отдельный поток: обработка сигнала не ждёт диск. Очередь переполнена — блок пропускается, в журнале и `events.csv` (`dropped`) остаётся отметка. Диск полон или недоступен — запись отключается, мост работает.
 - Общий размер ограничен `--record-limit-mb`: папка не больше четверти предела, самые старые папки записей удаляются. Другие файлы в каталоге не трогаются. Ориентир: около 200 МБ в час на стенде дартса, большая часть — CSV.
