@@ -16,7 +16,7 @@ import pytest
 from neurotlon_bridge.emulator import EmulatedSource
 from neurotlon_bridge.server import BridgeServer, BridgeThread
 from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S
-from neurotlon_launcher.bridge_link import SocketBridgeLink, parse_progress
+from neurotlon_launcher.bridge_link import SignalQuality, SocketBridgeLink, parse_progress
 from neurotlon_launcher.calibration import (
     BLOCKS_GRACE_S,
     BLOCKS_TOTAL_S,
@@ -24,13 +24,15 @@ from neurotlon_launcher.calibration import (
     BRIDGE_SILENT,
     COUNT_STARTS,
     COUNTDOWN_S,
-    EEG_FAILED,
+    EEG_LATE,
     EEG_NO_DATA_S,
     NO_EEG_DATA,
     Calibrate,
     CalibrationRun,
     EegRecord,
     Reset,
+    late_reason,
+    station_plan,
 )
 from neurotlon_launcher.config import (
     SETTINGS_VERSION,
@@ -249,7 +251,16 @@ def test_the_whole_step_has_a_limit_from_the_contract() -> None:
         assert driver.eeg().status == "running"
     driver.link.running("eeg", "blocks", 0.6, segment=2, phase="task")
     driver.tick(10)
-    assert driver.eeg().reason_text == EEG_FAILED
+    # не общий «не откалибровалась», а что случилось: шаг не кончился вовремя
+    assert driver.eeg().reason_text == EEG_LATE.format(limit=round(BLOCKS_TOTAL_S + BLOCKS_GRACE_S))
+
+
+def test_late_step_names_the_bad_eeg_link() -> None:
+    step = station_plan("darts", ("emg", "eeg"))[-1]
+    assert late_reason(step, SignalQuality("bad", 0.5)) == (
+        "Калибровка ЭЭГ прервана: плохая связь с датчиком ЭЭГ: доходит 50 %. Повторите"
+    )
+    assert "восстанавливает связь" in late_reason(step, SignalQuality("recovering"))
 
 
 # --- счёт ---
