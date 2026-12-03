@@ -25,7 +25,8 @@ from .devices.discovery import DiscoveryService
 from .devices.scan import format_devices, scan_devices
 from .discover_session import DiscoverySession, Inbox, start_reader
 from .emulator import EmulatedSource
-from .processing.trace import TRACE_NAME, CsvTraceWriter
+from .processing.trace import TRACE_NAME, CsvTraceWriter, TeeTrace, TraceSink
+from .recording import FileRecorder, SignalRecorder
 from .server import BridgeServer, BridgeThread
 from .source import EEG_METHODS, PROFILES, EegMethod, resolve_signals
 
@@ -36,6 +37,8 @@ EXIT_SERVER = 4  # сервер моста упал: лаунчер запуст
 SERVER_CHECK_S = 0.2
 SCAN_SECONDS = 15.0  # BLE находит датчики не сразу: 10 секунд бывало мало
 SCAN_JSON_MARK = "NEUROTLON_SCAN_JSON="
+DEFAULT_RECORD_LIMIT_MB = 500
+MIN_RECORD_LIMIT_MB = 10
 
 DEFAULT_EEG_METHOD: EegMethod = "alpha"
 
@@ -73,6 +76,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--state-dir",
         type=Path,
         help="каталог для calibration.json (по умолчанию рядом с bridge.toml)",
+    )
+    parser.add_argument(
+        "--record-dir",
+        type=Path,
+        help="отладка: писать сигналы датчиков (BDF/EDF, CSV) в этот каталог; без аргумента "
+        "ничего не пишется",
+    )
+    parser.add_argument(
+        "--record-limit-mb",
+        type=int,
+        default=DEFAULT_RECORD_LIMIT_MB,
+        help="с --record-dir: предел общего размера, МБ (не меньше 10); старые записи удаляются",
     )
     parser.add_argument("--headless", action="store_true", help="без окна")
     parser.add_argument(
@@ -134,7 +149,14 @@ def main(
     except ValueError as exc:
         print(f"Ошибка настроек: {exc}", file=sys.stderr)
         return EXIT_CONFIG
+    if args.record_limit_mb < MIN_RECORD_LIMIT_MB:
+        print(
+            f"Ошибка настроек: --record-limit-mb не меньше {MIN_RECORD_LIMIT_MB}", file=sys.stderr
+        )
+        return EXIT_CONFIG
     if args.emulate:
+        if args.record_dir is not None:
+            logging.getLogger(__name__).info("эмулятор: сигналы датчиков не записываются")
         return _emulate(args, signals)
     return _hardware(args, factory, signals, stdin)
 
@@ -214,7 +236,12 @@ def _own_stdin() -> TextIO | None:
     return os.fdopen(pipe, encoding="utf-8", errors="replace")
 
 
-def _serve_headless(server: BridgeServer, args: argparse.Namespace, stdin: TextIO | None) -> int:
+def _serve_headless(
+    server: BridgeServer,
+    args: argparse.Namespace,
+    stdin: TextIO | None,
+    on_line: Callable[[str], None] | None = None,
+) -> int:
     """Без окна: до Ctrl+C, а с `--stop-on-stdin-eof` ещё и до закрытия stdin. Код выхода."""
     channel = (stdin or _own_stdin()) if args.stop_on_stdin_eof else None
     with contextlib.suppress(KeyboardInterrupt):
@@ -224,21 +251,24 @@ def _serve_headless(server: BridgeServer, args: argparse.Namespace, stdin: TextI
         thread = BridgeThread(server)
         thread.start()
         try:
-            return _wait_for_eof(channel, thread)
+            return _wait_for_eof(channel, thread, on_line)
         finally:
             thread.stop()
     return EXIT_OK
 
 
-def _wait_for_eof(channel: TextIO, server: BridgeThread) -> int:
+def _wait_for_eof(
+    channel: TextIO, server: BridgeThread, on_line: Callable[[str], None] | None = None
+) -> int:
     """Ждать конца канала, присматривая за потоком сервера: без него мост бесполезен."""
     ended = threading.Event()
 
     def read() -> None:
         try:
             with contextlib.suppress(OSError, ValueError):
-                while channel.readline():
-                    pass  # команд по этому каналу нет: важен только его конец
+                while line := channel.readline():
+                    if on_line is not None:  # отметки для записи; команд мосту тут нет
+                        on_line(line)
         finally:
             ended.set()
 
@@ -294,6 +324,7 @@ def _hardware(
     except ConfigError as exc:
         print(f"Ошибка настроек: {exc}", file=sys.stderr)
         return EXIT_CONFIG
+    recorder: SignalRecorder | None = None
     try:
         backend = factory(config.scan_s)
         try:
@@ -303,9 +334,15 @@ def _hardware(
             raise
         state_dir = _state_dir(args)
         store = FileCalibrationStore(state_dir)
-        trace = None
+        recorder = _open_recorder(args)
+        sinks: list[TraceSink] = []
         if config.debug.eeg_trace:
-            trace = CsvTraceWriter(state_dir / TRACE_NAME, config.debug.eeg_trace_max_kb * 1024)
+            sinks.append(
+                CsvTraceWriter(state_dir / TRACE_NAME, config.debug.eeg_trace_max_kb * 1024)
+            )
+        if recorder is not None:
+            sinks.append(recorder)
+        trace = TeeTrace(*sinks) if sinks else None
         source = HardwareSource(
             args.profile,
             config,
@@ -314,8 +351,11 @@ def _hardware(
             store=store,
             eeg_trace=trace,
             signals=signals,
+            recorder=recorder,
         )
     except DeviceError as exc:
+        if recorder is not None:
+            recorder.close()
         print(f"Ошибка: {exc}", file=sys.stderr)
         return EXIT_DEVICES
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
@@ -323,7 +363,8 @@ def _hardware(
     code = EXIT_OK
     try:
         if args.headless:
-            code = _serve_headless(server, args, stdin)
+            on_line = None if recorder is None else recorder.mark
+            code = _serve_headless(server, args, stdin, on_line)
         else:
             from .window import run_window
 
@@ -335,9 +376,26 @@ def _hardware(
                 thread.stop()
     finally:
         started = time.monotonic()
-        source.close()
-        logging.getLogger(__name__).info("датчики отпущены за %.1f с", time.monotonic() - started)
+        try:
+            source.close()
+            logging.getLogger(__name__).info(
+                "датчики отпущены за %.1f с", time.monotonic() - started
+            )
+        finally:
+            if recorder is not None:
+                recorder.close()
     return code
+
+
+def _open_recorder(args: argparse.Namespace) -> SignalRecorder | None:
+    """Запись по `--record-dir`; каталог недоступен - мост работает без неё."""
+    if args.record_dir is None:
+        return None
+    try:
+        return FileRecorder(args.record_dir, limit_bytes=args.record_limit_mb * 1024 * 1024)
+    except OSError:
+        logging.getLogger(__name__).warning("запись сигналов не включилась", exc_info=True)
+        return None
 
 
 if __name__ == "__main__":
