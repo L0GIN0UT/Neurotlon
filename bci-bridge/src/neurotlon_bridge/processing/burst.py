@@ -3,17 +3,22 @@
 Чистый код: без потоков и часов. Время — номер точки (одна точка = один шаг RMS, 20 мс):
 BLE отдаёт отсчёты пачками, и время прихода пачки для момента события не годится.
 
-Условие срабатывания на точке `i`:
+Рывок считается относительно фонового напряжения. Условие срабатывания на точке `i`:
 
-- взведено: в `arm_window_ms` до начала окна роста уровень был ниже `arm_level`;
+- взведено (см. ниже);
 - прирост за `rise_window_ms` (текущий уровень минус минимум окна) не меньше `min_rise`;
 - уровень не ниже `fire_level`;
+- перед окном роста мышца спокойна (в `arm_window_ms` уровень был ниже `arm_level`) либо уровень
+  выше фона не меньше чем на `background_rise`; фон: средний уровень за `background_ms` перед
+  окном роста, но не меньше `arm_level`. Медленное нарастание и колебания удержания столько над
+  своим фоном обычно не набирают;
 - всё это выполнено `confirm_points` точек подряд (одиночный выброс не считается).
 
-После события следующее возможно, когда уровень `release_ms` подряд был ниже `release_level`
-и прошло `min_interval_ms` с прошлого события. Недействительные данные, отсутствие калибровки,
-переподключение и оседание фильтров сбрасывают взвод (`skip`, `reset`): после них нужно снова
-набрать окно спокойного уровня, поэтому старт сразу с высокого уровня события не даёт.
+После события следующее возможно не раньше чем через `min_interval_ms` и только после спада:
+`release_ms` подряд ниже `release_level` или `rearm_ms` подряд ниже пика прошлого рывка не меньше
+чем на `rearm_drop` (мышца может остаться напряжённой). Недействительные данные, отсутствие
+калибровки, переподключение и оседание фильтров сбрасывают историю (`skip`, `reset`): после них
+нужно снова набрать окно уровня.
 
 Сила сокращения (`StrikeHit`): наибольший уровень от подтверждающих точек до `strike_window_ms`
 после срабатывания. Окно отмеряется номерами точек. `skip`, `reset` и `cancel_strike` отменяют
@@ -45,19 +50,24 @@ class BurstConfig:
     release_level: float = 0.15
     release_ms: float = 200.0
     min_interval_ms: float = 400.0
+    rearm_drop: float = 0.2
+    rearm_ms: float = 100.0
+    background_ms: float = 300.0
+    background_rise: float = 0.4
     rise_ref: float = 0.8
     strike_window_ms: float = 300.0
 
     def __post_init__(self) -> None:
         positive = ("arm_window_ms", "rise_window_ms", "release_ms", "rise_ref")
-        for name in (*positive, "strike_window_ms"):
+        for name in (*positive, "rearm_ms", "background_ms", "strike_window_ms"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name}: нужно положительное число")
         if self.min_interval_ms < 0:
             raise ValueError("min_interval_ms: нужно число не меньше нуля")
         if self.confirm_points < 1:
             raise ValueError("confirm_points: нужно целое число не меньше 1")
-        for name in ("arm_level", "min_rise", "fire_level", "release_level"):
+        levels = ("arm_level", "min_rise", "fire_level", "release_level")
+        for name in (*levels, "rearm_drop", "background_rise"):
             if not 0.0 <= getattr(self, name) <= 1.0:
                 raise ValueError(f"{name}: нужно число от 0 до 1")
 
@@ -95,12 +105,17 @@ class BurstDetector:
         self._arm_pts = _points(cfg.arm_window_ms, step_ms)
         self._rise_pts = _points(cfg.rise_window_ms, step_ms)
         self._release_pts = _points(cfg.release_ms, step_ms)
+        self._rearm_pts = _points(cfg.rearm_ms, step_ms)
+        self._background_pts = _points(cfg.background_ms, step_ms)
         self._interval_pts = round(cfg.min_interval_ms / step_ms)
-        self._need = self._arm_pts + self._rise_pts + 1
+        self._need = max(self._arm_pts, self._background_pts) + self._rise_pts + 1
         self._history: deque[float] = deque(maxlen=self._need)
         self._count = 0
         self._last_hit: int | None = None
         self._calm_run = 0
+        self._drop_run = 0
+        self._relaxed = False
+        self._peak = 0.0  # наибольший уровень после прошлого события
         self._ready = True
         self._confirm = 0
         self._confirm_rise = 0.0
@@ -144,7 +159,6 @@ class BurstDetector:
 
     def _drop_arm(self) -> None:
         self._history.clear()
-        self._calm_run = 0
         self._ready = True
         self._confirm = 0
         self.cancel_strike()
@@ -166,11 +180,18 @@ class BurstDetector:
         if self._confirm < self._cfg.confirm_points:
             return None
         self._confirm = 0
-        self._ready = False
-        self._calm_run = 0
-        self._last_hit = index
+        self._start_release(index)
         self._open_window(index)
         return BurstHit(index, min(1.0, max(0.0, self._confirm_rise / self._cfg.rise_ref)))
+
+    def _start_release(self, index: int) -> None:
+        """Событие выдано: следующее только после спада."""
+        self._ready = False
+        self._relaxed = False
+        self._calm_run = 0
+        self._drop_run = 0
+        self._peak = max(list(self._history)[-self._cfg.confirm_points :])
+        self._last_hit = index
 
     def _open_window(self, index: int) -> None:
         if self._window is not None:  # окно длиннее паузы между событиями: прежнее закрываем
@@ -192,22 +213,32 @@ class BurstDetector:
         self._strikes.append(StrikeHit(index, window.burst_index, force))
 
     def _instant_rise(self) -> float | None:
-        """Прирост, если на этой точке взведено и он достаточен, иначе None."""
+        """Прирост, если на этой точке он достаточен и фон перед ним годится, иначе None."""
         history = self._history
         if len(history) < self._need:
-            return None  # окно спокойного уровня ещё не набрано
+            return None  # окно уровня ещё не набрано
         values = list(history)
         window = values[-(self._rise_pts + 1) :]
-        before = values[: len(values) - self._rise_pts]  # arm_pts точек до начала окна роста
-        if max(before) + EPS >= self._cfg.arm_level:
-            return None
         rise = window[-1] - min(window)
-        return rise if rise + EPS >= self._cfg.min_rise else None
+        if rise + EPS < self._cfg.min_rise:
+            return None
+        before = values[: len(values) - self._rise_pts]  # точки до начала роста
+        if max(before[-self._arm_pts :]) + EPS < self._cfg.arm_level:
+            return rise
+        recent = before[-self._background_pts :]
+        background = max(sum(recent) / len(recent), self._cfg.arm_level)
+        return rise if window[-1] + EPS >= background + self._cfg.background_rise else None
 
     def _try_release(self, level: float, index: int) -> None:
-        self._calm_run = self._calm_run + 1 if level + EPS < self._cfg.release_level else 0
+        cfg = self._cfg
+        self._peak = max(self._peak, level)
+        dropped = self._peak - cfg.rearm_drop
+        self._calm_run = self._calm_run + 1 if level + EPS < cfg.release_level else 0
+        self._drop_run = self._drop_run + 1 if level <= dropped + EPS else 0
+        if self._calm_run >= self._release_pts or self._drop_run >= self._rearm_pts:
+            self._relaxed = True  # спад запоминается, даже если пауза между событиями не прошла
         since = index - (self._last_hit if self._last_hit is not None else index)
-        if self._calm_run >= self._release_pts and since >= self._interval_pts:
+        if self._relaxed and since >= self._interval_pts:
             self._ready = True
 
 
