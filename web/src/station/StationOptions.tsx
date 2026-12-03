@@ -7,8 +7,12 @@ import type { SetupFields, StateView } from './types.ts'
 type SetupState = Extract<StateView, { kind: 'setup' }>
 
 const EEG_TASKS = [
+  { value: 'attention', label: t.SETUP.eegTaskAttention },
   { value: 'count', label: t.SETUP.eegTaskCount },
-  { value: 'gaze', label: t.SETUP.eegTaskGaze },
+]
+const ATTENTION_DOTS = [
+  { value: 'moving', label: t.SETUP.attentionDotMoving },
+  { value: 'still', label: t.SETUP.attentionDotStill },
 ]
 
 type OptionProps = {
@@ -65,10 +69,11 @@ export function ReachOption({ state, fields, setFields }: OptionProps) {
   )
 }
 
-/** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
-export function StationOptions({ state, fields, setFields }: OptionProps) {
-  if (state.discipline === 'darts') {
-    return (
+/** Задача калибровки ЭЭГ; у задачи на внимание ещё и вид точки. */
+function EegOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
+  const dot = fields.attention_dot ?? 'moving'
+  return (
+    <>
       <div className="setup-field" data-testid="eeg-task">
         <span className="setup-label" id="setup-eeg-task-label">
           {t.SETUP.eegTask}
@@ -81,8 +86,27 @@ export function StationOptions({ state, fields, setFields }: OptionProps) {
         />
         <span className="setup-hint">{t.SETUP.eegTaskHint[fields.eeg_task] ?? ''}</span>
       </div>
-    )
-  }
+      {fields.eeg_task === 'attention' && (
+        <div className="setup-field" data-testid="attention-dot">
+          <span className="setup-label" id="setup-attention-dot-label">
+            {t.SETUP.attentionDot}
+          </span>
+          <Select
+            labelId="setup-attention-dot-label"
+            value={dot}
+            options={ATTENTION_DOTS}
+            onChange={(attention_dot) => setFields((f) => ({ ...f, attention_dot }))}
+          />
+          <span className="setup-hint">{t.SETUP.attentionDotHint[dot] ?? ''}</span>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
+export function StationOptions({ state, fields, setFields }: OptionProps) {
+  if (state.discipline === 'darts') return <EegOptions fields={fields} setFields={setFields} />
   if (state.discipline !== 'football') return null
   return (
     <div className="setup-field" data-testid="single-sensor">

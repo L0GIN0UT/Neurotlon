@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activeStep } from './calibration.ts'
-import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
+import { calibrating, eegStep, step } from './calibrationFixtures.ts'
 import { StationApp } from './StationApp.tsx'
 import type { StateView } from './types.ts'
 
@@ -22,30 +22,16 @@ class FakeEventSource {
   }
 }
 
-const task = (over: Parameters<typeof step>[0] = {}) =>
-  step({
-    id: 'eeg_focus',
-    title: 'Калибровка ЭЭГ: задача',
-    step: 'focus',
-    signals: ['eeg'],
-    segments_total: 1,
-    ...over,
-  })
-
 const failed = (canSimplify: boolean) =>
   calibrating({
-    steps: [
-      step({ status: 'done' }),
-      baselineStep({ status: 'done' }),
-      task({ status: 'failed', reason_text: 'задача не выше покоя' }),
-    ],
-    current: 'eeg_focus',
+    steps: [step({ status: 'done' }), eegStep({ status: 'failed', reason_text: 'нет разницы между покоем и задачей' })],
+    current: 'eeg',
     can_simplify: canSimplify,
   })
 
 const skipped = () =>
   calibrating({
-    steps: [step({ status: 'done' }), baselineStep({ status: 'done' }), task({ status: 'skipped' })],
+    steps: [step({ status: 'done' }), eegStep({ status: 'skipped' })],
     current: null,
     ready: true,
   })
@@ -90,7 +76,7 @@ describe('simplified EEG scale', () => {
 
   it('has no button until the launcher allows it', async () => {
     await show(failed(false))
-    expect(screen.getByRole('button', { name: 'Повторить задачу' })).toBeTruthy()
+    expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Повторить' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: ALLOW })).toBeNull()
   })
 
@@ -136,22 +122,22 @@ describe('simplified EEG scale', () => {
     expect(sent()).toEqual([])
   })
 
-  it('marks the task as skipped and lets the game start', async () => {
+  it('marks the EEG step as skipped and lets the game start', async () => {
     await show(skipped())
     const cards = [...document.querySelectorAll('.calib-steps li')]
     expect(cards.at(-1)?.querySelector('.step-card-status')?.textContent).toBe('Пропущен')
     expect(document.body.textContent).not.toMatch(/упрощ/i) // экран может видеть участник
-    expect(screen.queryByRole('button', { name: 'ЭЭГ: задача заново' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'ЭЭГ: покой заново' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Перекалибровать ЭЭГ' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Перекалибровать ЭМГ' })).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/мозг/i)
     fireEvent.click(screen.getByRole('button', { name: 'Дальше к игре' }))
     expect(sent()).toEqual([{ action: 'calibration_continue' }])
   })
 
-  it('does not treat the skipped task as the active step', () => {
+  it('does not treat the skipped step as the active one', () => {
     expect(activeStep({ ...skipped(), current: null })?.status).not.toBe('pending')
     const pending = calibrating({
-      steps: [task({ status: 'skipped' }), step({ id: 'emg' })],
+      steps: [eegStep({ status: 'skipped' }), step({ id: 'emg' })],
       current: null,
     })
     expect(activeStep(pending)?.id).toBe('emg')

@@ -21,7 +21,6 @@ body:has(.station) {
   --muted: #9fb0d6;
   --good: #34d399;
   --warn: #f2b705;
-  --task: #b794ff; /* задача на сосредоточение: не путать с покоем */
   --bad: #f0524f;
   --play: #4ade80;
   position: fixed;
@@ -1970,8 +1969,7 @@ body:has(.station) {
   background: color-mix(in srgb, var(--phase) 13%, var(--surface));
 }
 
-.phase-wait,
-.phase-baseline {
+.phase-wait {
   --phase: var(--accent);
 }
 
@@ -1986,14 +1984,6 @@ body:has(.station) {
   line-height: 1.05;
   letter-spacing: 0.02em;
   color: var(--phase, var(--text));
-}
-
-.phase-word-baseline {
-  padding: 0 1.5rem;
-  text-wrap: balance;
-  font-size: 4.2rem;
-  letter-spacing: 0;
-  color: var(--text);
 }
 
 .phase-wait .phase-word {
@@ -2059,14 +2049,6 @@ body:has(.station) {
 
 .segment-current {
   box-shadow: 0 0 0 2px rgb(255 255 255 / 35%);
-}
-
-/* точка взгляда: крупная, цвета дисциплины, без свечения и движения */
-.baseline-dot {
-  width: 10rem;
-  height: 10rem;
-  border-radius: 50%;
-  background: var(--accent);
 }
 
 .calib-connecting {
@@ -2410,19 +2392,6 @@ body:has(.station) {
 
 /* ---------- калибровка по дисциплинам ---------- */
 
-.gaze-target {
-  width: 11rem;
-  height: 11rem;
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.4;
-}
-
-.gaze-target .gaze-bull {
-  fill: var(--text);
-  stroke: none;
-}
-
 .phase-step,
 .countdown-task {
   margin: 0;
@@ -2619,50 +2588,13 @@ body:has(.station) {
   }
 }
 
-/* ---------- номер шага, «что дальше» и задача ЭЭГ ---------- */
+/* ---------- номер шага ---------- */
 
 .step-number {
   margin: 0;
   font-size: 1.9rem;
   font-weight: 800;
   color: var(--muted);
-  text-align: center;
-}
-
-.next-step {
-  margin: 0;
-  padding: 0.7rem 1.8rem;
-  border-radius: 999px;
-  border: 2px solid color-mix(in srgb, var(--task) 60%, transparent);
-  background: color-mix(in srgb, var(--task) 14%, transparent);
-  font-size: 2rem;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.phase-focus {
-  --phase: var(--task);
-  border: 2px solid color-mix(in srgb, var(--phase) 65%, transparent);
-  background: color-mix(in srgb, var(--phase) 15%, var(--surface));
-}
-
-.phase-focus .phase-word {
-  padding: 0 1.5rem;
-  text-wrap: balance;
-  font-size: 4.2rem;
-  letter-spacing: 0;
-  color: var(--text);
-}
-
-.phase-focus .gaze-target {
-  stroke: var(--phase);
-}
-
-.task-title {
-  margin: 0;
-  font-size: 3rem;
-  font-weight: 900;
-  color: var(--task);
   text-align: center;
 }
 
@@ -2685,59 +2617,101 @@ body:has(.station) {
   }
 }
 
-/* ---------- шаги ЭЭГ: неподвижная точка в центре, всё меняющееся в списке этапов ---------- */
+/* ---------- ЭЭГ: объяснение и спокойный экран блоков, всё меняющееся в списке этапов ---------- */
 
-/* три строки с равными краями: точка стоит на одном месте на покое, задаче и отсчёте */
-.phase-gaze {
+.eeg-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 1.6rem;
+  max-width: 66rem;
+  padding: 2.6rem 3.2rem;
+}
+
+.eeg-intro h2 {
+  margin: 0;
+  font-size: 3.2rem;
+}
+
+.eeg-intro p {
+  margin: 0;
+  font-size: 2.3rem;
+  line-height: 1.55;
+}
+
+/* три строки с равными краями: центр точки стоит на одном месте на отсчёте, покое и задаче.
+   Середина вмещает круг движения (радиус 0,15 высоты окна) и саму точку (0,07 высоты) */
+.phase-calm {
+  --phase: var(--accent);
+  --dot: 7vh;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) 11rem minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) calc(30vh + var(--dot)) minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 0;
-  padding: 1.2rem 0;
+  padding: 0.6rem 0;
   transition: none;
 }
 
-.gaze-above,
-.gaze-below {
+.calm-above,
+.calm-below {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.8rem;
+  gap: 0.2rem;
   padding: 0 2rem;
   text-align: center;
 }
 
-.gaze-above {
+.calm-above {
   align-self: end;
-  padding-bottom: 1rem;
 }
 
-.gaze-below {
+.calm-below {
   align-self: start;
-  padding-top: 1rem;
 }
 
-.phase-gaze .task-title {
-  font-size: 2.6rem;
+.calm-word {
+  margin: 0;
+  font-size: 3.2rem;
+  font-weight: 900;
+  line-height: 1.15;
+  text-wrap: balance;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
-.phase-gaze .phase-word {
-  font-size: 3.6rem;
+.calm-number {
+  margin: 0;
+  font-size: 8rem;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
-.gaze-point {
+.calm-area {
   display: grid;
   place-items: center;
 }
 
-.phase-focus .gaze-target {
-  width: 9rem;
-  height: 9rem;
+/* над числом для счёта остаётся мало места: оно заходит в пустую область движения */
+.calm-above:has(.calm-number) {
+  margin-bottom: -9vh;
+}
+
+/* точка: цвета дисциплины, без свечения; кольцо того же размера */
+.calm-dot {
+  box-sizing: border-box;
+  width: var(--dot);
+  height: var(--dot);
+  border: calc(var(--dot) / 2) solid var(--accent);
+  border-radius: 50%;
+}
+
+.calm-dot-ring {
+  border-width: calc(var(--dot) / 6);
 }
 
 /* пока участник смотрит на точку, фон не движется: экран вокруг неподвижен */
-.station:has(.phase-gaze) .glow {
+.station:has(.phase-calm) .glow {
   animation-play-state: paused;
 }
 
@@ -2766,7 +2740,6 @@ body:has(.station) {
   color: var(--muted);
 }
 
-.eeg-timer-digit,
 .eeg-timer .phase-count span {
   font-size: 5.6rem;
   font-weight: 900;
@@ -2776,11 +2749,4 @@ body:has(.station) {
 
 .eeg-timer .phase-count small {
   font-size: 2.2rem;
-}
-
-.eeg-timer .next-step {
-  padding: 0.6rem 1rem;
-  border-radius: 1rem;
-  font-size: 1.4rem;
-  text-align: center;
 }

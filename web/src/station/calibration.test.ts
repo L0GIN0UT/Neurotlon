@@ -29,7 +29,7 @@ import {
   WINDOW_MS,
 } from './calibration.ts'
 import type { Sample } from './calibration.ts'
-import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
+import { eegStep, calibrating, step } from './calibrationFixtures.ts'
 import { commandForKey } from './flow.ts'
 
 const parseFrames = (data: string) => parseBatch(data).frames
@@ -37,18 +37,18 @@ const sample = (t: number, ok = true, r: string | null = null, v = 0.5): Sample 
 
 describe('steps', () => {
   it('shows the step named by current, else the running one, else the first unfinished', () => {
-    const steps = [step({ status: 'done' }), baselineStep({ status: 'running' })]
+    const steps = [step({ status: 'done' }), eegStep({ status: 'running' })]
     expect(activeStep(calibrating({ steps, current: 'emg' }))?.id).toBe('emg')
     expect(activeStep(calibrating({ steps, current: 1 }))?.id).toBe('eeg')
     expect(activeStep(calibrating({ steps, current: null }))?.id).toBe('eeg')
-    const pending = [step({ status: 'done' }), baselineStep()]
+    const pending = [step({ status: 'done' }), eegStep()]
     expect(activeStep(calibrating({ steps: pending, current: null }))?.id).toBe('eeg')
     expect(activeStep(calibrating({ steps: [] }))).toBeNull()
   })
 
   it('names the cards "Калибровка ЭМГ" / "Калибровка ЭЭГ", one EMG step for pong', () => {
     expect(stepTitle(step())).toBe('Калибровка ЭМГ')
-    expect(stepTitle(baselineStep())).toBe('Калибровка ЭЭГ')
+    expect(stepTitle(eegStep())).toBe('Калибровка ЭЭГ')
     expect(stepTitle(step({ signals: ['emg_left', 'emg_right'] }))).toBe('Калибровка ЭМГ')
   })
 
@@ -59,9 +59,9 @@ describe('steps', () => {
 
   it('understands the old ids muscle and brain as aliases of emg and eeg', () => {
     expect(stepKind(step({ id: 'muscle' }))).toBe('emg')
-    expect(stepKind(baselineStep({ id: 'brain' }))).toBe('eeg')
+    expect(stepKind(eegStep({ id: 'brain' }))).toBe('eeg')
     expect(stepTitle(step({ id: 'muscle' }))).toBe('Калибровка ЭМГ')
-    expect(stepTitle(baselineStep({ id: 'brain' }))).toBe('Калибровка ЭЭГ')
+    expect(stepTitle(eegStep({ id: 'brain' }))).toBe('Калибровка ЭЭГ')
     expect(stepKind(step({ id: 'emg-cycle', signals: ['emg_left'] }))).toBe('emg')
     expect(stepKind(step({ id: 'x', signals: [] }))).toBeNull()
     expect(activeStep(calibrating({ steps: [step({ id: 'muscle' })], current: 'muscle' }))?.id).toBe('muscle')
@@ -76,7 +76,7 @@ describe('steps', () => {
   })
 
   it('reads the countdown from the current step, falling back to the top-level field', () => {
-    const steps = [step({ stage: 'countdown', countdown_s: 4 }), baselineStep({ countdown_s: 1 })]
+    const steps = [step({ stage: 'countdown', countdown_s: 4 }), eegStep({ countdown_s: 1 })]
     expect(countdownDigit(calibrating({ steps, current: 'emg' }))).toBe(4)
     expect(countdownDigit(calibrating({ steps, current: 'eeg' }))).toBe(1)
     expect(countdownDigit(calibrating({ steps: [step()], current: 'emg', countdown_s: 3 }))).toBe(3)
@@ -126,13 +126,12 @@ describe('steps', () => {
     expect(phaseWord(step({ phase: null }))).toBe('Приготовьтесь')
   })
 
-  it('counts whole seconds up and falls back to progress for the dot', () => {
+  it('counts whole seconds up and shows nothing without the bridge value', () => {
     expect(secondsLeft(step({ status: 'running', phase_left_s: 3.2 }))).toBe(4)
     expect(secondsLeft(step({ status: 'running', phase_left_s: 0 }))).toBe(0)
     expect(secondsLeft(step({ status: 'pending', phase_left_s: 3 }))).toBeNull()
     expect(secondsLeft(step({ status: 'running' }))).toBeNull()
-    expect(secondsLeft(baselineStep({ status: 'running', progress: 0 }))).toBe(20)
-    expect(secondsLeft(baselineStep({ status: 'running', progress: 0.5 }))).toBe(10)
+    expect(secondsLeft(eegStep({ status: 'running', phase_left_s: 14.2 }))).toBe(15)
   })
 
   it('fills four segments from the overall progress, relax and tense alternating', () => {
@@ -145,7 +144,7 @@ describe('steps', () => {
   })
 
   it('orders the chart tracks: brain, muscle, then left and right', () => {
-    expect(trackSignals([step(), baselineStep()])).toEqual(['eeg', 'emg'])
+    expect(trackSignals([step(), eegStep()])).toEqual(['eeg', 'emg'])
     expect(trackSignals([step({ signals: ['emg_right', 'emg_left'] })])).toEqual(['emg_left', 'emg_right'])
   })
 

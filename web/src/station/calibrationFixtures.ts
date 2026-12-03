@@ -19,8 +19,8 @@ export const step = (over: Partial<CalibrationStepView> = {}): CalibrationStepVi
   ...over,
 })
 
-export const baselineStep = (over: Partial<CalibrationStepView> = {}): CalibrationStepView =>
-  step({ id: 'eeg', title: 'Калибровка ЭЭГ', step: 'baseline', signals: ['eeg'], segments_total: 1, ...over })
+export const eegStep = (over: Partial<CalibrationStepView> = {}): CalibrationStepView =>
+  step({ id: 'eeg', title: 'Калибровка ЭЭГ', step: 'blocks', signals: ['eeg'], segments_total: 4, ...over })
 
 export const calibrating = (over: Partial<CalibratingState> = {}): CalibratingState => ({
   kind: 'calibrating',
@@ -30,8 +30,9 @@ export const calibrating = (over: Partial<CalibratingState> = {}): CalibratingSt
     { signal: 'eeg', title: 'ЭЭГ', status: 'connected', state: 'ok', battery: 84 },
     { signal: 'emg', title: 'ЭМГ', status: 'connected', state: 'ok', battery: 61 },
   ],
-  eeg_task: 'count',
-  steps: [step(), baselineStep()],
+  eeg_task: 'attention',
+  attention_dot: 'moving',
+  steps: [step(), eegStep()],
   current: 'emg',
   ready: false,
   stage: over.stage ?? (over.ready ? 'review' : over.steps?.length === 0 ? 'connecting' : 'running'),
