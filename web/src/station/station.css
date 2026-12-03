@@ -2702,12 +2702,13 @@ body:has(.station) {
   box-sizing: border-box;
   width: var(--dot);
   height: var(--dot);
-  border: calc(var(--dot) / 2) solid var(--accent);
+  border: calc(var(--dot) / 6) solid var(--accent);
   border-radius: 50%;
+  background: var(--accent);
 }
 
 .calm-dot-ring {
-  border-width: calc(var(--dot) / 6);
+  background: transparent;
 }
 
 /* пока участник смотрит на точку, фон не движется: экран вокруг неподвижен */
