@@ -12,6 +12,39 @@ from dataclasses import dataclass
 
 from .base import DeviceError, DeviceInfo, DeviceKind, DeviceNotFoundError, SensorHandlers
 
+BRAINBIT_HZ = 250
+MAINS_HZ = 50.0
+FAKE_OFFSET_V = 0.3
+FAKE_NOISE_V = 6e-6
+# `--discover --fake`: сеть на O1, O2, T3, T4 (RMS, мкВ). Раз в `FAKE_POSE_S` посадка O2 и T4
+# меняется: так на экране настройки видны все состояния.
+FAKE_POSES_UV: tuple[tuple[float, ...], ...] = (
+    (3.0, 300.0, 3.0, 50.0),
+    (3.0, 50.0, 3.0, 3.0),
+    (3.0, 3.0, 3.0, 3.0),
+)
+FAKE_POSE_S = 12.0
+
+
+def brainbit_rows(
+    first: int,
+    count: int,
+    *,
+    mains_uv: Sequence[float] = (3.0, 3.0, 3.0, 3.0),
+    rng: random.Random | None = None,
+) -> list[tuple[float, ...]]:
+    """Отсчёты O1, O2, T3, T4 в вольтах: смещение, шум и сеть; `first` - номер первого."""
+    noise = rng or random.Random(first)
+    rows: list[tuple[float, ...]] = []
+    for i in range(first, first + count):
+        wave = math.sqrt(2) * math.sin(2 * math.pi * MAINS_HZ * i / BRAINBIT_HZ + 0.3)
+        rows.append(
+            tuple(
+                FAKE_OFFSET_V + noise.gauss(0.0, FAKE_NOISE_V) + uv * 1e-6 * wave for uv in mains_uv
+            )
+        )
+    return rows
+
 
 class FakeClock:
     def __init__(self, now: float = 0.0) -> None:
@@ -232,6 +265,7 @@ class _StreamingRawSensor(FakeRawSensor):
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._rng = random.Random(serial)
+        self._sent = 0  # отсчётов отдано: фаза сети непрерывна
 
     def start_signal(self) -> None:
         super().start_signal()
@@ -257,10 +291,11 @@ class _StreamingRawSensor(FakeRawSensor):
             if self.kind == "callibri":
                 rows = [(self._rng.gauss(0.0, amplitude),) for _ in range(rows_per_tick)]
             else:
-                rows = [
-                    tuple(self._rng.gauss(0.0, 20e-6) for _ in range(4))
-                    for _ in range(rows_per_tick)
-                ]
+                pose = int(self._sent / BRAINBIT_HZ / FAKE_POSE_S) % len(FAKE_POSES_UV)
+                rows = brainbit_rows(
+                    self._sent, rows_per_tick, mains_uv=FAKE_POSES_UV[pose], rng=self._rng
+                )
+                self._sent += rows_per_tick
             self.handlers.on_samples(rows)
 
 

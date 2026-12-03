@@ -15,6 +15,7 @@ from collections.abc import Callable, Collection
 import numpy as np
 
 from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
 from .calibration_store import (
     CalibrationRecord,
@@ -30,6 +31,7 @@ from .config import BridgeConfig, required_devices
 from .devices.base import DeviceBackend, DeviceKind
 from .devices.sdk_sensor import SdkSensor
 from .processing.alpha import AlphaEngine
+from .processing.contact import ContactConfig, ContactMonitor
 from .processing.eeg import EegEngine, EegProcessor
 from .processing.emg import EmgProcessor
 from .processing.trace import TraceSink
@@ -355,10 +357,14 @@ class _EegChannel(_Channel):
         clock: Clock,
         processor: EegProcessor,
         sampling_hz: float,
+        contact: ContactConfig,
     ) -> None:
         super().__init__(name, sensor, clock)
         self._proc = processor
         self._sampling_hz = sampling_hz
+        self._contact = ContactMonitor(sampling_hz, contact, clock)
+        self._electrodes = NO_DATA
+        self._recorded: dict[str, Electrode] = {}  # что уже записано в события
 
     def record_to(self, recorder: SignalRecorder) -> None:
         self.recorder = recorder
@@ -387,14 +393,27 @@ class _EegChannel(_Channel):
 
     def _on_reconnect(self) -> None:
         self._proc.abort_calibration("связь с датчиком прервалась")
+        self._contact.reset()
         self._updated = None
 
     def _abort(self, reason: str) -> None:
         self._proc.abort_calibration(reason)
+        self._contact.reset()
 
     def _push(self, data: np.ndarray, now: float) -> None:
         if data.shape[1] == 4:
             self._proc.push(data)
+            self._contact.push(data)
+
+    def _tick(self, now: float) -> None:
+        # оценка посадки только читает сырые отсчёты: ни поток, ни калибровку не трогает
+        self._electrodes = self._contact.read()
+
+    def electrodes(self) -> tuple[Electrode, ...]:
+        if self.sensor.state != "connected":
+            return NO_DATA
+        with self._lock:
+            return self._electrodes
 
     def _reading(self) -> Reading:
         return self._proc.reading()
@@ -442,7 +461,37 @@ class _EegChannel(_Channel):
         if self.recorder is not None:
             self._record_marks(self.recorder)
 
+    def _record_contact(self, recorder: SignalRecorder) -> None:
+        """Событие на каждую смену оценки электрода, с числами этой оценки."""
+        with self._lock:
+            current = self._electrodes
+            metrics = self._contact.metrics() or {}
+        for electrode in current:
+            before = self._recorded.get(electrode.name)
+            if electrode == before or (before is None and electrode.quality == "none"):
+                continue
+            self._recorded[electrode.name] = electrode
+            found = metrics.get(electrode.name)
+            numbers = (
+                {}
+                if found is None or electrode.quality == "none"
+                else {
+                    "offset_v": found.offset_v,
+                    "mains_uv": found.mains_uv,
+                    "band_uv": found.band_uv,
+                }
+            )
+            recorder.event(
+                "electrode_quality",
+                self.name,
+                status=electrode.quality,
+                reason=electrode.reason or "",
+                label=electrode.name,
+                numbers=numbers,
+            )
+
     def _record_marks(self, recorder: SignalRecorder) -> None:
+        self._record_contact(recorder)
         with self._lock:
             marks = self._proc.drain_marks()
         for mark in marks:
@@ -567,6 +616,7 @@ class HardwareSource:
                     clock,
                     EegProcessor(factory, config.eeg.calibration_s),
                     config.eeg.sampling_rate,
+                    config.contact,
                 )
             else:
                 sensor = SdkSensor(
@@ -750,6 +800,10 @@ class HardwareSource:
     def eeg_task(self) -> EegTask | None:
         eeg = self._eeg_channel()
         return None if eeg is None else eeg.eeg_task()
+
+    def electrodes(self) -> tuple[Electrode, ...] | None:
+        eeg = self._eeg_channel()
+        return None if eeg is None else eeg.electrodes()
 
     def _eeg_channel(self) -> _EegChannel | None:
         channel = self._channels.get("eeg")

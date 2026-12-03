@@ -269,8 +269,13 @@ def test_nan_infinity_lines_ignored(env: Env, line: bytes) -> None:
     try:
         assert isinstance(conn.next_message(), protocol.Hello)
         conn.send(line)
-        for _ in range(5):
-            assert isinstance(conn.next_message(), protocol.Sample)
+        samples = 0
+        while samples < 5:
+            msg = conn.next_message()
+            if isinstance(msg, protocol.Electrodes):  # приходит само после `hello`
+                continue
+            assert isinstance(msg, protocol.Sample)
+            samples += 1
         assert env.source.calibration_status("emg") is None
     finally:
         conn.close()

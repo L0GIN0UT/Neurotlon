@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, cast, get_args
 
 from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask
+from neurotlon_contracts.electrodes import Electrode, parse_items, to_items
 
 from .source import (
     BASELINE_MAX_S,
@@ -126,7 +127,16 @@ class Trial:
     reason: str | None = None
 
 
-Message = Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset | Trial
+@dataclass(frozen=True)
+class Electrodes:
+    """Посадка электродов BrainBit (сигнал всегда `eeg`)."""
+
+    items: tuple[Electrode, ...]
+
+
+Message = (
+    Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset | Trial | Electrodes
+)
 
 
 def _clamp(value: float) -> float:
@@ -230,6 +240,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
             if msg.reason is not None:
                 trial["reason"] = msg.reason
             return trial
+        case Electrodes():
+            return {"type": "electrodes", "signal": "eeg", "items": to_items(msg.items)}
 
 
 def encode(msg: Message) -> bytes:
@@ -482,5 +494,8 @@ def _decode(line: bytes | str) -> Message | None:
                 cast(TrialEvent, _enum(data.get("event"), _TRIAL_EVENTS, "event")),
                 reason if isinstance(reason, str) and reason else None,
             )
+        case "electrodes":
+            items = parse_items(data.get("items"))
+            return None if items is None else Electrodes(items)
         case _:
             return None

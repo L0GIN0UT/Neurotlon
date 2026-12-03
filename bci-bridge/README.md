@@ -26,6 +26,7 @@ uv run neurotlon-bridge --profile football --signals emg                  # фу
 - `--record-dir путь` — отладочная запись сигналов в этот каталог (см. ниже); без аргумента ничего не пишется;
 - `--record-limit-mb 500` — предел общего размера записей, не меньше 10;
 - `--headless` — без окна;
+- `--contact good|mixed|bad|none` — с `--emulate`: посадка электродов BrainBit (в окне меняется клавишей `C`);
 - `--stop-on-stdin-eof` — с `--headless`: когда stdin закрыт, остановить сервер, отключить датчики и выйти. Так делает
   лаунчер (у моста свой канал). Если сервер моста упал сам, процесс выходит с кодом `4`, и лаунчер запускает его
   заново. Без аргумента stdin не читается, ручной запуск прежний.
@@ -118,6 +119,31 @@ uv run neurotlon-bridge --scan
   `focus` он принимает только прямым вызовом из `neurotlon-game-check` (по сокету сервер отказывает), пока проверка игр
   не переведена на `blocks`.
 
+## Посадка электродов
+
+Протокол: `shared/bridge-protocol.md`, «Посадка электродов». Расчёт — `processing/contact.py`, один и тот же в `--discover` и в рабочем режиме; пороги — `[contact]` в `bridge.toml` (в `--discover` без файла действуют значения по умолчанию).
+
+Режим сопротивления NeuroSDK (`StartResist`) не используется: он идёт только вместо сигнала, поэтому прервал бы поток и калибровку. Оценка идёт по самому сигналу: окно 2 с, шаг 0,5 с.
+
+| Признак | Неустойчиво | Плохо | `reason` |
+|---|---|---|---|
+| доля отсчётов с модулем от 0,399 В | | от 1 % | `rail` |
+| СКО без линейного дрейфа | | меньше 0,5 мкВ | `flat` |
+| сеть 47–53 Гц, RMS | от 25 мкВ | от 100 мкВ | `mains` |
+| полоса 2–30 Гц, RMS | от 40 мкВ | от 150 мкВ | `noise` |
+| модуль постоянного смещения | от 0,370 В | от 0,390 В | `offset` |
+
+Откуда числа (запись одного стенда, 4,5 минуты; после первых 70 с, пока надевали повязку):
+
+| Канал | сеть, медиана | полоса 2–30 Гц, медиана | смещение, максимум | оценка по времени |
+|---|---|---|---|---|
+| O1 | 4 мкВ | 7 мкВ | 0,34 В | хорошо 100 % |
+| T3 | 3 мкВ | 6 мкВ | 0,33 В | хорошо 100 % |
+| O2 | 161 мкВ | 9 мкВ | 0,395 В | плохо 85 %, неустойчиво 15 % |
+| T4 | 347 мкВ | 7 мкВ | 0,33 В | плохо 100 % |
+
+Пороги проверены на одной записи: после прогонов на других людях и в зале их стоит перепроверить. Лобные электроды (референт и общий) отдельно не измеряются. Изменения оценки пишутся в запись сигналов (`electrode_quality`).
+
 ## Запись сигналов (отладка)
 
 Включается аргументом `--record-dir` (в лаунчере: галочка «Записывать сигналы (для отладки)» на экране настройки). Только настоящие датчики. **Файлы содержат биосигналы участников: после отладки удалите.**
@@ -132,7 +158,7 @@ uv run neurotlon-bridge --scan
 | `emg.csv` | `t_s,emg_V` |
 | `emg_envelope.csv` | `t_s,rms_uv,level`: RMS каждые 20 мс и уровень 0…1 (пусто без калибровки) |
 | `eeg_metrics.csv` | те же колонки, что у `eeg-trace.csv` (метод `alpha`): `phase,s,emg,z,value,valid,reason,label` |
-| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `strike` (`force`), `game_start`, `game_end`, `dropped` |
+| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `electrode_quality` (`label`: электрод, `status`: оценка, `reason`; `offset_v`, `mains_uv`, `band_uv`), `strike` (`force`), `game_start`, `game_end`, `dropped` |
 
 В понге и футболе файлы называются по сигналам: `emg_left`, `emg_right`. `t_s` — секунды от запуска записи, общие для всех файлов. Пауза в данных дольше 2 с начинает следующий файл EDF/BDF (`_002`).
 
@@ -156,6 +182,7 @@ uv run neurotlon-bridge --scan
 - [ ] `--scan` показывает оба датчика с серийными номерами, номера вписаны в `bridge.toml`;
 - [ ] через 5–15 с оба сигнала `на связи`, заряд виден;
 - [ ] Callibri: до калибровки `нет калибровки`; после калибровки (`rest`, затем `contract`, см. клиент) сжатие руки поднимает столбец `emg` до ~1, расслабление возвращает к 0;
+- [ ] BrainBit: посадка электродов на схеме меняется, если приподнять ободок над одним электродом (на экране настройки и перед калибровкой), у хорошо сидящей повязки все четыре «Хорошо»; прикосновение к лобным электродам делает плохими все четыре;
 - [ ] BrainBit: калибровка `blocks` проходит все четыре блока, в журнале строка с итогом; при гримасах или движении головы значение `артефакт`;
 - [ ] выключите Callibri: `нет связи`, включите: возвращается сам, без перезапуска моста.
 
@@ -186,6 +213,7 @@ uv run neurotlon-bridge --scan
 |---|---|---|
 | darts, football | `W` / `S` | ЭЭГ: расслабление больше / меньше (0,5 в секунду) |
 | darts, football | `A` (держать) | артефакт ЭЭГ |
+| darts, football | `C` | следующий набор посадки электродов |
 | darts, football | Пробел (держать) | ЭМГ: сокращение |
 | pong | левый `Shift` или `Q` | левая ЭМГ |
 | pong | правый `Shift` или `P` | правая ЭМГ |

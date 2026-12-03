@@ -19,12 +19,18 @@ from typing import TextIO
 from neurotlon_contracts.discovery import encode_message
 
 from .calibration_store import FileCalibrationStore
-from .config import ConfigError, default_config_path, load_config, required_devices
+from .config import (
+    ConfigError,
+    contact_config,
+    default_config_path,
+    load_config,
+    required_devices,
+)
 from .devices.base import DeviceBackend, DeviceError, ScannerPort
 from .devices.discovery import DiscoveryService
 from .devices.scan import format_devices, scan_devices
 from .discover_session import DiscoverySession, Inbox, start_reader
-from .emulator import EmulatedSource
+from .emulator import CONTACT_PRESETS, EmulatedSource
 from .processing.trace import TRACE_NAME, CsvTraceWriter, TeeTrace, TraceSink
 from .recording import FileRecorder, SignalRecorder
 from .server import BridgeServer, BridgeThread
@@ -103,6 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="с --emulate: сигналы подаются сами по сценарию, клавиши не нужны",
     )
+    parser.add_argument(
+        "--contact",
+        choices=sorted(CONTACT_PRESETS),
+        default="good",
+        help="с --emulate: посадка электродов BrainBit; в окне эмулятора меняется клавишей C",
+    )
     return parser
 
 
@@ -141,7 +153,7 @@ def main(
     factory = backend_factory or default_backend_factory
     if args.discover:
         make = scanner_factory or (fake_scanner_factory if args.fake else default_scanner_factory)
-        return _discover(make, stdin or sys.stdin, stdout or sys.stdout)
+        return _discover(args, make, stdin or sys.stdin, stdout or sys.stdout)
     if args.scan:
         return _scan(args, factory)
     try:
@@ -197,7 +209,9 @@ def _scan(args: argparse.Namespace, factory: BackendFactory) -> int:
     return EXIT_OK
 
 
-def _discover(make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO) -> int:
+def _discover(
+    args: argparse.Namespace, make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO
+) -> int:
     """Долгоживущий поиск для экрана настройки (`shared/sensor-discovery.md`)."""
     if hasattr(stdout, "reconfigure"):
         stdout.reconfigure(encoding="utf-8")  # русские сообщения не должны ломаться
@@ -209,7 +223,7 @@ def _discover(make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO) -> in
             stdout.flush()
 
     try:
-        service = DiscoveryService(make_scanner())
+        service = DiscoveryService(make_scanner(), contact=contact_config(args.config))
     except DeviceError as exc:
         write(encode_message({"type": "error", "message": str(exc)}))
         print(f"Ошибка: {exc}", file=sys.stderr)
@@ -283,7 +297,7 @@ def _wait_for_eof(
 
 
 def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
-    source = EmulatedSource(args.profile, time.monotonic, signals=signals)
+    source = EmulatedSource(args.profile, time.monotonic, signals=signals, contact=args.contact)
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
     if args.auto:
         from .scripted import ScriptedInput

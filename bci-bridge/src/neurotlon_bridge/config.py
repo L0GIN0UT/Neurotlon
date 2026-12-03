@@ -17,6 +17,7 @@ from neurotlon_contracts.sensor_devices import DeviceRef, DevicesFormatError, pa
 from .calibration_store import DEFAULT_TTL_H
 from .processing.alpha import AlphaConfig
 from .processing.burst import BurstConfig
+from .processing.contact import ContactConfig
 from .processing.eeg import EegConfig
 from .processing.eeg_blocks import EegBlocksConfig, check_sampling_rate
 from .processing.eeg_scale import EegScaleConfig
@@ -84,6 +85,7 @@ class BridgeConfig:
     eeg_scale: EegScaleConfig = field(default_factory=EegScaleConfig)
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
+    contact: ContactConfig = field(default_factory=ContactConfig)
 
 
 def default_config_path() -> Path | None:
@@ -116,7 +118,7 @@ def load_config(path: Path | None) -> BridgeConfig:
 
 def parse_config(data: dict[str, Any]) -> BridgeConfig:
     sections = {"devices", "emg", "eeg", "burst", "alpha", "eeg_blocks", "eeg_scale"}
-    unknown = set(data) - sections - {"calibration", "debug"}
+    unknown = set(data) - sections - {"calibration", "contact", "debug"}
     if unknown:
         raise ConfigError(f"неизвестные разделы: {', '.join(sorted(unknown))}")
     devices_raw = dict(data.get("devices", {}))
@@ -138,9 +140,22 @@ def parse_config(data: dict[str, Any]) -> BridgeConfig:
         eeg_scale=_section(EegScaleConfig, data.get("eeg_scale", {}), "eeg_scale"),
         calibration=_section(CalibrationConfig, data.get("calibration", {}), "calibration"),
         debug=_debug_section(data.get("debug", {})),
+        contact=_section(ContactConfig, data.get("contact", {}), "contact"),
     )
     _check_eeg(config)
     return config
+
+
+def contact_config(path: Path | None) -> ContactConfig:
+    """Пороги `[contact]` для поиска датчиков: ему не нужны назначенные датчики, а без файла
+    или с неверным файлом действуют значения по умолчанию."""
+    if path is None and default_config_path() is None:
+        return ContactConfig()
+    try:
+        return load_config(path).contact
+    except ConfigError as exc:
+        log.warning("пороги посадки электродов по умолчанию: %s", exc)
+        return ContactConfig()
 
 
 def _current_alpha(raw: dict[str, Any]) -> dict[str, Any]:

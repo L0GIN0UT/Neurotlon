@@ -9,6 +9,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from neurotlon_contracts.electrodes import Electrode
+
 from . import protocol
 from .source import (
     BLOCKS_UNSUPPORTED_REASON,
@@ -57,6 +59,7 @@ class _Tracking:
     calibration_sent_at: dict[str, float] = field(default_factory=dict)
     burst_seq: dict[str, int] = field(default_factory=dict)
     strike_seq: dict[str, dict[int, int]] = field(default_factory=dict)  # BurstEvent.key -> seq
+    electrodes: tuple[Electrode, ...] | None = None
 
 
 def _default_step(signal: str) -> CalibrationStep:
@@ -315,6 +318,7 @@ class BridgeServer:
             out.extend(self._contraction_messages(tracking))
             out.extend(self._sensor_messages(tracking))
             out.extend(self._calibration_messages(tracking, now))
+            out.extend(self._electrode_messages(tracking))
             await self._write(writer, b"".join(out))
             next_t += period
             now = self._clock()
@@ -358,6 +362,14 @@ class BridgeServer:
                 tracking.batteries[name] = battery
                 out.append(protocol.encode(protocol.Sensor(name, state, battery)))
         return out
+
+    def _electrode_messages(self, tracking: _Tracking) -> list[bytes]:
+        """Первое после `hello`, дальше только изменения."""
+        found = self._source.electrodes()
+        if found is None or found == tracking.electrodes:
+            return []
+        tracking.electrodes = found
+        return [protocol.encode(protocol.Electrodes(found))]
 
     def _calibration_messages(self, tracking: _Tracking, now: float) -> list[bytes]:
         out: list[bytes] = []
