@@ -369,12 +369,14 @@ def test_link_runs_calibration_against_the_real_bridge(real_bridge: BridgeServer
         deadline = time.monotonic() + TIMEOUT_S
         while not run.view(connection.view()).ready and time.monotonic() < deadline:
             now += 0.05
+            if run.view(connection.view()).stage == "intro":
+                run.begin(connection.view(), now)
             for command in run.update(connection.view(), now):
                 if isinstance(command, Reset):
                     connection.reset()
                 else:
                     assert isinstance(command, Calibrate)
-                    connection.calibrate(command.signal, command.step)
+                    connection.calibrate(command.signal, command.step, command.task)
             time.sleep(0.01)
         assert run.view(connection.view()).ready
         assert connection.view().calibrated == frozenset({"emg", "eeg"})

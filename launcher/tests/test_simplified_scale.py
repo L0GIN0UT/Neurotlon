@@ -1,4 +1,4 @@
-"""Упрощённая шкала ЭЭГ: разрешается волонтёром после двух неудач задачи `focus`."""
+"""Запасная шкала ЭЭГ: разрешается волонтёром после двух неудач калибровки блоками."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from neurotlon_launcher.calibration import (
+    BLOCKS_GRACE_S,
+    BLOCKS_TOTAL_S,
     COUNTDOWN_S,
-    EEG_GRACE_S,
-    FOCUS_DURATION_S,
     SENSOR_WAIT_S,
 )
 from neurotlon_launcher.game import Aborted, Finished, GameEntry
@@ -38,46 +38,44 @@ from neurotlon_launcher.web_bridge import Station
 
 from .test_machine_calibration import DARTS_STATES, Rig
 
-FEATURES = ("calibration_state", "eeg_focus")
+FEATURES = ("calibration_state", "eeg_blocks")
 DARTS_DONE = Finished((GameEntry("NT07", "completed", 4),))
-REASON = "задача не выше покоя"
+REASON = "нет разницы между покоем и задачей"
 
 
-def go_live(rig: Rig, calibrated: tuple[str, ...] = ()) -> None:
-    rig.link.go_live(DARTS_STATES, calibrated=calibrated, eeg_method="alpha", features=FEATURES)
+def go_live(rig: Rig, calibrated: tuple[str, ...] = (), focused: tuple[str, ...] = ()) -> None:
+    rig.link.go_live(
+        DARTS_STATES, calibrated=calibrated, eeg_method="alpha", features=FEATURES, focused=focused
+    )
 
 
-def to_focus(rig: Rig) -> None:
-    """ЭМГ и покой пройдены, задача ушла в мост."""
+def to_eeg(rig: Rig) -> None:
+    """ЭМГ пройдена, «Начать» нажато, блоки ушли в мост."""
     rig.to_calibrating()
     go_live(rig)
     rig.tick()
     rig.tick(COUNTDOWN_S)
     rig.link.finish("emg", "cycle")
     rig.tick(1)
-    rig.tick(COUNTDOWN_S)
-    rig.link.finish("eeg", "baseline")
-    rig.tick(1)
-    rig.tick(COUNTDOWN_S)
-    assert rig.link.calls[-1] == ("calibrate", "eeg", "focus")
+    rig.machine.calibration_begin()
+    assert rig.link.calls[-1] == ("calibrate", "eeg", "blocks")
 
 
-def fail_focus(rig: Rig) -> None:
-    rig.link.running("eeg", "focus", 0.9)
-    rig.link.fail("eeg", "focus", REASON)
+def fail_blocks(rig: Rig, *, fallback: bool = True) -> None:
+    rig.link.running("eeg", "blocks", 0.9, segment=4, phase="task")
+    rig.link.fail_blocks(REASON, fallback=fallback)
     rig.tick(1)
 
 
-def retry_focus(rig: Rig) -> None:
-    rig.machine.calibration_retry("eeg_focus")
-    rig.tick(COUNTDOWN_S)
+def retry_eeg(rig: Rig) -> None:
+    rig.machine.calibration_retry("eeg")
 
 
 def fail_twice(rig: Rig) -> None:
-    to_focus(rig)
-    fail_focus(rig)
-    retry_focus(rig)
-    fail_focus(rig)
+    to_eeg(rig)
+    fail_blocks(rig)
+    retry_eeg(rig)
+    fail_blocks(rig)
 
 
 def step_status(rig: Rig, step_id: str) -> str:
@@ -105,25 +103,34 @@ def play(rig: Rig) -> dict[str, object]:
 
 def test_one_failure_is_not_enough() -> None:
     rig = Rig("darts")
-    to_focus(rig)
-    fail_focus(rig)
+    to_eeg(rig)
+    fail_blocks(rig)
     assert not can_simplify(rig)
     rig.machine.calibration_simplified()
-    assert step_status(rig, "eeg_focus") == "failed"
+    assert step_status(rig, "eeg") == "failed"
 
 
-def test_two_failures_offer_the_simplified_scale_and_the_result_is_marked() -> None:
+def test_not_offered_without_a_spare_scale() -> None:
+    rig = Rig("darts")
+    to_eeg(rig)
+    fail_blocks(rig, fallback=False)
+    retry_eeg(rig)
+    fail_blocks(rig, fallback=False)
+    assert not can_simplify(rig)
+
+
+def test_two_failures_offer_the_spare_scale_and_the_result_is_marked() -> None:
     rig = Rig("darts", DARTS_DONE)
     fail_twice(rig)
     assert can_simplify(rig)
     calls = list(rig.link.calls)
     rig.machine.calibration_simplified()
-    assert step_status(rig, "eeg_focus") == "skipped"
+    assert step_status(rig, "eeg") == "skipped"
     screen = rig.machine.calibration_screen()
     assert screen is not None and screen.run.ready and screen.run.stage == "review"
     assert not can_simplify(rig)
     rig.tick(COUNTDOWN_S * 2)
-    assert rig.link.calls == calls  # ни `focus`, ни `reset`
+    assert rig.link.calls == calls  # ни блоков, ни `reset`
     assert play(rig) == {
         "participant_code": "NT07",
         "outcome": "completed",
@@ -133,119 +140,96 @@ def test_two_failures_offer_the_simplified_scale_and_the_result_is_marked() -> N
     assert "alpha" not in str(rig.runner.requests[0])  # игра ничего не знает
 
 
-def test_session_with_a_passed_task_has_no_mark() -> None:
+def test_session_with_passed_blocks_has_no_mark() -> None:
     rig = Rig("darts", DARTS_DONE)
-    to_focus(rig)
-    fail_focus(rig)
-    retry_focus(rig)
-    rig.link.finish("eeg", "focus")
+    to_eeg(rig)
+    fail_blocks(rig)
+    retry_eeg(rig)
+    rig.link.finish("eeg", "blocks")
     rig.tick(1)
     assert "eeg_scale" not in play(rig)
 
 
-def test_failures_other_than_the_task_do_not_count() -> None:
+def test_failures_other_than_the_blocks_do_not_count() -> None:
     rig = Rig("darts")
-    to_focus(rig)
+    to_eeg(rig)
     rig.tick(10)  # мост не прислал ничего: «нет данных»
-    assert step_status(rig, "eeg_focus") == "failed"
-    retry_focus(rig)
-    rig.link.running("eeg", "focus", 0.5)
-    rig.tick(FOCUS_DURATION_S + EEG_GRACE_S + 1)  # мост не уложился в окно
-    assert step_status(rig, "eeg_focus") == "failed"
-    retry_focus(rig)
+    assert step_status(rig, "eeg") == "failed"
+    retry_eeg(rig)
+    rig.link.running("eeg", "blocks", 0.5)
+    rig.tick(BLOCKS_TOTAL_S + BLOCKS_GRACE_S + 1)  # мост не уложился в расписание
+    assert step_status(rig, "eeg") == "failed"
+    retry_eeg(rig)
     rig.link.drop()  # обрыв связи
     rig.tick()
     go_live(rig, calibrated=("emg", "eeg"))
     rig.tick()
-    assert step_status(rig, "eeg_focus") == "failed"
+    assert step_status(rig, "eeg") == "failed"
     assert not can_simplify(rig)
 
 
 def test_failure_after_a_lost_sensor_does_not_count() -> None:
     rig = Rig("darts")
-    to_focus(rig)
-    fail_focus(rig)
-    retry_focus(rig)
+    to_eeg(rig)
+    fail_blocks(rig)
+    retry_eeg(rig)
     rig.link.states["eeg"] = "disconnected"
     rig.tick(1)
     rig.link.states["eeg"] = "connected"
-    fail_focus(rig)  # «связь с датчиком прервалась»
+    fail_blocks(rig)  # «связь с датчиком прервалась»
     assert not can_simplify(rig)
 
 
-@pytest.mark.parametrize("reason", ["сначала baseline", "внутренняя ошибка"])
+@pytest.mark.parametrize("reason", ["метод не умеет blocks", "внутренняя ошибка"])
 def test_refusal_without_running_does_not_count(reason: str) -> None:
     rig = Rig("darts")
-    to_focus(rig)
-    fail_focus(rig)
-    retry_focus(rig)
-    rig.link.fail("eeg", "focus", reason)  # мост отказал сразу: задача не шла
+    to_eeg(rig)
+    fail_blocks(rig)
+    retry_eeg(rig)
+    rig.link.fail("eeg", "blocks", reason)  # мост отказал сразу: блоки не шли
     rig.tick(1)
-    assert step_status(rig, "eeg_focus") == "failed"
+    assert step_status(rig, "eeg") == "failed"
     assert not can_simplify(rig)
 
 
 def test_not_offered_while_the_bridge_holds_a_task_scale() -> None:
     rig = Rig("darts")
     fail_twice(rig)
-    retry_focus(rig)
-    rig.link.finish("eeg", "focus")
+    retry_eeg(rig)
+    rig.link.finish("eeg", "blocks")
     rig.tick(1)
     rig.link.states["eeg"] = "disconnected"
-    rig.machine.calibration_retry("eeg_focus")
+    rig.machine.calibration_retry("eeg")
     rig.tick()
     rig.tick(SENSOR_WAIT_S)  # повтор не дошёл до моста: прежняя шкала задачи цела
-    assert step_status(rig, "eeg_focus") == "failed"
+    assert step_status(rig, "eeg") == "failed"
     assert "eeg" in rig.link.focused
     assert not can_simplify(rig)
     rig.machine.calibration_simplified()
-    assert step_status(rig, "eeg_focus") == "failed"
+    assert step_status(rig, "eeg") == "failed"
 
 
-def test_button_stays_after_a_later_failure_without_data() -> None:
+def test_button_goes_away_when_a_later_attempt_erased_the_spare_scale() -> None:
     rig = Rig("darts")
     fail_twice(rig)
-    retry_focus(rig)
-    assert not can_simplify(rig)  # задача идёт
-    rig.tick(10)
-    assert can_simplify(rig)
+    retry_eeg(rig)
+    assert not can_simplify(rig)  # блоки идут
+    rig.tick(10)  # мост молчит: прежняя шкала стёрта новым шагом
+    assert not can_simplify(rig)
 
 
-def test_bridge_restart_does_not_bring_the_task_back() -> None:
-    rig = Rig("darts")
-    fail_twice(rig)
-    rig.machine.calibration_simplified()
-    rig.link.drop()
-    rig.tick()
-    go_live(rig)  # мост потерял всё: ЭМГ и покой проходят заново, задача нет
-    rig.tick()
-    rig.tick(COUNTDOWN_S)
-    rig.link.finish("emg", "cycle")
-    rig.tick(1)
-    rig.tick(COUNTDOWN_S)
-    assert rig.link.calls[-1] == ("calibrate", "eeg", "baseline")
-    rig.link.finish("eeg", "baseline")
-    rig.tick(1)
-    rig.tick(COUNTDOWN_S * 2)
-    assert rig.link.calls[-1] == ("calibrate", "eeg", "baseline")
-    assert step_status(rig, "eeg_focus") == "skipped"
-
-
-def test_redoing_rest_or_everything_keeps_the_task_skipped() -> None:
+def test_skipped_eeg_cannot_be_retried_and_restart_runs_it_again() -> None:
     rig = Rig("darts")
     fail_twice(rig)
     rig.machine.calibration_simplified()
-    rig.machine.calibration_retry("eeg")
-    rig.tick(COUNTDOWN_S)
-    assert rig.link.calls[-1] == ("calibrate", "eeg", "baseline")
-    assert step_status(rig, "eeg_focus") == "skipped"
-    rig.machine.calibration_retry("eeg_focus")
-    assert step_status(rig, "eeg_focus") == "skipped"
-    rig.machine.calibration_restart()
-    assert step_status(rig, "eeg_focus") == "skipped"
+    calls = list(rig.link.calls)
+    retry_eeg(rig)
+    assert step_status(rig, "eeg") == "skipped" and rig.link.calls == calls
+    rig.machine.calibration_restart()  # всё стёрто: запасной шкалы у моста больше нет
+    assert step_status(rig, "eeg") == "pending"
 
 
-def test_rest_and_muscle_cannot_be_skipped() -> None:
+def test_muscle_cannot_be_skipped() -> None:
     rig = Rig("darts")
     fail_twice(rig)
     rig.machine.calibration_simplified()
@@ -267,25 +251,25 @@ def test_retry_of_the_same_session_keeps_the_flag() -> None:
     rig.tick()
     go_live(rig, calibrated=("emg", "eeg"))
     rig.tick()
-    assert step_status(rig, "eeg_focus") == "skipped"
+    assert step_status(rig, "eeg") == "skipped"
     assert play(rig)["eeg_scale"] == "alpha"
 
 
 def test_retry_of_the_same_session_keeps_the_failure_count() -> None:
     rig = Rig("darts", Aborted("игра упала"))
-    to_focus(rig)
-    fail_focus(rig)
-    retry_focus(rig)
-    rig.link.finish("eeg", "focus")
+    to_eeg(rig)
+    fail_blocks(rig)
+    retry_eeg(rig)
+    rig.link.finish("eeg", "blocks")
     rig.tick(1)
     rig.machine.calibration_continue()
     rig.tick()
     rig.machine.retry()
     rig.tick()
-    go_live(rig, calibrated=("emg", "eeg"))
+    go_live(rig, calibrated=("emg",))
     rig.tick()
-    rig.tick(COUNTDOWN_S)
-    fail_focus(rig)
+    rig.machine.calibration_begin()
+    fail_blocks(rig)
     assert can_simplify(rig)
 
 
@@ -296,11 +280,11 @@ def test_next_session_starts_from_scratch() -> None:
     play(rig)
     rig.tick(60)
     assert isinstance(rig.state, Idle)
-    to_focus(rig)
-    fail_focus(rig)
+    to_eeg(rig)
+    fail_blocks(rig)
     assert not can_simplify(rig)
-    retry_focus(rig)
-    rig.link.finish("eeg", "focus")
+    retry_eeg(rig)
+    rig.link.finish("eeg", "blocks")
     rig.tick(1)
     assert "eeg_scale" not in play(rig)
 
@@ -315,7 +299,7 @@ def test_back_starts_a_new_session_without_the_flag() -> None:
     rig.tick()
     go_live(rig)
     rig.tick()
-    assert step_status(rig, "eeg_focus") == "pending"
+    assert step_status(rig, "eeg") == "pending"
 
 
 def test_log_names_no_participant(caplog: pytest.LogCaptureFixture) -> None:
@@ -323,7 +307,7 @@ def test_log_names_no_participant(caplog: pytest.LogCaptureFixture) -> None:
     fail_twice(rig)
     with caplog.at_level(logging.INFO, logger="neurotlon_launcher.machine"):
         rig.machine.calibration_simplified()
-    assert "simplified EEG scale" in caplog.text
+    assert "fallback EEG scale" in caplog.text
     assert "NT07" not in caplog.text
 
 
@@ -380,4 +364,4 @@ def test_command_is_whitelisted() -> None:
     fail_twice(rig)
     station = Station(rig.machine, lambda: StationStatus(0, 0, True, ()))
     assert station.command("calibration_simplified", None)
-    assert step_status(rig, "eeg_focus") == "skipped"
+    assert step_status(rig, "eeg") == "skipped"

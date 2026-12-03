@@ -60,7 +60,7 @@ def apply(run: CalibrationRun, link: FakeLink, now: float) -> list[Any]:
         ok = (
             link.reset()
             if isinstance(command, Reset)
-            else link.calibrate(command.signal, command.step)
+            else link.calibrate(command.signal, command.step, command.task)
         )
         if not ok:
             run.command_failed(command)

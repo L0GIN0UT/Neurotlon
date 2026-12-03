@@ -35,8 +35,9 @@ MAX_LINE_BYTES = 64 * 1024
 CLOSE_TIMEOUT_S = 3.0
 FEATURE_CALIBRATION_STATE = "calibration_state"
 # Шаги, после которых у сигнала готова шкала (`rest` без `contract` её не даёт).
-FINAL_STEPS = frozenset({"cycle", "contract", "baseline"})
-STEP_FOCUS = "focus"  # вторая фаза ЭЭГ: дополняет `baseline` и не стирает его
+FINAL_STEPS = frozenset({"cycle", "contract"})
+STEP_BLOCKS = "blocks"  # калибровка ЭЭГ блоками
+FEATURE_EEG_BLOCKS = "eeg_blocks"
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ class StepProgress:
     phase: str | None = None
     phase_left_s: float | None = None
     ran: bool = False  # в этой попытке мост присылал `running`: шаг действительно шёл
+    prep_left_s: float | None = None  # `blocks`: отсчёт перед блоком
+    fallback: bool = False  # `blocks` не прошёл, но мост построил запасную шкалу
 
 
 @dataclass(frozen=True)
@@ -105,7 +108,7 @@ class LinkView:
     calibrated: frozenset[str] = frozenset()
     progress: Mapping[str, StepProgress] = field(default_factory=dict)
     generation: int = 0  # растёт с каждым новым `hello` (мост перезапускался или переподключились)
-    focused: frozenset[str] = frozenset()  # сигналы со шкалой по двум фазам (`focus` пройден)
+    focused: frozenset[str] = frozenset()  # сигналы ЭЭГ со шкалой с пройденной задачей
 
     @property
     def emulated(self) -> bool:
@@ -125,8 +128,8 @@ class SignalBatch:
 class BridgeLink(Protocol):
     def view(self) -> LinkView: ...
 
-    def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
-        """Запустить шаг; сигнал сразу перестаёт считаться откалиброванным."""
+    def calibrate(self, signal: str, step: str, task: str | None = None) -> bool:
+        """Запустить шаг (`task` у `blocks`); сигнал сразу не считается откалиброванным."""
         ...
 
     def reset(self) -> bool:
@@ -189,6 +192,8 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
         None if segment is None else int(segment),
         phase if isinstance(phase, str) else None,
         _number(data.get("phase_left_s")),
+        prep_left_s=_number(data.get("prep_left_s")),
+        fallback=data.get("fallback") is True,
     )
 
 
@@ -272,10 +277,9 @@ class SocketBridgeLink:
 
     # --- команды ---
 
-    def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
+    def calibrate(self, signal: str, step: str, task: str | None = None) -> bool:
         with self._lock:
-            if step != STEP_FOCUS:  # новый шаг стирает прежнюю шкалу; `focus` оставляет `baseline`
-                self._calibrated.discard(signal)
+            self._calibrated.discard(signal)  # новый шаг стирает прежнюю шкалу
             self._focused.discard(signal)
             self._progress.pop(signal, None)
             # сила прежней шкалы больше ничего не значит
@@ -283,8 +287,8 @@ class SocketBridgeLink:
             self._strikes.clear()
             self._strikes.extend(kept)
         message: dict[str, Any] = {"type": "calibrate", "signal": signal, "step": step}
-        if duration_s is not None:
-            message["duration_s"] = duration_s
+        if task is not None:
+            message["task"] = task
         return self._send(message)
 
     def reset(self) -> bool:
@@ -419,15 +423,15 @@ class SocketBridgeLink:
 
     def _apply_progress(self, signal: str, progress: StepProgress) -> None:
         self._progress[signal] = follow_progress(self._progress.get(signal), progress)
-        if progress.step == STEP_FOCUS:  # неудача `focus` не стирает результат `baseline`
-            if progress.status == "done":
-                self._focused.add(signal)
-                self._calibrated.add(signal)
-            else:
-                self._focused.discard(signal)
-            return
+        done = progress.status == "done"
         self._focused.discard(signal)
-        if progress.status == "done" and progress.step in FINAL_STEPS:
+        if progress.step == STEP_BLOCKS:
+            if done:
+                self._focused.add(signal)
+            ready = done or (progress.status == "failed" and progress.fallback)
+        else:
+            ready = done and progress.step in FINAL_STEPS
+        if ready:
             self._calibrated.add(signal)
         else:
             self._calibrated.discard(signal)

@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
 
+from neurotlon_contracts.eeg_blocks import EegTask
+
 from . import texts
 from .api import (
     ApiProblem,
@@ -36,13 +38,13 @@ from .calibration import (
     CalibrationRun,
     CalibrationView,
     Command,
-    FocusRecord,
+    EegRecord,
     sensor_titles,
     station_plan,
 )
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
-from .config import DEFAULT_EEG_TASK
+from .config import DEFAULT_ATTENTION_DOT, DEFAULT_EEG_TASK
 from .disciplines import (
     DEFAULT_DURATION_S,
     DEFAULT_REACH_FORCE,
@@ -60,6 +62,7 @@ from .game import (
     GameRunner,
     Player,
 )
+from .game_marks import dot_mark
 from .outbox import ActiveSession, ResultQueue
 
 log = logging.getLogger(__name__)
@@ -248,8 +251,10 @@ class StationMachine:
         executor: Executor | None = None,
         bridge_link: BridgeLinkFactory | None = None,
         single_sensor: bool = False,
-        eeg_task: str = DEFAULT_EEG_TASK,
+        eeg_task: EegTask = DEFAULT_EEG_TASK,
+        attention_dot: str = DEFAULT_ATTENTION_DOT,
         reach_force: float = DEFAULT_REACH_FORCE,
+        mark: Callable[[str], None] | None = None,
     ) -> None:
         self.discipline = discipline
         self.state: State = Idle()
@@ -263,7 +268,9 @@ class StationMachine:
         self._fallback_duration_s = fallback_duration_s or DEFAULT_DURATION_S[discipline]
         # режим одного датчика футбола: только настройка стенда
         self._single_sensor = discipline == "football" and single_sensor
-        self.eeg_task = eeg_task
+        self.eeg_task: EegTask = eeg_task
+        self.attention_dot = attention_dot
+        self._mark = mark  # отметка для записи сигналов в мосте
         self.reach_force = reach_force  # порог долёта: игре в `rules`, окну в проверку рывка
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(
@@ -274,9 +281,9 @@ class StationMachine:
         self._link_factory = bridge_link
         self._link: BridgeLink | None = None
         self._run: CalibrationRun | None = None
-        # задача ЭЭГ текущей сессии: счётчик неудач и разрешение упрощённой шкалы
-        self._focus_session: uuid.UUID | None = None
-        self._focus = FocusRecord()
+        # шаг ЭЭГ текущей сессии: попытки, неудачи и разрешение запасной шкалы
+        self._eeg_session: uuid.UUID | None = None
+        self._eeg = EegRecord()
         self._link_epoch = 0  # номер связи: поток значений начинается заново на новой
 
     @property
@@ -417,7 +424,7 @@ class StationMachine:
             Candidate(code, Eligibility(code, name, None, ())) for code, name in active.players
         )
         if active.eeg_scale == EEG_SCALE_SIMPLIFIED:
-            self._focus_session, self._focus = sid, FocusRecord(SIMPLIFY_AFTER, simplified=True)
+            self._eeg_session, self._eeg = sid, EegRecord(SIMPLIFY_AFTER, simplified=True)
         if isinstance(outcome, Finished):
             self._finish(sid, outcome, self._clock())
         else:
@@ -584,15 +591,15 @@ class StationMachine:
 
     # --- калибровка ---
 
-    def _focus_for(self, session_id: uuid.UUID) -> FocusRecord:
+    def _eeg_for(self, session_id: uuid.UUID) -> EegRecord:
         """Повторный заход в ту же сессию помнит неудачи и разрешение, новая начинает заново."""
-        if session_id != self._focus_session:
-            self._focus_session, self._focus = session_id, FocusRecord()
-        return self._focus
+        if session_id != self._eeg_session:
+            self._eeg_session, self._eeg = session_id, EegRecord()
+        return self._eeg
 
     def _eeg_scale(self, session_id: uuid.UUID) -> str | None:
-        """Пометка результата: игра шла по упрощённой шкале (только дартс)."""
-        simplified = session_id == self._focus_session and self._focus.simplified
+        """Пометка результата: игра шла по запасной шкале (только дартс)."""
+        simplified = session_id == self._eeg_session and self._eeg.simplified
         return EEG_SCALE_SIMPLIFIED if simplified and self.discipline == "darts" else None
 
     def _open_link(self, state: Calibrating) -> None:
@@ -602,7 +609,8 @@ class StationMachine:
             station_plan(self.discipline, state.signals),
             fresh=state.fresh,
             titles=sensor_titles(self.discipline),
-            focus=self._focus_for(state.session_id),
+            eeg_task=self.eeg_task,
+            record=self._eeg_for(state.session_id),
         )
         self._link_epoch += 1
         self.state = state
@@ -628,17 +636,29 @@ class StationMachine:
             return
         self._apply(link, run, run.update(view, self._monotonic()))
 
-    @staticmethod
-    def _apply(link: BridgeLink, run: CalibrationRun, commands: list[Command]) -> None:
+    def _apply(self, link: BridgeLink, run: CalibrationRun, commands: list[Command]) -> None:
         for command in commands:
             sent = True
             match command:
                 case ResetCommand():
                     sent = link.reset()
-                case Calibrate(signal=signal, step=step, duration_s=duration):
-                    sent = link.calibrate(signal, step, duration)
+                case Calibrate(signal=signal, step=step, task=task):
+                    sent = link.calibrate(signal, step, task)
+                    if sent and task == "attention" and self._mark is not None:
+                        self._mark(dot_mark(self.attention_dot))
             if not sent:  # связь оборвалась между проверкой и отправкой
                 run.command_failed(command)
+
+    def calibration_begin(self) -> None:
+        """«Начать» на экране объяснения перед шагом ЭЭГ."""
+        link, run = self._link, self._run
+        if (
+            isinstance(self.state, Calibrating)
+            and link is not None
+            and run is not None
+            and run.begin(link.view(), self._monotonic())
+        ):
+            self._calibrate(self.state)
 
     def calibration_continue(self) -> None:
         """«Дальше к игре»: только когда все датчики откалиброваны."""
@@ -666,15 +686,15 @@ class StationMachine:
             self._calibrate(self.state)  # отсчёт повторённого шага начинается сразу
 
     def calibration_simplified(self) -> None:
-        """Волонтёр подтвердил игру по упрощённой шкале после неудач задачи ЭЭГ."""
+        """Волонтёр подтвердил игру по запасной шкале после неудач калибровки ЭЭГ."""
         state, link, run = self.state, self._link, self._run
         if not isinstance(state, Calibrating) or link is None or run is None:
             return
         if run.simplify(link.view()):
             log.info(
-                "session %s: simplified EEG scale allowed after %d failed focus attempts",
+                "session %s: fallback EEG scale allowed after %d failed attempts",
                 state.session_id,
-                run.focus.failures,
+                run.record.failures,
             )
             self._calibrate(state)
 

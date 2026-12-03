@@ -684,12 +684,13 @@ def test_only_the_station_setting_decides_the_roles_and_is_saved(
     outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": server})
     made = Rig(tmp_path, "football", outcome=outcome)
     made.start()
-    assert made.station.command("setup_check", made.form(eeg_task="gaze", single_sensor=True))
+    assert made.station.command("setup_check", made.form(eeg_task="count", single_sensor=True))
     assert made.wait_phase("ok")["roles"] == ["emg"]
-    assert made.station.command("setup_save", made.form(eeg_task="gaze", single_sensor=True))
+    assert made.station.command("setup_save", made.form(eeg_task="count", single_sensor=True))
     saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
     assert saved["station"] == {
-        "eeg_task": "gaze",
+        "eeg_task": "count",
+        "attention_dot": "moving",
         "single_sensor": True,
         "record_signals": False,
         "reach_force": 0.6,

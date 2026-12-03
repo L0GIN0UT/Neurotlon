@@ -18,9 +18,6 @@ from neurotlon_launcher.api import DisciplineConfig, HttpStationApi, Offline, Re
 from neurotlon_launcher.bridge_link import LinkView, SocketBridgeLink, parse_hello
 from neurotlon_launcher.calibration import (
     COUNTDOWN_S,
-    EEG_NO_DATA_S,
-    FOCUS_FAILED,
-    NO_EEG_DATA,
     Calibrate,
     CalibrationRun,
     Reset,
@@ -70,7 +67,7 @@ from neurotlon_launcher.testing import (
 )
 
 CD = float(COUNTDOWN_S)
-FEATURES = ("calibration_state", "baseline_duration", "emg_cycle", "eeg_focus")
+FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks")
 DARTS = {"eeg": "connected", "emg": "connected"}
 FOOTBALL = {"emg_left": "connected", "emg_right": "connected"}
 FOOTBALL_RULES: dict[str, Any] = {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False}
@@ -109,7 +106,7 @@ class Driver:
             if isinstance(command, Reset):
                 self.link.reset()
             else:
-                self.link.calibrate(command.signal, command.step, command.duration_s)
+                self.link.calibrate(command.signal, command.step, command.task)
         return list(commands)
 
     def start_step(self) -> list[object]:
@@ -125,15 +122,6 @@ class Driver:
         return [s.status for s in self.run.view(self.link.view()).steps]
 
 
-def through_baseline() -> Driver:
-    driver = Driver(run_for("darts"), live(DARTS))
-    assert driver.start_step() == [Calibrate("emg", "cycle")]
-    driver.complete("emg", "cycle")
-    assert driver.start_step() == [Calibrate("eeg", "baseline", 20.0)]
-    driver.complete("eeg", "baseline")
-    return driver
-
-
 # --- планы шагов ---
 
 
@@ -144,8 +132,7 @@ def test_plans_per_discipline() -> None:
 
     assert plan("darts") == [
         ("emg", "cycle", ("emg",), "Калибровка ЭМГ"),
-        ("eeg", "baseline", ("eeg",), "Калибровка ЭЭГ: покой"),
-        ("eeg_focus", "focus", ("eeg",), "Калибровка ЭЭГ: задача"),
+        ("eeg", "blocks", ("eeg",), "Калибровка ЭЭГ"),
     ]
     assert plan("football") == [
         ("emg_left", "cycle", ("emg_left",), "Датчик 1 (влево)"),
@@ -153,95 +140,6 @@ def test_plans_per_discipline() -> None:
     ]
     assert plan("football", True) == [("emg", "cycle", ("emg",), "Калибровка ЭМГ")]
     assert plan("pong") == [("emg", "cycle", ("emg_left", "emg_right"), "Калибровка ЭМГ")]
-
-
-def test_darts_runs_emg_then_rest_then_task_each_after_its_countdown() -> None:
-    driver = through_baseline()
-    # `eeg` уже в `calibrated` после покоя, но задача не пройдена: игру пускать нельзя
-    assert "eeg" in driver.link.calibrated
-    assert not driver.run.view(driver.link.view()).ready
-    assert driver.tick() == []  # отсчёт задачи только начался
-    assert driver.run.view(driver.link.view()).stage == "countdown"
-    assert driver.tick(CD + 0.01) == [Calibrate("eeg", "focus", 20.0)]
-    assert driver.statuses() == ["done", "done", "running"]
-    driver.complete("eeg", "focus")
-    view = driver.run.view(driver.link.view())
-    assert view.ready and view.stage == "review"
-    assert [s.id for s in view.steps] == ["emg", "eeg", "eeg_focus"]
-
-
-@pytest.mark.parametrize("features", [("calibration_state",), ()])
-def test_without_eeg_focus_there_is_no_second_phase(features: tuple[str, ...]) -> None:
-    driver = Driver(run_for("darts"), live(DARTS, features))
-    driver.start_step()
-    driver.complete("emg", "cycle")
-    assert driver.start_step()[0] == Calibrate("eeg", "baseline", None)
-    driver.complete("eeg", "baseline")
-    view = driver.run.view(driver.link.view())
-    assert view.ready and [s.id for s in view.steps] == ["emg", "eeg"]
-
-
-def test_failed_task_shows_bridge_reason_and_repeats_only_the_task() -> None:
-    driver = through_baseline()
-    driver.start_step()
-    driver.link.fail("eeg", "focus", "задача не выше покоя")
-    driver.tick(0.1)
-    task = driver.run.view(driver.link.view()).steps[2]
-    assert (task.status, task.reason_text) == ("failed", "задача не выше покоя")
-    assert driver.tick(60) == []  # само не повторяется и не пропускается
-    assert not driver.run.view(driver.link.view()).ready
-    driver.run.retry("eeg_focus", driver.link.view(), driver.now)
-    assert driver.start_step() == [Calibrate("eeg", "focus", 20.0)]
-    assert driver.statuses() == ["done", "done", "running"]
-
-
-def test_rest_can_be_redone_from_a_failed_task_and_the_task_follows() -> None:
-    driver = through_baseline()
-    driver.start_step()
-    driver.link.fail("eeg", "focus", "мало чистых окон")
-    driver.tick(0.1)
-    driver.run.retry("eeg", driver.link.view(), driver.now)
-    assert driver.statuses() == ["done", "pending", "pending"]
-    assert driver.start_step() == [Calibrate("eeg", "baseline", 20.0)]
-    driver.complete("eeg", "baseline")
-    assert driver.start_step() == [Calibrate("eeg", "focus", 20.0)]
-
-
-def test_redoing_rest_after_review_repeats_the_task_too() -> None:
-    driver = through_baseline()
-    driver.start_step()
-    driver.complete("eeg", "focus")
-    driver.run.retry("eeg", driver.link.view(), driver.now)
-    assert driver.statuses() == ["done", "pending", "pending"]
-    assert driver.start_step() == [Calibrate("eeg", "baseline", 20.0)]
-
-
-def test_task_without_any_message_from_the_bridge_times_out() -> None:
-    driver = through_baseline()
-    driver.start_step()
-    driver.tick(EEG_NO_DATA_S + 0.1)
-    assert driver.run.view(driver.link.view()).steps[2].reason_text == NO_EEG_DATA
-
-
-def test_task_that_does_not_fit_its_window_fails_with_its_own_text() -> None:
-    driver = through_baseline()
-    driver.start_step()
-    for _ in range(40):
-        driver.link.running("eeg", "focus", 0.5, phase_left_s=float(_ % 7))
-        driver.tick(1.0)
-    assert driver.run.view(driver.link.view()).steps[2].reason_text == FOCUS_FAILED
-
-
-def test_bridge_restart_after_rest_runs_only_the_task() -> None:
-    driver = through_baseline()
-    driver.start_step()
-    driver.link.drop()
-    driver.tick(0.1)
-    assert driver.statuses()[2] == "failed"
-    driver.link.go_live(DARTS, ("emg", "eeg"), "alpha", FEATURES)  # шкалы восстановлены с диска
-    driver.tick(0.1)
-    driver.run.retry("eeg_focus", driver.link.view(), driver.now)
-    assert driver.start_step() == [Calibrate("eeg", "focus", 20.0)]
 
 
 def test_restored_task_scale_is_trusted_only_when_retrying_the_session() -> None:
@@ -298,23 +196,17 @@ def calibration(step: str, status: str) -> dict[str, Any]:
     return {"type": "calibration", "signal": "eeg", "step": step, "status": status}
 
 
-def test_hello_focused_and_task_events_follow_the_protocol() -> None:
+def test_hello_focused_and_blocks_events_follow_the_protocol() -> None:
     hello = {"type": "hello", "protocol": 1, "signals": [{"name": "eeg", "state": "connected"}]}
     assert parse_hello({**hello, "focused": ["eeg"]}).focused == ("eeg",)
     link = SocketBridgeLink("127.0.0.1", 1, reconnect_s=60)
     try:
         view = apply(link, {**hello, "calibrated": ["eeg"], "focused": ["eeg"]})
         assert view.focused == {"eeg"}
-        view = apply(link, calibration("focus", "running"))
-        assert view.focused == set() and view.calibrated == {"eeg"}
-        view = apply(link, calibration("focus", "failed"))
-        assert view.focused == set() and view.calibrated == {"eeg"}  # покой не стёрт
-        view = apply(link, calibration("focus", "done"))
-        assert view.focused == {"eeg"}
-        link.calibrate("eeg", "focus")
-        assert link.view().calibrated == {"eeg"} and link.view().focused == set()
-        view = apply(link, calibration("focus", "done"), calibration("baseline", "running"))
-        assert view.calibrated == set() and view.focused == set()
+        link.calibrate("eeg", "blocks", "count")
+        assert link.view().calibrated == set() and link.view().focused == set()
+        view = apply(link, calibration("blocks", "running"), calibration("blocks", "done"))
+        assert view.calibrated == {"eeg"} and view.focused == {"eeg"}
     finally:
         link.close()
 
@@ -409,11 +301,12 @@ def test_launch_json_with_signals_and_rules_passes_the_schema(
 def test_station_settings_in_toml(tmp_path: Path) -> None:
     base = {"server_url": "https://x", "token_file": "t", "game": {"command": ["g"]}}
     config = parse_config(base, tmp_path)
-    assert (config.eeg_task, config.single_sensor) == ("count", False)
+    assert (config.eeg_task, config.single_sensor) == ("attention", False)
     config = parse_config(
-        {**base, "station": {"eeg_task": "gaze", "single_sensor": True}}, tmp_path
+        {**base, "settings_version": 2, "station": {"eeg_task": "count", "single_sensor": True}},
+        tmp_path,
     )
-    assert (config.eeg_task, config.single_sensor) == ("gaze", True)
+    assert (config.eeg_task, config.single_sensor) == ("count", True)
     for broken in ({"eeg_task": "sleep"}, {"single_sensor": "yes"}):
         with pytest.raises(ConfigError):
             parse_config({**base, "station": broken}, tmp_path)
@@ -491,17 +384,18 @@ class Rig:
         self.machine.tick()
 
 
-def test_game_starts_only_after_the_task_and_gets_signals_and_rules() -> None:
-    rig = Rig("darts", DisciplineConfig("darts", "bci", 120, 6, {"throws": 3}), eeg_task="gaze")
+def test_game_starts_only_after_the_blocks_and_gets_signals_and_rules() -> None:
+    rig = Rig("darts", DisciplineConfig("darts", "bci", 120, 6, {"throws": 3}), eeg_task="count")
     rig.to_calibration()
     rig.link.go_live(DARTS, (), "alpha", FEATURES)
     rig.pass_step("emg", "cycle")
-    rig.pass_step("eeg", "baseline")
     rig.machine.calibration_continue()
     assert isinstance(rig.machine.state, Calibrating)
     view = snapshot(rig.machine, StationStatus())["state"]
-    assert view["eeg_task"] == "gaze"
-    rig.pass_step("eeg", "focus")
+    assert (view["eeg_task"], view["stage"]) == ("count", "intro")
+    rig.machine.calibration_begin()
+    rig.link.finish("eeg", "blocks")
+    rig.machine.tick()
     rig.machine.calibration_continue()
     assert isinstance(rig.machine.state, Playing)
     request = rig.runner.requests[0]

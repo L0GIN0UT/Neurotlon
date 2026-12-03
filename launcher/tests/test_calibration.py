@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from neurotlon_launcher.bridge_link import Hello, StepProgress
+from neurotlon_launcher.bridge_link import StepProgress
 from neurotlon_launcher.calibration import (
-    BASELINE_DURATION_S,
     BRIDGE_SILENT,
     CONNECT_TIMEOUT,
     CONNECT_WAIT_S,
     COUNTDOWN_S,
     EEG_FAILED,
-    EEG_GRACE_S,
-    EEG_NO_DATA_S,
     LINK_DROPPED,
     LINK_WAIT_S,
     MISSING_AFTER_S,
@@ -35,10 +32,22 @@ PONG = {"emg_left": "connected", "emg_right": "connected"}
 CD = float(COUNTDOWN_S)
 
 
+FEATURES = ("calibration_state", "eeg_blocks")
+BLOCKS = Calibrate("eeg", "blocks", "attention")
+
+
 def live(states: dict[str, str], calibrated: tuple[str, ...] = ()) -> FakeLink:
+    """Шкала ЭЭГ из `calibrated` пройдена с задачей, как после удачных блоков."""
     link = FakeLink()
-    link.go_live(states, calibrated, "alpha")
+    link.go_live(states, calibrated, "alpha", FEATURES, tuple(s for s in calibrated if s == "eeg"))
     return link
+
+
+def press_begin(run: CalibrationRun, link: FakeLink, now: float) -> list[object]:
+    """«Начать» на объяснении ЭЭГ; вернуть то, что ушло в мост."""
+    drive(run, link, now)
+    assert run.begin(link.view(), now)
+    return drive(run, link, now)
 
 
 def drive(run: CalibrationRun, link: FakeLink, now: float) -> list[object]:
@@ -48,7 +57,7 @@ def drive(run: CalibrationRun, link: FakeLink, now: float) -> list[object]:
         if isinstance(command, Reset):
             link.reset()
         else:
-            link.calibrate(command.signal, command.step, command.duration_s)
+            link.calibrate(command.signal, command.step, command.task)
     return list(commands)
 
 
@@ -94,7 +103,7 @@ def test_fresh_run_resets_then_counts_down_then_starts_the_first_step_only() -> 
     assert drive(run, link, CD + 0.1) == []  # шаг идёт, ЭЭГ ждёт своей очереди
 
 
-def test_stages_follow_connecting_countdown_running_countdown_running_review() -> None:
+def test_stages_follow_connecting_countdown_running_intro_running_review() -> None:
     link = live({"eeg": "connecting", "emg": "connected"})
     run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
@@ -109,11 +118,11 @@ def test_stages_follow_connecting_countdown_running_countdown_running_review() -
     link.finish("emg", "cycle")
     assert drive(run, link, 8.0) == []
     view = run.view(link.view())
-    assert (view.stage, view.current) == ("countdown", "eeg")
+    assert (view.stage, view.current) == ("intro", "eeg")
     assert view.steps[0].stage == "done"
-    assert drive(run, link, 8.0 + CD) == [Calibrate("eeg", "baseline")]
+    assert press_begin(run, link, 8.0) == [BLOCKS]
     assert run.view(link.view()).stage == "running"
-    link.finish("eeg", "baseline")
+    link.finish("eeg", "blocks")
     drive(run, link, 20.0)
     view = run.view(link.view())
     assert (view.stage, view.ready, view.current) == ("review", True, None)
@@ -161,7 +170,7 @@ def test_connected_sensors_pass_the_connecting_phase_instantly() -> None:
 def test_not_fresh_run_keeps_calibration_and_skips_ready_steps() -> None:
     link = live(DARTS, calibrated=("emg",))
     run = CalibrationRun(default_plan("darts"), fresh=False)
-    assert begin(run, link) == [Calibrate("eeg", "baseline")]
+    assert press_begin(run, link, 0.0) == [BLOCKS]
     assert ("reset",) not in link.calls
 
 
@@ -194,8 +203,8 @@ def test_steps_follow_each_other_and_become_ready() -> None:
     assert view.current == "emg" and not view.ready
     link.finish("emg", "cycle")
     assert drive(run, link, 8.0) == []
-    assert drive(run, link, 8.0 + CD) == [Calibrate("eeg", "baseline")]
-    link.finish("eeg", "baseline")
+    assert press_begin(run, link, 9.0) == [BLOCKS]
+    link.finish("eeg", "blocks")
     assert drive(run, link, 30.0) == []
     view = run.view(link.view())
     assert view.ready and view.current is None
@@ -261,12 +270,9 @@ def test_retry_only_eeg_keeps_emg_done(key: str) -> None:
     run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.retry(key, link.view(), 1.0) == []
-    assert drive(run, link, 1.0) == []
-    view = run.view(link.view())
-    assert [s.status for s in view.steps] == ["done", "pending"]
-    assert (view.stage, view.current, view.steps[1].countdown_s) == ("countdown", "eeg", 5)
-    assert not view.ready
-    assert drive(run, link, 1.0 + CD) == [Calibrate("eeg", "baseline")]
+    assert [s.status for s in run.view(link.view()).steps] == ["done", "pending"]
+    assert not run.view(link.view()).ready
+    assert drive(run, link, 1.0) == [BLOCKS]
     assert [s.status for s in run.view(link.view()).steps] == ["done", "running"]
 
 
@@ -390,8 +396,7 @@ def test_silent_bridge_marks_steps_failed_after_the_wait_and_retry_extends_it() 
     assert run.view(link.view()).steps[0].status == "pending"
     drive(run, link, LINK_WAIT_S)
     view = run.view(link.view())
-    # без `hello` возможности моста неизвестны: в плане и задача ЭЭГ
-    assert [s.status for s in view.steps] == ["failed", "failed", "failed"]
+    assert [s.status for s in view.steps] == ["failed", "failed"]
     assert view.steps[0].reason_text == BRIDGE_SILENT
     assert run.retry("emg", link.view(), LINK_WAIT_S + 1) == []
     drive(run, link, LINK_WAIT_S + 2)
@@ -405,7 +410,7 @@ def test_silent_bridge_that_appears_later_starts_the_scenario() -> None:
     run = CalibrationRun(default_plan("darts"), fresh=True)
     drive(run, link, 0.0)
     drive(run, link, 30.0)
-    link.go_live(DARTS)
+    link.go_live(DARTS, features=FEATURES)
     assert drive(run, link, 31.0) == [Reset()]
     assert drive(run, link, 31.0 + CD) == [Calibrate("emg", "cycle")]
     assert run.view(link.view()).steps[0].status == "running"
@@ -438,54 +443,19 @@ def test_running_step_times_out_when_the_bridge_goes_quiet() -> None:
 
 
 def eeg_run() -> tuple[CalibrationRun, FakeLink]:
-    """ЭМГ готова, ЭЭГ ушла в мост в момент `CD` (после подключения и отсчёта)."""
+    """ЭМГ готова, ЭЭГ ушла в мост в момент 0."""
     link = live(DARTS, calibrated=("emg",))
     run = CalibrationRun(default_plan("darts"), fresh=False)
-    assert begin(run, link) == [Calibrate("eeg", "baseline")]
+    assert press_begin(run, link, 0.0) == [BLOCKS]
     return run, link
 
 
-def test_eeg_without_any_bridge_progress_fails_after_five_seconds() -> None:
+def test_only_eeg_is_retried_after_a_failure() -> None:
     run, link = eeg_run()
-    drive(run, link, CD + EEG_NO_DATA_S - 0.1)
-    assert run.view(link.view()).steps[1].status == "running"
-    drive(run, link, CD + EEG_NO_DATA_S + 0.1)
-    step = run.view(link.view()).steps[1]
-    assert (step.status, step.reason_text) == ("failed", NO_EEG_DATA)
-
-
-def test_eeg_window_is_measured_by_the_launcher_clock() -> None:
-    run, link = eeg_run()
-    link.running("eeg", "baseline", 0.0)  # мост ответил, но прогресс стоит
-    drive(run, link, CD + BASELINE_DURATION_S / 2)
-    step = run.view(link.view()).steps[1]
-    assert step.status == "running"
-    assert step.progress == pytest.approx(0.5)
-    assert step.phase_left_s == pytest.approx(BASELINE_DURATION_S / 2)
-    drive(run, link, CD + 40.0)
-    assert run.view(link.view()).steps[1].status == "failed"
-
-
-def test_eeg_that_does_not_finish_in_the_window_fails_with_a_clear_reason() -> None:
-    run, link = eeg_run()
-    link.running("eeg", "baseline", 0.3)
-    drive(run, link, CD + BASELINE_DURATION_S + EEG_GRACE_S - 0.1)
-    assert run.view(link.view()).steps[1].status == "running"
-    drive(run, link, CD + BASELINE_DURATION_S + EEG_GRACE_S + 0.1)
-    step = run.view(link.view()).steps[1]
-    assert (step.status, step.reason_text) == ("failed", EEG_FAILED)
-
-
-def test_only_eeg_is_retried_after_a_failure_and_it_counts_down_again() -> None:
-    run, link = eeg_run()
-    link.fail("eeg", "baseline", "плохой сигнал")
-    drive(run, link, CD + 3.0)
-    assert run.retry("eeg", link.view(), CD + 4.0) == []
-    assert drive(run, link, CD + 4.0) == []
-    view = run.view(link.view())
-    assert [s.status for s in view.steps] == ["done", "pending"]
-    assert (view.stage, view.steps[1].countdown_s) == ("countdown", 5)
-    assert drive(run, link, CD + 4.0 + CD) == [Calibrate("eeg", "baseline")]
+    link.fail("eeg", "blocks", "плохой сигнал")
+    drive(run, link, 3.0)
+    assert run.retry("eeg", link.view(), 4.0) == []
+    assert drive(run, link, 4.0) == [BLOCKS]
     assert link.calls.count(("calibrate", "emg", "cycle")) == 0
     assert run.view(link.view()).steps[1].status == "running"
 
@@ -508,29 +478,28 @@ def test_bridge_restart_keeps_done_steps_and_rereads_the_rest() -> None:
     begin(run, link)
     link.finish("emg", "cycle")
     drive(run, link, 8.0)
-    drive(run, link, 8.0 + CD)  # ЭЭГ идёт
+    press_begin(run, link, 9.0)  # ЭЭГ идёт
     link.drop()
     drive(run, link, 16.0)
     assert [s.status for s in run.view(link.view()).steps] == ["done", "failed"]
     # мост перезапустился и восстановил ЭМГ с диска
-    link.go_live(DARTS, calibrated=("emg",), eeg_method="alpha")
+    link.go_live(DARTS, ("emg",), "alpha", FEATURES)
     assert drive(run, link, 20.0) == []  # ЭЭГ провалена: ждёт повтора
     assert [s.status for s in run.view(link.view()).steps] == ["done", "failed"]
     assert run.retry("eeg", link.view(), 21.0) == []
-    assert drive(run, link, 21.0) == []
-    assert drive(run, link, 21.0 + CD) == [Calibrate("eeg", "baseline")]
+    assert drive(run, link, 21.0) == [BLOCKS]
 
 
-def test_restored_bridge_that_forgot_a_signal_makes_its_step_pending_again() -> None:
+def test_restored_bridge_that_forgot_the_eeg_scale_asks_to_begin_again() -> None:
     link = live(DARTS, calibrated=("emg", "eeg"))
     run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     assert run.view(link.view()).ready
     link.drop()
-    link.go_live(DARTS, calibrated=("emg",), eeg_method="emotions")  # emotions не восстановился
+    link.go_live(DARTS, ("emg",), "alpha", FEATURES)
     assert drive(run, link, 5.0) == []
-    assert drive(run, link, 5.0 + CD) == [Calibrate("eeg", "baseline")]
-    assert [s.status for s in run.view(link.view()).steps] == ["done", "running"]
+    assert drive(run, link, 60.0) == []  # без кнопки «Начать» ничего не уходит
+    assert run.view(link.view()).stage == "intro"
 
 
 def test_stale_failed_status_from_the_bridge_is_ignored_until_we_ask() -> None:
@@ -553,31 +522,44 @@ def test_failed_send_restarts_the_countdown_instead_of_sending_instantly() -> No
 
 def test_bridge_reason_for_eeg_is_kept_and_a_bare_failure_gets_the_general_text() -> None:
     run, link = eeg_run()
-    link.progress["eeg"] = StepProgress("baseline", "failed", 0.0, "плохой контакт")
-    drive(run, link, CD + 3.0)
+    link.progress["eeg"] = StepProgress("blocks", "failed", 0.0, "плохой контакт")
+    drive(run, link, 3.0)
     assert run.view(link.view()).steps[1].reason_text == "плохой контакт"
     run, link = eeg_run()
-    link.progress["eeg"] = StepProgress("baseline", "failed", 0.0, None)
-    drive(run, link, CD + 3.0)
+    link.progress["eeg"] = StepProgress("blocks", "failed", 0.0, None)
+    drive(run, link, 3.0)
     assert run.view(link.view()).steps[1].reason_text == EEG_FAILED
 
 
 def test_sensor_lost_during_countdown_resets_it_and_it_restarts_from_five() -> None:
-    link = live(DARTS, calibrated=("emg",))
+    link = live(DARTS)
     run = CalibrationRun(default_plan("darts"), fresh=False)
     drive(run, link, 0.0)
     drive(run, link, 2.0)
-    assert run.view(link.view()).steps[1].countdown_s == 3
-    link.states["eeg"] = "disconnected"
+    assert run.view(link.view()).steps[0].countdown_s == 3
+    link.states["emg"] = "disconnected"
     for second in (3.0, 6.0, 7.0):
         assert drive(run, link, second) == []  # цифры не доходят до нуля, `calibrate` не уходит
-    step = run.view(link.view()).steps[1]
+    step = run.view(link.view()).steps[0]
     assert (step.stage, step.countdown_s) == ("waiting", None)
-    link.states["eeg"] = "connected"
+    link.states["emg"] = "connected"
     assert drive(run, link, 8.0) == []
-    assert run.view(link.view()).steps[1].countdown_s == 5
+    assert run.view(link.view()).steps[0].countdown_s == 5
     assert drive(run, link, 8.0 + CD - 0.1) == []
-    assert drive(run, link, 8.0 + CD) == [Calibrate("eeg", "baseline")]
+    assert drive(run, link, 8.0 + CD) == [Calibrate("emg", "cycle")]
+
+
+def test_eeg_begun_without_the_sensor_waits_for_it_and_then_fails() -> None:
+    link = live(DARTS, calibrated=("emg",))
+    run = CalibrationRun(default_plan("darts"), fresh=False)
+    drive(run, link, 0.0)
+    link.states["eeg"] = "disconnected"
+    assert run.begin(link.view(), 1.0)
+    assert drive(run, link, 1.0) == []
+    assert run.view(link.view()).steps[1].stage == "waiting"
+    drive(run, link, 1.0 + SENSOR_WAIT_S)
+    step = run.view(link.view()).steps[1]
+    assert (step.status, step.reason_text) == ("failed", SENSOR_MISSING)
 
 
 def test_bridge_lost_during_countdown_restarts_it_after_return() -> None:
@@ -587,7 +569,7 @@ def test_bridge_lost_during_countdown_restarts_it_after_return() -> None:
     drive(run, link, 3.0)
     link.drop()
     drive(run, link, 4.0)
-    link.go_live(DARTS, eeg_method="alpha")
+    link.go_live(DARTS, (), "alpha", FEATURES)
     drive(run, link, 5.0)
     assert run.view(link.view()).steps[0].countdown_s == 5
     assert drive(run, link, 5.0 + CD - 0.1) == []
@@ -610,17 +592,6 @@ def test_pong_with_one_sensor_gone_waits_for_both_before_counting() -> None:
         Calibrate("emg_left", "cycle"),
         Calibrate("emg_right", "cycle"),
     ]
-
-
-def test_eeg_duration_is_sent_only_when_the_bridge_declares_the_feature() -> None:
-    run, link = eeg_run()
-    assert link.durations["eeg"] is None  # у `FakeLink` по умолчанию возможности нет
-    link = live(DARTS, calibrated=("emg",))
-    assert link.hello is not None
-    link.hello = Hello(link.hello.signals, ("calibration_state", "baseline_duration"), "alpha")
-    run = CalibrationRun(default_plan("darts"), fresh=False)
-    assert begin(run, link) == [Calibrate("eeg", "baseline", BASELINE_DURATION_S)]
-    assert link.durations["eeg"] == BASELINE_DURATION_S
 
 
 def test_retry_during_countdown_restarts_it_and_is_ignored_while_the_step_runs() -> None:

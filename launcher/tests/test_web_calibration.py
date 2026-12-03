@@ -138,13 +138,9 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         ("emg", "connecting"),
         ("eeg", "connecting"),
     ]
-    assert [s["id"] for s in view["steps"]] == ["emg", "eeg", "eeg_focus"]
-    assert [s["title"] for s in view["steps"]] == [
-        "Калибровка ЭМГ",
-        "Калибровка ЭЭГ: покой",
-        "Калибровка ЭЭГ: задача",
-    ]
-    assert view["eeg_task"] == "count"
+    assert [s["id"] for s in view["steps"]] == ["emg", "eeg"]
+    assert [s["title"] for s in view["steps"]] == ["Калибровка ЭМГ", "Калибровка ЭЭГ"]
+    assert (view["eeg_task"], view["attention_dot"]) == ("attention", "moving")
     assert (view["current"], view["ready"]) == ("emg", False)
     rig.link.go_live({**DARTS_STATES, "eeg": "connecting"}, eeg_method="alpha")
     rig.link.batteries["emg"] = 64
@@ -179,6 +175,8 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         "title": "Калибровка ЭМГ",
         "stage": "running",
         "countdown_s": None,
+        "prep_left_s": None,
+        "count_start": None,
         "step": "cycle",
         "signals": ["emg"],
         "status": "running",
@@ -289,7 +287,7 @@ def test_frame_never_exceeds_the_per_frame_limit() -> None:
 def test_calibration_commands_drive_the_machine(rig: tuple[Rig, BridgeServer]) -> None:
     r, server = rig
     r.to_calibrating()
-    r.link.go_live(DARTS_STATES)
+    r.link.go_live(DARTS_STATES, features=("calibration_state", "eeg_blocks"))
     r.machine.tick()
     assert command(server, "calibration_restart") == 204
     assert r.link.calls[-1] == ("reset",)
@@ -297,15 +295,14 @@ def test_calibration_commands_drive_the_machine(rig: tuple[Rig, BridgeServer]) -
     r.machine.tick()
     assert list(r.link.calls[-1]) == ["calibrate", "emg", "cycle"]
     assert command(server, "calibration_retry", "eeg") == 204
-    r.link.finish("emg", "cycle")  # ЭЭГ идёт после ЭМГ и со своим отсчётом
+    r.link.finish("emg", "cycle")  # ЭЭГ идёт после ЭМГ и по кнопке «Начать»
     r.machine.tick()
-    r.time.mono += COUNTDOWN_S
-    r.machine.tick()
-    assert list(r.link.calls[-1]) == ["calibrate", "eeg", "baseline"]
+    assert command(server, "calibration_begin") == 204
+    assert list(r.link.calls[-1]) == ["calibrate", "eeg", "blocks"]
     assert command(server, "calibration_continue") == 204
     assert isinstance(r.machine.state, Calibrating)  # ещё не готово
     r.link.finish("emg", "cycle")
-    r.link.finish("eeg", "baseline")
+    r.link.finish("eeg", "blocks")
     assert command(server, "calibration_continue") == 204
     assert r.link.closed
     assert r.runner.requests
