@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from neurotlon_launcher import texts
 from neurotlon_launcher.api import Busy
@@ -51,7 +52,7 @@ class CheckedRunner(FakeRunner):
 
 
 class Rig:
-    def __init__(self, discipline: str = "darts", *outcomes: GameOutcome) -> None:
+    def __init__(self, discipline: str = "darts", *outcomes: GameOutcome, **options: Any) -> None:
         self.links: list[FakeLink] = []
         self.api = FakeApi()
         self.queue = FakeQueue()
@@ -67,6 +68,7 @@ class Rig:
             new_session_id=Ids(),
             executor=SyncExecutor(),
             bridge_link=self._make_link,
+            **options,
         )
 
     def _make_link(self) -> BridgeLink:
@@ -108,8 +110,8 @@ def calibrate_darts(rig: Rig) -> None:
     rig.tick(COUNTDOWN_S)
     rig.link.finish("emg", "cycle")
     rig.tick(1)
-    rig.tick(COUNTDOWN_S)
-    rig.link.finish("eeg", "baseline")
+    rig.machine.calibration_begin()
+    rig.link.finish("eeg", "blocks")
     rig.tick(1)
 
 
@@ -157,12 +159,14 @@ def test_full_darts_flow_resets_calibrates_and_launches_after_closing_the_link()
     rig.tick()
     rig.link.finish("emg", "cycle")
     rig.tick()
-    assert rig.link.calls[-1] == ("calibrate", "emg", "cycle")  # у ЭЭГ свой отсчёт
+    assert rig.link.calls[-1] == ("calibrate", "emg", "cycle")  # ЭЭГ ждёт кнопки «Начать»
     rig.tick(COUNTDOWN_S)
-    assert rig.link.calls[-1] == ("calibrate", "eeg", "baseline")
+    assert rig.link.calls[-1] == ("calibrate", "emg", "cycle")
+    rig.machine.calibration_begin()
+    assert rig.link.calls[-1] == ("calibrate", "eeg", "blocks")
     rig.machine.calibration_continue()  # ЭЭГ ещё не готова
     assert isinstance(rig.state, Calibrating)
-    rig.link.finish("eeg", "baseline")
+    rig.link.finish("eeg", "blocks")
     rig.tick()
     screen = rig.machine.calibration_screen()
     assert screen is not None and screen.run.ready
@@ -202,7 +206,7 @@ def test_retry_after_technical_problem_keeps_calibration_and_sends_no_reset() ->
     rig.machine.tick()
     assert isinstance(rig.state, Calibrating) and not rig.state.fresh
     assert len(rig.links) == 2
-    rig.link.go_live(DARTS_STATES, calibrated=("emg", "eeg"), eeg_method="alpha")
+    rig.link.go_live(DARTS_STATES, calibrated=("emg", "eeg"), eeg_method="alpha", focused=("eeg",))
     rig.tick()
     assert rig.link.calls == []  # ни reset, ни повторной калибровки
     rig.machine.calibration_continue()

@@ -7,6 +7,7 @@ ca_file = "hall-ca.crt"                 # корневой сертификат 
 token_file = "station.token"              # файл с токеном станции (в .gitignore); сам токен сюда не пишем
 # discipline = "darts"                   # необязательно: дисциплину сообщает сервер по токену; если задана, служит проверкой
 data_dir = "data"                         # буфер результатов, кэш настроек, папки сессий
+settings_version = 2                      # без неё прежняя задача ЭЭГ "count" заменяется на "attention"
 camera_index = 0                          # номер вебки для QR
 
 [game]
@@ -23,6 +24,7 @@ port = 8765
 
 [station]
 reach_force = 0.6                         # дартс и футбол: сила рывка, с которой долетает (0.35…0.9)
-eeg_task = "count"                        # дартс, задача ЭЭГ: count (счёт в уме) или gaze (прицеливание взглядом)
+eeg_task = "attention"                    # дартс, задача ЭЭГ: attention (внимание к точке) или count (счёт в уме)
+attention_dot = "moving"                  # для attention: moving (точка движется) или still (на месте, меняется)
 single_sensor = false                     # футбол: запасной режим с одним датчиком emg
 record_signals = false                    # отладка: мост пишет сигналы датчиков в data_dir/recordings

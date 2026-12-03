@@ -1,4 +1,4 @@
-"""Отметки начала и конца игры для отладочной записи сигналов в мосте.
+"""Отметки для отладочной записи сигналов в мосте: начало и конец игры, вариант точки.
 
 Только само событие: ни сессии, ни участников мосту не передаётся.
 """
@@ -11,6 +11,11 @@ from .game import GameOutcome, GameRequest, GameRunner
 
 GAME_START = "game_start"  # строки, которые мост понимает в своём stdin
 GAME_END = "game_end"
+
+
+def dot_mark(variant: str) -> str:
+    """Начало калибровки ЭЭГ на внимание: какая точка на экране (`moving` | `still`)."""
+    return f"dot_{variant}"
 
 
 class MarkedRunner:

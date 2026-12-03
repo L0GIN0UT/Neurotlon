@@ -202,7 +202,7 @@ class FakeLink:
         self.progress: dict[str, StepProgress] = {}
         self.generation = 0
         self.calls: list[tuple[str, ...]] = []
-        self.durations: dict[str, float | None] = {}
+        self.tasks: dict[str, str | None] = {}
         self.closed = False
         self.samples: list[SampleRecord] = []
         self.bursts: list[BurstRecord] = []
@@ -220,11 +220,10 @@ class FakeLink:
             frozenset(self.focused),
         )
 
-    def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
+    def calibrate(self, signal: str, step: str, task: str | None = None) -> bool:
         self.calls.append(("calibrate", signal, step))
-        self.durations[signal] = duration_s
-        if step != "focus":
-            self.calibrated.discard(signal)
+        self.tasks[signal] = task
+        self.calibrated.discard(signal)
         self.focused.discard(signal)
         self.progress.pop(signal, None)
         return self.link == "live"
@@ -259,7 +258,7 @@ class FakeLink:
         states: dict[str, str],
         calibrated: tuple[str, ...] = (),
         eeg_method: str | None = None,
-        features: tuple[str, ...] = ("calibration_state",),
+        features: tuple[str, ...] = ("calibration_state", "eeg_blocks"),
         focused: tuple[str, ...] = (),
     ) -> None:
         self.link = "live"
@@ -282,13 +281,20 @@ class FakeLink:
     def finish(self, signal: str, step: str) -> None:
         self.progress[signal] = StepProgress(step, "done", 1.0)
         self.calibrated.add(signal)
-        if step == "focus":
+        if step == "blocks":
             self.focused.add(signal)
 
     def fail(self, signal: str, step: str, reason: str) -> None:
         """Как настоящий мост: без `running` перед этим — мгновенный отказ."""
         self._report(signal, StepProgress(step, "failed", 0.0, reason))
-        if step == "focus":
-            self.focused.discard(signal)
+        self.focused.discard(signal)
+        self.calibrated.discard(signal)
+
+    def fail_blocks(self, reason: str, *, fallback: bool) -> None:
+        """Блоки не прошли; с `fallback` у моста остаётся запасная шкала."""
+        self._report("eeg", StepProgress("blocks", "failed", 0.0, reason, fallback=fallback))
+        self.focused.discard("eeg")
+        if fallback:
+            self.calibrated.add("eeg")
         else:
-            self.calibrated.discard(signal)
+            self.calibrated.discard("eeg")

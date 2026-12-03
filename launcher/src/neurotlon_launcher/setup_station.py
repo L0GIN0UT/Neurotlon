@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import texts
-from .config import DEFAULT_EEG_TASK, ConfigError
+from .config import DEFAULT_ATTENTION_DOT, DEFAULT_EEG_TASK, ConfigError
 from .disciplines import DEFAULT_REACH_FORCE
 from .game import bridge_listening
 from .sensor_session import MAX_ID, SensorSession
@@ -64,6 +64,10 @@ def form_from(value: Any) -> SetupForm | None:
     if not isinstance(record, bool):
         return None
     fields["eeg_task"], fields["single_sensor"] = task, single
+    dot = value.get("attention_dot", DEFAULT_ATTENTION_DOT)
+    if not isinstance(dot, str) or len(dot) > 64:
+        return None
+    fields["attention_dot"] = dot
     fields["record_signals"] = record
     reach = value.get("reach_force", DEFAULT_REACH_FORCE)
     if not isinstance(reach, int | float) or isinstance(reach, bool):
@@ -185,6 +189,7 @@ class SetupStation(LiveState):
                             "sensors",
                             "devices",
                             "eeg_task",
+                            "attention_dot",
                             "single_sensor",
                             "record_signals",
                             "reach_force",
