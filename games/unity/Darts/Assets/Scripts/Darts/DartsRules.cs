@@ -33,6 +33,7 @@ namespace Neurotlon.Games.Darts
         public float CircleMaxFactor = 1.10f;       // окружность прицела без сосредоточения: во столько раз больше мишени
         public float CircleMinRadius = 0.12f;       // и при полном сосредоточении
         public float AimSegmentSeconds = 0.7f;      // как часто точка прицела получает новое направление
+        public float AimSpeed = NeurotlonProtocol.AimSpeedDefault;   // launch.rules.aim_speed: во столько раз быстрее ходит точка
         public float AimControlInner = 0.6f;        // 0..1: чем больше, тем дальше от центра окружности гуляет точка
         public float EegSmoothSeconds = 0.6f;       // сглаживание сигнала ЭЭГ
 

@@ -171,6 +171,47 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(expected, Launch("football", extra).ReachForce);
         }
 
+        [TestCase("")]
+        [TestCase(",\"rules\":null")]
+        [TestCase(",\"rules\":{}")]
+        [TestCase(",\"rules\":{\"reach_force\":0.8}")]
+        [TestCase(",\"rules\":{\"aim_speed\":null}")]
+        [TestCase(",\"rules\":{\"aim_speed\":\"abc\"}")]
+        [TestCase(",\"rules\":{\"aim_speed\":\"1.4\"}")]
+        [TestCase(",\"rules\":{\"aim_speed\":true}")]
+        [TestCase(",\"rules\":{\"aim_speed\":{}}")]
+        [TestCase(",\"rules\":{\"aim_speed\":[1.4]}")]
+        [TestCase(",\"rules\":{\"aim_speed\":NaN}")]
+        public void WithoutANumberTheAimSpeedIsTheDefault(string extra)
+        {
+            Assert.AreEqual(1f, Launch("darts", extra).AimSpeed);
+        }
+
+        [TestCase("1", 1f)]
+        [TestCase("1.0", 1f)]
+        [TestCase("1.23", 1.23f)]
+        [TestCase("1.5", 1.5f)]
+        [TestCase("0", 1f)]
+        [TestCase("-1", 1f)]
+        [TestCase("0.99", 1f)]
+        [TestCase("1.51", 1.5f)]
+        [TestCase("45", 1.5f)]
+        public void TheAimSpeedIsKeptWithinItsLimits(string value, float expected)
+        {
+            Assert.AreEqual(expected, Launch("darts", ",\"rules\":{\"aim_speed\":" + value + "}").AimSpeed);
+        }
+
+        [Test]
+        public void ABadNumberDoesNotSpoilTheOtherOne()
+        {
+            var launch = Launch("darts", ",\"rules\":{\"aim_speed\":\"x\",\"reach_force\":0.8}");
+            Assert.AreEqual(1f, launch.AimSpeed);
+            Assert.AreEqual(0.8f, launch.ReachForce);
+            launch = Launch("darts", ",\"rules\":{\"aim_speed\":1.4,\"reach_force\":null}");
+            Assert.AreEqual(1.4f, launch.AimSpeed);
+            Assert.AreEqual(0.6f, launch.ReachForce);
+        }
+
         static ResultEntryData FootballEntry(int snake, int goal)
         {
             var entry = NeurotlonResult.Completed("NT07", snake + goal);

@@ -393,6 +393,43 @@ def test_the_reach_force_is_normalized(value: object, expected: float) -> None:
     assert LaunchRules(reach_force=value).reach_force == expected  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("value", [1.0, 1.25, 1.5])
+def test_launch_reads_the_aim_speed(value: float) -> None:
+    info = LaunchInfo.from_dict(launch_dict("darts", rules={"aim_speed": value}))
+    assert info.rules.aim_speed == value
+
+
+@pytest.mark.parametrize("extra", [{}, {"rules": {}}])
+def test_launch_without_the_aim_speed_uses_the_default(extra: dict[str, object]) -> None:
+    assert LaunchInfo.from_dict(launch_dict("darts", **extra)).rules.aim_speed == 1.0
+
+
+def test_only_darts_reads_the_aim_speed() -> None:
+    info = LaunchInfo.from_dict(launch_dict("football", rules={"aim_speed": 1.5}))
+    assert info.rules.aim_speed == 1.0
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, 1.0),
+        (-1, 1.0),
+        (0.99, 1.0),
+        (1.51, 1.5),
+        (45, 1.5),
+        (float("inf"), 1.5),
+        (float("-inf"), 1.0),
+        (float("nan"), 1.0),
+        (None, 1.0),
+        ("1.4", 1.0),
+        (True, 1.0),
+        ([1.4], 1.0),
+    ],
+)
+def test_the_aim_speed_is_normalized(value: object, expected: float) -> None:
+    assert LaunchRules(aim_speed=value).aim_speed == expected  # type: ignore[arg-type]
+
+
 # --- подробности результата и strike ---
 
 

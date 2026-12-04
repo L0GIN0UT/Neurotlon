@@ -70,6 +70,9 @@ namespace Neurotlon
         public string signal;
         public string state;
         public int battery;
+        public string quality; // null или пусто: замечаний нет
+        public float delivery = float.NaN; // NaN: не передано
+        public bool gave_up;
     }
 
     [Serializable]
@@ -136,6 +139,7 @@ namespace Neurotlon
         readonly Dictionary<string, SignalReading> readings = new Dictionary<string, SignalReading>();
         readonly Dictionary<string, double> receivedAt = new Dictionary<string, double>();
         readonly Dictionary<string, string> states = new Dictionary<string, string>();
+        readonly NeurotlonSensorLink link = new NeurotlonSensorLink();
         readonly Dictionary<string, Queue<QueuedBurst>> bursts = new Dictionary<string, Queue<QueuedBurst>>();
         readonly Dictionary<string, int> lastBurstSeq = new Dictionary<string, int>();
         readonly Dictionary<string, long> lastBurstTime = new Dictionary<string, long>();
@@ -228,6 +232,7 @@ namespace Neurotlon
                 readings.Clear();
                 receivedAt.Clear();
                 states.Clear();
+                link.Clear();
                 features = new string[0];
                 eegMethod = null;
                 eegTask = null;
@@ -261,6 +266,12 @@ namespace Neurotlon
             var reading = Reading(signal);
             if (reading == null || !reading.Value.Valid) return null;
             return reading.Value.Value;
+        }
+
+        // Строка игроку о датчиках мышцы из signals по качеству их потока (sensor.quality, gave_up) или null.
+        public string SensorWarning(string[] signals)
+        {
+            return link.Warning(signals);
         }
 
         public string State(string signal)
@@ -405,8 +416,10 @@ namespace Neurotlon
 
         void ApplyHello(HelloMessage hello)
         {
-            // новое подключение: seq событий начинается заново, прежние события недействительны
+            // новое подключение: seq событий начинается заново, прежние события недействительны;
+            // замечания о потоке мост пришлёт заново сообщениями sensor
             ClearBursts();
+            link.Clear();
             features = hello.features ?? new string[0];
             eegMethod = string.IsNullOrEmpty(hello.eeg_method) ? null : hello.eeg_method;
             eegTask = string.IsNullOrEmpty(hello.eeg_task) ? null : hello.eeg_task;
@@ -488,7 +501,9 @@ namespace Neurotlon
 
         void ApplySensor(SensorMessage sensor)
         {
-            if (!string.IsNullOrEmpty(sensor.signal)) states[sensor.signal] = sensor.state;
+            if (string.IsNullOrEmpty(sensor.signal)) return;
+            states[sensor.signal] = sensor.state;
+            link.Apply(sensor.signal, sensor.quality, sensor.gave_up);
         }
 
         // --- фоновый поток ---

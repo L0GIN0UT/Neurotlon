@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="КЛЮЧ=ЗНАЧЕНИЕ",
         help="настройка rules в launch.json, можно несколько раз (throws=10, goal_balls=3, "
-        "points_to_win=3, sets=3, reach_force=0.35)",
+        "points_to_win=3, sets=3, reach_force=0.35, aim_speed=1.5)",
     )
     parser.add_argument(
         "--trial-seconds",

@@ -56,6 +56,11 @@ namespace Neurotlon
         List<string> lostNames = new List<string>();
         GUIStyle big, medium, small, tutorialStyle;
 
+        // строка о датчике мышцы: слева над нижней плашкой игры (доли экрана: левый край, ширина, центр по высоте)
+        const float SensorWarningLeft = 0.02f;
+        const float SensorWarningWidth = 0.27f;
+        const float SensorWarningHeight = 0.80f;
+
         void Start()
         {
             Application.runInBackground = true; // иначе при потере фокуса игра встанет и мост оборвёт связь
@@ -215,6 +220,9 @@ namespace Neurotlon
         // (PrepLimitSeconds), ни в зачётной части (HardLimitAfterDurationSeconds). Прервать её может волонтёр (Esc), а сами
         // по себе — только отсутствие моста или калибровки и потерянный датчик.
         protected virtual bool HasTimeLimit { get { return true; } }
+
+        // Показывать ли строку о плохом потоке датчика мышцы (дартс, футбол). Игру она не прерывает.
+        protected virtual bool ShowsSensorWarning { get { return false; } }
 
         // Время вышло, а игра ещё не закончена (например, золотой мяч в понге): верните true и завершите
         // игру сами через FinishGame(). По умолчанию игра заканчивается вместе с таймером.
@@ -567,6 +575,22 @@ namespace Neurotlon
                     else Label(cx, cy, aborted ? "Игра прервана" : FinishedMessage(), big);
                     break;
             }
+            DrawSensorWarning();
+        }
+
+        // Пока идёт обучение, проба, отсчёт, игра или пауза без датчика; в стороне от центра и других надписей.
+        void DrawSensorWarning()
+        {
+            if (!ShowsSensorWarning) return;
+            if (CurrentStage != Stage.Tutorial && CurrentStage != Stage.Trial && CurrentStage != Stage.Countdown
+                && CurrentStage != Stage.Playing && CurrentStage != Stage.SensorLost) return;
+            string text = Bridge.SensorWarning(Launch.Signals);
+            if (text == null) return;
+            float width = Screen.width * SensorWarningWidth;
+            float height = small.CalcHeight(new GUIContent(text), width) + small.fontSize * 0.5f;
+            var box = new Rect(Screen.width * SensorWarningLeft, Screen.height * SensorWarningHeight - height * 0.5f, width, height);
+            DrawShade(box);
+            OutlinedLabel(box, text, small);
         }
 
         // Где во время попытки стоит компактная подсказка: x, y и ширина (высота по тексту). По умолчанию сверху по центру;
@@ -588,10 +612,16 @@ namespace Neurotlon
         static Rect DrawBand(float centerHeight, float height)
         {
             var band = new Rect(0f, Screen.height * centerHeight - height * 0.5f, Screen.width, height);
-            GUI.color = new Color(0f, 0f, 0f, 0.72f);
-            GUI.DrawTexture(band, Texture2D.whiteTexture);
-            GUI.color = Color.white;
+            DrawShade(band);
             return band;
+        }
+
+        // Тёмная подложка под крупной надписью.
+        static void DrawShade(Rect area)
+        {
+            GUI.color = new Color(0f, 0f, 0f, 0.72f);
+            GUI.DrawTexture(area, Texture2D.whiteTexture);
+            GUI.color = Color.white;
         }
 
         // Плашка пробы: тёмная полоса, на ней предупреждение, остаток времени и подсказка волонтёру.
