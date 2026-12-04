@@ -66,6 +66,8 @@ def _sensor_view(sensor: SensorStatus) -> dict[str, Any]:
     if sensor.quality is not None:
         view["quality"] = sensor.quality
         view["delivery"] = sensor.delivery
+    if sensor.gave_up:
+        view["gave_up"] = True
     return view
 
 

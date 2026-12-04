@@ -61,6 +61,7 @@ class _Tracking:
     calibrations: dict[str, CalibrationProgress | None]
     batteries: dict[str, int | None] = field(default_factory=dict)
     links: dict[str, tuple[LinkQuality, float | None]] = field(default_factory=dict)
+    gave_up: set[str] = field(default_factory=set)  # о чьём отказе восстановления сказано
     link_sent_at: dict[str, float] = field(default_factory=dict)
     calibration_sent_at: dict[str, float] = field(default_factory=dict)
     burst_seq: dict[str, int] = field(default_factory=dict)
@@ -290,7 +291,7 @@ class BridgeServer:
         """Передать источнику только поля, относящиеся к шагу."""
         if msg.step == "blocks":
             circle = None if msg.round is None else BlockRound(msg.round, bool(msg.verify))
-            self._source.start_blocks(msg.task or "attention", circle)
+            self._source.start_blocks(msg.task or "attention", msg.dot_speed, circle)
             return
         segments = msg.segments if msg.step == "cycle" else None
         duration_s = msg.duration_s if msg.step == "baseline" else None
@@ -371,7 +372,9 @@ class BridgeServer:
                 delivery = round(status.delivery, 2)
             known, sent = tracking.links.get(name, ("ok", None))
             due = now - tracking.link_sent_at.get(name, -1e9) >= LINK_INTERVAL_S
-            link_news = quality != known or (delivery != sent and due)
+            gave_up = status is not None and status.gave_up
+            verdict_news = gave_up != (name in tracking.gave_up)
+            link_news = quality != known or verdict_news or (delivery != sent and due)
             changed = state != tracking.states.get(name) or battery != tracking.batteries.get(name)
             if not (changed or link_news):
                 continue
@@ -379,8 +382,12 @@ class BridgeServer:
             tracking.batteries[name] = battery
             tracking.links[name] = (quality, delivery)
             tracking.link_sent_at[name] = now
+            if gave_up:
+                tracking.gave_up.add(name)
+            else:
+                tracking.gave_up.discard(name)
             mentioned = quality if quality != "ok" or known != "ok" else None
-            message = protocol.Sensor(name, state, battery, mentioned, delivery)
+            message = protocol.Sensor(name, state, battery, mentioned, delivery, gave_up)
             out.append(protocol.encode(message))
         return out
 

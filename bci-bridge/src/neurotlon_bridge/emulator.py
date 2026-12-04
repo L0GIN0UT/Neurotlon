@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
 from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
 from .emulator_rounds import EmulatedRound, ScriptedRounds
@@ -322,7 +322,12 @@ class EmulatedSource:
             return True
         return run.step == "baseline" and run.failed is None and self._progress(run) >= 1.0
 
-    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
+    def start_blocks(
+        self,
+        task: EegTask,
+        dot_speed: DotSpeed | float | None = None,
+        round_: BlockRound | None = None,
+    ) -> None:
         with self._lock:
             self._settle_round()
             if round_ is None:

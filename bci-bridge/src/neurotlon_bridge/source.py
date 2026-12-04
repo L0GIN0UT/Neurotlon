@@ -6,7 +6,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Literal, Protocol, get_args
 
-from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask, RoundVerdict
+from neurotlon_contracts.eeg_blocks import BlockPhase, DotSpeed, EegTask, RoundVerdict
 from neurotlon_contracts.electrodes import Electrode
 
 SensorState = Literal["connecting", "connected", "disconnected", "emulated"]
@@ -173,6 +173,7 @@ class LinkStatus:
 
     quality: LinkQuality
     delivery: float | None = None
+    gave_up: bool = False  # попытки восстановления кончились: нужен человек, мост пробует редко
 
 
 class SignalSource(Protocol):
@@ -201,9 +202,15 @@ class SignalSource(Protocol):
         `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
         ...
 
-    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
+    def start_blocks(
+        self,
+        task: EegTask,
+        dot_speed: DotSpeed | float | None = None,
+        round_: BlockRound | None = None,
+    ) -> None:
         """Шаг `blocks` сигнала `eeg` с задачей; `start_calibration("eeg", "blocks")` без неё
-        берёт «Внимание к цели». `round_` - круг серии, без него накопленное забывается.
+        берёт «Внимание к цели». `dot_speed` - скорость точки на экране клиента, только для записи.
+        `round_` - круг серии, без него накопленное забывается.
         `CalibrationRefused`, как у `start_calibration`."""
         ...
 

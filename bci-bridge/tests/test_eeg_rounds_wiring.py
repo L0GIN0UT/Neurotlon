@@ -143,7 +143,7 @@ def test_marks_and_log_carry_the_round(caplog: pytest.LogCaptureFixture) -> None
     "message",
     [
         protocol.Calibrate("eeg", "blocks", task="attention", round=1),
-        protocol.Calibrate("eeg", "blocks", round=3, verify=True),
+        protocol.Calibrate("eeg", "blocks", dot_speed=0.8976, round=3, verify=True),
         protocol.Calibration(
             "eeg", "blocks", "failed", reason="x", fallback=True, verdict="weak", verify=False
         ),
@@ -198,17 +198,22 @@ class Spy:
     """Источник, который только запоминает запрос шага."""
 
     def __init__(self) -> None:
-        self.asked: list[tuple[str, BlockRound | None]] = []
+        self.asked: list[tuple[str, object, BlockRound | None]] = []
 
-    def start_blocks(self, task: str, round_: BlockRound | None = None) -> None:
-        self.asked.append((task, round_))
+    def start_blocks(
+        self, task: str, dot_speed: object = None, round_: BlockRound | None = None
+    ) -> None:
+        self.asked.append((task, dot_speed, round_))
 
 
 @pytest.mark.parametrize(
     ("message", "expected"),
     [
         (protocol.Calibrate("eeg", "blocks"), None),
-        (protocol.Calibrate("eeg", "blocks", round=2, verify=True), BlockRound(2, True)),
+        (
+            protocol.Calibrate("eeg", "blocks", dot_speed=0.816, round=2, verify=True),
+            BlockRound(2, True),
+        ),
         (protocol.Calibrate("eeg", "blocks", round=1), BlockRound(1, False)),
     ],
 )
@@ -218,5 +223,5 @@ def test_server_passes_the_round_to_the_source(
     spy = Spy()
     server = BridgeServer(spy)  # type: ignore[arg-type]
     server._start_calibration(message)
-    assert spy.asked == [("attention", expected)]
+    assert spy.asked == [("attention", message.dot_speed, expected)]
     asyncio.run(server.stop())

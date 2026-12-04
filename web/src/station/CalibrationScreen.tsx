@@ -564,8 +564,10 @@ function TopChips({ state }: { state: CalibratingState }) {
 function SignalWarnings({ state }: { state: CalibratingState }) {
   const named = state.sensors.filter((s) => s.signal.startsWith('emg')).length > 1
   const warnings = state.sensors.flatMap((sensor) => {
-    const text = signalWarning(sensor.quality, sensor.delivery, streamTitle(sensor.signal))
-    const prefix = named && sensor.signal.startsWith('emg')
+    const title = streamTitle(sensor.signal)
+    const text = signalWarning(sensor.quality, sensor.delivery, title, sensor.gave_up)
+    // общий текст отказа датчик не называет: имя нужно, когда датчиков несколько
+    const prefix = (named && sensor.signal.startsWith('emg')) || (sensor.gave_up && state.sensors.length > 1)
     return text ? [{ signal: sensor.signal, text: prefix ? `${sensorName(sensor)}. ${text}` : text }] : []
   })
   if (warnings.length === 0) return null

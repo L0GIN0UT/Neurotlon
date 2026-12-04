@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection
 
 import numpy as np
 
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
 from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
 from .calibration_store import (
@@ -38,6 +38,7 @@ from .processing.emg import EmgProcessor
 from .processing.link import (
     EEG_TITLE,
     EMG_TITLE,
+    GAVE_UP_REASON,
     EegLink,
     EmgLink,
     Gap,
@@ -70,6 +71,14 @@ from .source import (
 
 log = logging.getLogger(__name__)
 
+
+def speed_label(speed: DotSpeed | float | None) -> str:
+    """Скорость точки для записи и журнала: название настройки или число; нет - пусто."""
+    if speed is None:
+        return ""
+    return speed if isinstance(speed, str) else f"{speed:.3f}"
+
+
 STALE_S = 0.5
 VOLTS_TO_MICROVOLTS = 1e6
 EMG_PERIOD_S = 0.02
@@ -78,6 +87,9 @@ CLOSE_TIMEOUT_S = 30.0
 STARTUP_FAST_S = 60.0  # столько после старта повторы идут без растущих пауз
 RECONNECT_REASON = "Связь с датчиком прервалась: повторите калибровку"
 LINK_ABORT_S = 5.0  # связь ЭЭГ плохая столько подряд - идущая калибровка прерывается
+# отметки движка, к которым в записи добавляются задача и скорость точки
+BLOCK_MARKS = frozenset({"block_start", "block_end", "block_summary", "blocks_result"})
+WHY_TEXTS = {"silence": "нет отсчётов", "lost": "нет связи с датчиком"}
 
 
 def _nothing() -> None:
@@ -98,9 +110,14 @@ class _Channel:
         self.name = name
         self.sensor = sensor
         self._clock = clock
-        self._recovery = LinkRecovery(recovery or RecoveryConfig(), clock)
+        settings = recovery or RecoveryConfig()
+        self._recovery = LinkRecovery(settings, clock)
+        self._slow_pause_s = settings.slow_pause_s
         self._reconnecting = False  # мост сам переподключает датчик
-        self._recover_noted: tuple[bool, bool] = (False, False)  # (восстанавливаем, сдались)
+        self._attempted = False  # были попытки, восстановление ещё не объявлено
+        self._gave_up_noted = False
+        self._was_state = sensor.state
+        self._dropped = False  # датчик пропадал со связи
         self.on_change: Callable[[], None] = _nothing  # шаг мог изменить калибровку
         self.recorder: SignalRecorder | None = None  # отладочная запись, обычно нет
         self._reported: tuple[str, str] | None = None  # какой исход калибровки уже записан
@@ -145,6 +162,7 @@ class _Channel:
     # --- шаг обработки ---
     def step(self) -> None:
         self.sensor.poll()
+        self._note_connection()
         batches = self.sensor.drain()
         now = self._clock()
         with self._lock:
@@ -192,7 +210,36 @@ class _Channel:
         return batch.packets
 
     def recovering(self) -> bool:
-        return self._recovery.active() or self._reconnecting
+        return self._recovery.active() or self._recovery.lost or self._reconnecting
+
+    def _with_recovery(self, status: LinkStatus) -> LinkStatus:
+        """Состояние потока с учётом восстановления и отказа от попыток (под замком)."""
+        gave_up = self._recovery.gave_up
+        if self.recovering():
+            return LinkStatus("recovering", status.delivery, gave_up)
+        return LinkStatus("bad", status.delivery, True) if gave_up else status
+
+    def _lost_link(self) -> LinkStatus | None:
+        """Замечание, пока датчика нет на связи (под замком); None - замечаний нет."""
+        gave_up = self._recovery.gave_up
+        if self.recovering():
+            return LinkStatus("recovering", None, gave_up)
+        return LinkStatus("bad", None, True) if gave_up else None
+
+    def _note_connection(self) -> None:
+        """Пропажу и возвращение датчика SDK сообщает молча: они должны быть в журнале."""
+        before, state = self._was_state, self.sensor.state
+        self._was_state = state
+        if before == "connected" and state == "disconnected":
+            self._dropped = True
+            log.warning(
+                "датчик %s: связь с датчиком пропала (выключен, вне зоны или унесён)", self.name
+            )
+            if self.recorder is not None:
+                self.recorder.event("recovery", self.name, status="lost")
+        elif self._dropped and state == "connected":
+            self._dropped = False
+            log.info("датчик %s: снова на связи", self.name)
 
     def _status(self) -> LinkStatus | None:
         """Состояние потока под замком; None - не измеряется."""
@@ -202,15 +249,22 @@ class _Channel:
         delivery = None if seen is None else seen.delivery
         share = "?" if delivery is None else f"{delivery:.0%}"
         what = "перезапускаем поток" if decision.action == "restart" else "переподключаем датчик"
-        why = "нет отсчётов" if decision.why == "silence" else f"доходит {share}"
-        log.warning("датчик %s: %s, попытка %d (%s)", self.name, what, decision.attempt, why)
+        why = WHY_TEXTS.get(decision.why, f"доходит {share}")
+        kind = "медленный повтор, " if self._recovery.exhausted else ""
+        log.warning(
+            "датчик %s: %s, %sпопытка %d (%s)", self.name, what, kind, decision.attempt, why
+        )
+        self._attempted = True
         if decision.action == "restart":
             started = self.sensor.restart_stream()
         else:
             started = self.sensor.reconnect()
-            self._reconnecting = started
+            self._reconnecting = self._reconnecting or started
         if not started:
-            log.warning("датчик %s: восстановление не началось, датчик занят", self.name)
+            log.warning(
+                "датчик %s: попытка не началась, прошлая команда датчику ещё не завершилась",
+                self.name,
+            )
         if self.recorder is not None:
             numbers = {"attempt": float(decision.attempt)}
             if delivery is not None:
@@ -221,19 +275,21 @@ class _Channel:
 
     def _note_recovery(self) -> None:
         """Конец восстановления и отказ от попыток: один раз в журнал и в запись."""
-        now = (self.recovering(), self._recovery.exhausted)
-        before, self._recover_noted = self._recover_noted, now
         status = ""
-        if before[0] and not now[0] and self._link_healthy():
+        if self._attempted and self._recovery.flowing and not self.recovering():
+            self._attempted = False
             status = "recovered"
             log.info("датчик %s: связь восстановлена", self.name)
-        if now[1] and not before[1]:
+        if self._recovery.exhausted and not self._gave_up_noted:
             status = "gave_up"
-            log.warning(
-                "датчик %s: связь не восстановилась за %d попыток, ждём улучшения",
+            log.error(
+                "датчик %s: %s (попыток: %d); дальше переподключаем раз в %.0f с",
                 self.name,
+                GAVE_UP_REASON,
                 self._recovery.attempts,
+                self._slow_pause_s,
             )
+        self._gave_up_noted = self._recovery.exhausted
         if status and self.recorder is not None:
             self.recorder.event(
                 "recovery",
@@ -245,7 +301,10 @@ class _Channel:
     def record_start(self, step: CalibrationStep) -> None:
         if self.recorder is not None:
             self._reported = (step, "running")
-            self.recorder.event("calibration_start", self.name, step=step)
+            task, dot_speed = self._task_info(step)
+            self.recorder.event(
+                "calibration_start", self.name, step=step, task=task, dot_speed=dot_speed
+            )
 
     def _record_outcome(self, recorder: SignalRecorder) -> None:
         """Конец шага калибровки: итог и числа, один раз."""
@@ -255,6 +314,7 @@ class _Channel:
         if (status.step, status.status) == self._reported:
             return
         self._reported = (status.step, status.status)
+        task, dot_speed = self._task_info(status.step)
         recorder.event(
             "calibration_end",
             self.name,
@@ -263,10 +323,16 @@ class _Channel:
             reason=status.reason or "",
             label="fallback" if status.fallback else "",
             numbers=self.calibration_numbers(),
+            task=task,
+            dot_speed=dot_speed,
         )
 
     def _record_marks(self, recorder: SignalRecorder) -> None:
         """Отметки обработчика (блоки, проба); у ЭМГ их нет."""
+
+    def _task_info(self, step: CalibrationStep) -> tuple[str, str]:
+        """Задача и скорость точки шага для записи; пусто, если у шага их нет."""
+        return "", ""
 
     def calibration_numbers(self) -> dict[str, float]:
         """Числа действующей калибровки для записи."""
@@ -433,11 +499,8 @@ class _EmgChannel(_Channel):
         self._link.monitor.reset()
 
     def _status(self) -> LinkStatus:
-        """Состояние потока; пока мост восстанавливает связь - `recovering` (под замком)."""
-        status = self._link.status()
-        if self.recovering():
-            return LinkStatus("recovering", status.delivery)
-        return status
+        """Состояние потока с учётом восстановления (под замком)."""
+        return self._with_recovery(self._link.status())
 
     def _follow_link(self) -> None:
         """Передать обработчику состояние связи; смену уровня записать в журнал."""
@@ -477,10 +540,8 @@ class _EmgChannel(_Channel):
             )
 
     def link(self) -> LinkStatus | None:
-        if self.sensor.state != "connected":
-            return LinkStatus("recovering") if self.recovering() else None
         with self._lock:
-            return self._status()
+            return self._status() if self.sensor.state == "connected" else self._lost_link()
 
     def _reading(self) -> Reading:
         if self._proc.blocked is not None:
@@ -559,6 +620,7 @@ class _EegChannel(_Channel):
         self._link = EegLink(link or LinkConfig(), clock, sampling_hz)
         self._quality: LinkQuality = "ok"  # о каком уровне уже сказано в журнале
         self._bad_since: float | None = None  # с какого момента связь плохая
+        self._blocks_info = ("", "")  # задача и скорость точки последнего шага `blocks`
 
     def record_to(self, recorder: SignalRecorder) -> None:
         self.recorder = recorder
@@ -627,16 +689,11 @@ class _EegChannel(_Channel):
         return batch.packets if self._link.numbered else None
 
     def _status(self) -> LinkStatus:
-        status = self._link.status()
-        if self.recovering():
-            return LinkStatus("recovering", status.delivery)
-        return status
+        return self._with_recovery(self._link.status())
 
     def link(self) -> LinkStatus | None:
-        if self.sensor.state != "connected":
-            return LinkStatus("recovering") if self.recovering() else None
         with self._lock:
-            return self._status()
+            return self._status() if self.sensor.state == "connected" else self._lost_link()
 
     def _follow_link(self) -> None:
         """Плохая связь прерывает идущую калибровку с понятной причиной; смена - в журнал."""
@@ -702,11 +759,31 @@ class _EegChannel(_Channel):
         with self._lock:
             self._refuse_on_bad_link()
             self._proc.start_calibration(step, duration_s)
+            if step == "blocks":
+                self._blocks_info = ("attention", "")
 
-    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
+    def start_blocks(
+        self,
+        task: EegTask,
+        dot_speed: DotSpeed | float | None = None,
+        round_: BlockRound | None = None,
+    ) -> None:
         with self._lock:
             self._refuse_on_bad_link()
             self._proc.start_calibration("blocks", task=task, round_=round_)
+            moving = dot_speed if task == "attention" else None  # точка движется только в ней
+            self._blocks_info = (task, speed_label(moving))
+        if round_ is not None:
+            log.info(
+                "калибровка ЭЭГ: начат круг %d (%s), задача %s, скорость точки %s",
+                round_.number,
+                "проверочный" if round_.verify else "обычный",
+                task,
+                speed_label(moving) or "-",
+            )
+
+    def _task_info(self, step: CalibrationStep) -> tuple[str, str]:
+        return self._blocks_info if step == "blocks" else ("", "")
 
     def _refuse_on_bad_link(self) -> None:
         """Плохая связь или восстановление: калибровка не начинается, причина понятна."""
@@ -771,7 +848,9 @@ class _EegChannel(_Channel):
         self._record_contact(recorder)
         with self._lock:
             marks = self._proc.drain_marks()
+            info = self._blocks_info
         for mark in marks:
+            task, dot_speed = info if mark.name in BLOCK_MARKS else ("", "")
             recorder.event(
                 mark.name,
                 self.name,
@@ -780,6 +859,8 @@ class _EegChannel(_Channel):
                 label=mark.label,
                 t=mark.t,
                 numbers=mark.numbers,
+                task=task,
+                dot_speed=dot_speed,
             )
 
     def calibration_status(self) -> CalibrationProgress | None:
@@ -1049,10 +1130,15 @@ class HardwareSource:
         channel.start_calibration(step, segments, duration_s)
         self._after_start(channel, step)
 
-    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
+    def start_blocks(
+        self,
+        task: EegTask,
+        dot_speed: DotSpeed | float | None = None,
+        round_: BlockRound | None = None,
+    ) -> None:
         channel = self._channel("eeg")
         assert isinstance(channel, _EegChannel)
-        channel.start_blocks(task, round_)
+        channel.start_blocks(task, dot_speed, round_)
         self._after_start(channel, "blocks")
 
     def _after_start(self, channel: _Channel, step: CalibrationStep) -> None:

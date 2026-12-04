@@ -24,7 +24,7 @@ def make(script: str) -> tuple[EmulatedSource, Clock]:
 def circle(
     source: EmulatedSource, clock: Clock, number: int, verify: bool = False
 ) -> CalibrationProgress:
-    source.start_blocks("attention", BlockRound(number, verify))
+    source.start_blocks("attention", None, BlockRound(number, verify))
     running = source.calibration_status("eeg")
     assert running is not None and (running.status, running.verdict) == ("running", None)
     clock.now += 100
@@ -79,7 +79,7 @@ def test_scripted_emulator_looks_like_sensors_to_the_launcher() -> None:
 
 def test_failure_key_leaves_a_round_without_verdict() -> None:
     source, clock = make("0.8")
-    source.start_blocks("attention", BlockRound(1))
+    source.start_blocks("attention", None, BlockRound(1))
     source.set_keys({FAIL_KEY})
     clock.now += 100
     status = source.calibration_status("eeg")

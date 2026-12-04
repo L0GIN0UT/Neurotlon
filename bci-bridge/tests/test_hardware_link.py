@@ -9,11 +9,12 @@ import numpy as np
 import pytest
 
 from neurotlon_bridge.config import BridgeConfig, ConfigError, parse_config
+from neurotlon_bridge.devices.base import PACKET_MODULUS
 from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor
 from neurotlon_bridge.hardware_source import HardwareSource
 from neurotlon_bridge.processing.emg import EmgConfig
-from neurotlon_bridge.processing.link import PACKET_MODULUS, LinkConfig
-from neurotlon_bridge.source import BurstEvent, CalibrationRefused, StrikeEvent
+from neurotlon_bridge.processing.link import LinkConfig
+from neurotlon_bridge.source import BurstEvent, CalibrationRefused, LinkStatus, StrikeEvent
 from neurotlon_contracts.sensor_devices import DeviceRef
 
 FAST_EMG = EmgConfig(
@@ -71,7 +72,9 @@ class Rig:
             samples = self.rng.normal(0, sigma, SIZE) * 1e-6
             self.clock.advance(SIZE / 1000)
             if keep(self.index):
-                number = (65400 + self.index) % PACKET_MODULUS  # по дороге оборот счётчика
+                number = (65400 + self.index) % PACKET_MODULUS[
+                    "callibri"
+                ]  # по дороге оборот счётчика
                 self.raw.emit_samples([[v] for v in samples.tolist()], [(number, SIZE)])
             self.index += 1
             self.src.step()
@@ -200,7 +203,7 @@ def test_reconnect_forgets_the_link_history() -> None:
     rig.run(7.0, REST, share(0.5))
     rig.raw.emit_state(False)
     rig.src.step()
-    assert rig.src.link("emg") is None
+    assert rig.src.link("emg") == LinkStatus("recovering")  # прежней доли доставки нет
     rig.raw.emit_state(True)
     rig.index = 0
     rig.run(0.2, REST)

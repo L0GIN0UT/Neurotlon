@@ -7,7 +7,13 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, cast, get_args
 
-from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask, RoundVerdict
+from neurotlon_contracts.eeg_blocks import (
+    DOT_SPEED_MAX,
+    BlockPhase,
+    DotSpeed,
+    EegTask,
+    RoundVerdict,
+)
 from neurotlon_contracts.electrodes import Electrode, parse_items, to_items
 
 from .source import (
@@ -42,6 +48,7 @@ _REASONS = frozenset(get_args(InvalidReason))
 _PHASES = frozenset(get_args(Phase))  # сегменты `cycle`
 _BLOCK_PHASES = frozenset(get_args(BlockPhase))
 _EEG_TASKS = frozenset(get_args(EegTask))
+_DOT_SPEEDS = frozenset(get_args(DotSpeed))
 _VERDICTS = frozenset(get_args(RoundVerdict))
 ROUND_MAX = 99
 _TRIAL_EVENTS = frozenset(get_args(TrialEvent))
@@ -74,6 +81,7 @@ class Sensor:
     battery: int | None = None
     quality: LinkQuality | None = None  # поток ЭМГ; нет поля - замечаний нет
     delivery: float | None = None  # доля дошедших пакетов 0…1
+    gave_up: bool = False  # попытки восстановления кончились: выключить и включить датчик
 
 
 @dataclass(frozen=True)
@@ -121,6 +129,7 @@ class Calibrate:
     segments: tuple[Segment, ...] | None = None
     duration_s: float | None = None
     task: EegTask | None = None
+    dot_speed: DotSpeed | float | None = None  # скорость точки на экране, только для записи
     round: int | None = None  # круг серии калибровки, только `blocks`
     verify: bool | None = None  # только вместе с `round`
 
@@ -195,6 +204,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 out["quality"] = msg.quality
             if msg.delivery is not None:
                 out["delivery"] = _clamp(msg.delivery)
+            if msg.gave_up:
+                out["gave_up"] = True
             return out
         case Calibration():
             out = {
@@ -255,6 +266,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 request["duration_s"] = msg.duration_s
             if msg.task is not None:
                 request["task"] = msg.task
+            if msg.dot_speed is not None:
+                request["dot_speed"] = msg.dot_speed
             if msg.round is not None:
                 request["round"] = msg.round
                 if msg.verify is not None:
@@ -334,6 +347,16 @@ def _optional_phase(value: object) -> Phase | BlockPhase | None:
 
 def _optional_task(value: object) -> EegTask | None:
     return cast(EegTask, value) if isinstance(value, str) and value in _EEG_TASKS else None
+
+
+def _optional_dot_speed(value: object) -> DotSpeed | float | None:
+    """Название настройки или предел скорости числом. Только для записи: незнакомое значение не
+    повод отклонять калибровку."""
+    if isinstance(value, str):
+        return cast(DotSpeed, value) if value in _DOT_SPEEDS else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if 0 < value <= DOT_SPEED_MAX else None
 
 
 def _optional_quality(value: object) -> LinkQuality | None:
@@ -466,6 +489,7 @@ def _decode_sensor(data: dict[str, Any]) -> Sensor:
         None if battery is None else int(_number(battery, "battery")),
         _optional_quality(data.get("quality")),
         None if delivery is None else _clamp(delivery),
+        data.get("gave_up") is True,
     )
 
 
@@ -512,6 +536,7 @@ def _decode_calibrate(data: dict[str, Any]) -> Calibrate:
         _parse_segments(data.get("segments")),
         duration or None,  # 0 — незаданное поле Unity
         task,
+        _optional_dot_speed(data.get("dot_speed")) if step == "blocks" else None,
         number,
         verify,
     )
