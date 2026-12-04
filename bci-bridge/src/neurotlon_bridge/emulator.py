@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from neurotlon_contracts.eeg_blocks import EegTask
 from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
+from .emulator_rounds import EmulatedRound, ScriptedRounds
 from .processing.burst import BurstConfig, BurstDetector
 from .processing.cycle import CycleTimeline, default_segments
 from .processing.eeg import EegConfig
@@ -20,6 +21,7 @@ from .processing.link import LinkConfig, link_level, link_reason
 from .source import (
     MAX_PENDING_BURSTS,
     MAX_PENDING_STRIKES,
+    BlockRound,
     BurstEvent,
     CalibrationProgress,
     CalibrationRefused,
@@ -88,6 +90,8 @@ class _Run:
     timeline: CycleTimeline | None = None
     task: EegTask = "attention"  # только `blocks`
     failed: str | None = None
+    circle: EmulatedRound | None = None  # круг серии: что из него получится
+    settled: bool = False
 
 
 def _emulated_steps(signal: str) -> frozenset[CalibrationStep]:
@@ -111,7 +115,10 @@ class EmulatedSource:
         signals: Collection[str] | None = None,
         link: LinkConfig | None = None,
         contact: str = "good",
+        rounds: tuple[float | str, ...] | None = None,
     ) -> None:
+        """`rounds` - результаты кругов калибровки ЭЭГ (`emulator_rounds`). С ними эмулятор
+        выглядит для клиента датчиками на связи, и калибровка проходится как настоящая."""
         if contact not in CONTACT_PRESETS:
             raise ValueError(f"unknown contact preset: {contact}")
         self._contact = contact
@@ -122,6 +129,8 @@ class EmulatedSource:
         self._keys: frozenset[str] = frozenset()
         self._values = {s: (0.5 if s == "eeg" else 0.0) for s in self._signals}
         self._runs: dict[str, _Run] = {}
+        self._scripted = rounds is not None
+        self._rounds = ScriptedRounds() if rounds is None else ScriptedRounds(rounds)
         self._emg = emg or EmgConfig()
         cfg = burst or BurstConfig()
         emg_signals = [s for s in self._signals if s != "eeg"]
@@ -266,7 +275,7 @@ class EmulatedSource:
 
     def state(self, signal: str) -> SensorState:
         self._check(signal)
-        return "emulated"
+        return "connected" if self._scripted else "emulated"
 
     def battery(self, signal: str) -> int | None:
         self._check(signal)
@@ -313,10 +322,28 @@ class EmulatedSource:
             return True
         return run.step == "baseline" and run.failed is None and self._progress(run) >= 1.0
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
+        with self._lock:
+            self._settle_round()
+            if round_ is None:
+                self._rounds.forget_candidate()
         self.start_calibration("eeg", "blocks")
         with self._lock:
-            self._runs["eeg"].task = task
+            run = self._runs["eeg"]
+            run.task = task
+            if round_ is not None:
+                run.circle = self._rounds.plan(round_)
+
+    def _settle_round(self) -> None:
+        """Учесть в серии дошедший до конца круг. Вызывать под замком."""
+        run = self._runs.get("eeg")
+        if run is None or run.circle is None or run.settled or not self._finished(run):
+            return
+        run.settled = True
+        self._rounds.settle(run.circle)
+
+    def _finished(self, run: _Run) -> bool:
+        return run.failed is None and self._progress(run) >= 1.0
 
     def start_trial(self) -> None:
         """Значения эмулятора шкалы не имеют: проба ничего не меняет."""
@@ -331,9 +358,9 @@ class EmulatedSource:
         """Задача пройденного шага `blocks`: по ней игру проверяют без датчиков."""
         with self._lock:
             run = self._runs.get("eeg")
-            if run is None or run.step != "blocks" or run.failed is not None:
+            if run is None or run.step != "blocks" or not self._finished(run):
                 return None
-            return run.task if self._progress(run) >= 1.0 else None
+            return run.task
 
     def _calibrating(self, signal: str) -> bool:
         run = self._runs.get(signal)
@@ -364,7 +391,9 @@ class EmulatedSource:
                 return CalibrationProgress(step, "failed", 0.0, run.failed)
             progress = self._progress(run)
             if progress >= 1.0:
-                return CalibrationProgress(step, "done", 1.0)
+                if run.circle is None:
+                    return CalibrationProgress(step, "done", 1.0)
+                return self._round_result(run.circle)
             if step == "blocks":
                 return self._blocks_progress(run, max(0.0, progress))
             if run.timeline is None:
@@ -373,6 +402,21 @@ class EmulatedSource:
             return CalibrationProgress(
                 step, "running", max(0.0, progress), None, pos.segment, pos.phase, pos.phase_left_s
             )
+
+    def _round_result(self, circle: EmulatedRound) -> CalibrationProgress:
+        self._settle_round()
+        done = circle.verdict == "confirmed"
+        return CalibrationProgress(
+            "blocks",
+            "done" if done else "failed",
+            1.0 if done else 0.0,
+            circle.reason,
+            fallback=not done,
+            verdict=circle.verdict,
+            verify=circle.verify,
+            auc=circle.auc,
+            pooled_auc=circle.pooled_auc,
+        )
 
     def _blocks_progress(self, run: _Run, progress: float) -> CalibrationProgress:
         schedule = BlockSchedule(BLOCKS_FS)
@@ -391,15 +435,23 @@ class EmulatedSource:
         )
 
     def is_calibrated(self, signal: str) -> bool:
+        """Обычному эмулятору калибровка не нужна; с кругами - как у датчиков."""
         self._check(signal)
-        return False  # калибровка не нужна: сигналы эмулятора действительны всегда
+        with self._lock:
+            run = self._runs.get(signal)
+            return self._scripted and run is not None and self._finished(run)
 
     def is_focused(self, signal: str) -> bool:
         self._check(signal)
-        return False  # как `is_calibrated`
+        with self._lock:
+            run = self._runs.get(signal)
+            if not self._scripted or run is None or run.step != "blocks":
+                return False
+            return self._finished(run) and (run.circle is None or run.circle.verdict == "confirmed")
 
     def reset(self) -> None:
         with self._lock:
+            self._rounds.clear()
             self._runs.clear()
             for detector in self._detectors.values():
                 detector.reset()

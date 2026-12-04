@@ -51,6 +51,7 @@ from .source import (
     EEG_STEPS,
     EMG_STEPS,
     NO_BLOCK_SCALE_REASON,
+    BlockRound,
     BurstEvent,
     CalibrationProgress,
     CalibrationRefused,
@@ -702,10 +703,10 @@ class _EegChannel(_Channel):
             self._refuse_on_bad_link()
             self._proc.start_calibration(step, duration_s)
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
         with self._lock:
             self._refuse_on_bad_link()
-            self._proc.start_calibration("blocks", task=task)
+            self._proc.start_calibration("blocks", task=task, round_=round_)
 
     def _refuse_on_bad_link(self) -> None:
         """Плохая связь или восстановление: калибровка не начинается, причина понятна."""
@@ -1048,10 +1049,10 @@ class HardwareSource:
         channel.start_calibration(step, segments, duration_s)
         self._after_start(channel, step)
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(self, task: EegTask, round_: BlockRound | None = None) -> None:
         channel = self._channel("eeg")
         assert isinstance(channel, _EegChannel)
-        channel.start_blocks(task)
+        channel.start_blocks(task, round_)
         self._after_start(channel, "blocks")
 
     def _after_start(self, channel: _Channel, step: CalibrationStep) -> None:

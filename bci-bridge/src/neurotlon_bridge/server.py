@@ -15,6 +15,7 @@ from . import protocol
 from .source import (
     BLOCKS_UNSUPPORTED_REASON,
     FOCUS_REPLACED_REASON,
+    BlockRound,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
@@ -38,8 +39,9 @@ FEATURES: tuple[Feature, ...] = (
     "strike",
     "eeg_blocks",
     "eeg_trial",
+    "eeg_rounds",
 )
-EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eeg_trial"})
+EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eeg_trial", "eeg_rounds"})
 LINK_INTERVAL_S = 1.0  # как часто повторять `sensor`, когда меняется только доля дошедших пакетов
 MAX_OPEN_STRIKES = 16  # сколько сокращений ждут своей силы; отменённые вытесняются
 
@@ -287,7 +289,8 @@ class BridgeServer:
     def _start_calibration(self, msg: protocol.Calibrate) -> None:
         """Передать источнику только поля, относящиеся к шагу."""
         if msg.step == "blocks":
-            self._source.start_blocks(msg.task or "attention")
+            circle = None if msg.round is None else BlockRound(msg.round, bool(msg.verify))
+            self._source.start_blocks(msg.task or "attention", circle)
             return
         segments = msg.segments if msg.step == "cycle" else None
         duration_s = msg.duration_s if msg.step == "baseline" else None
@@ -415,6 +418,10 @@ class BridgeServer:
                 cur.phase_left_s if running else None,
                 cur.prep_left_s if running else None,
                 True if cur.status == "failed" and cur.fallback else None,
+                cur.verdict,
+                cur.verify,
+                cur.auc,
+                cur.pooled_auc,
             )
             out.append(protocol.encode(message))
         return out
