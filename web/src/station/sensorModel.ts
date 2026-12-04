@@ -15,7 +15,9 @@ export function signalWarning(
   quality: string | null | undefined,
   delivery: number | null | undefined,
   title = 'ЭМГ',
+  gaveUp = false,
 ): string | null {
+  if (gaveUp) return t.SIGNAL_WARNING.gaveUp
   if (quality === 'flat') return t.SIGNAL_WARNING.flat
   if (quality === 'rail') return t.SIGNAL_WARNING.rail
   if (quality === 'recovering') return t.SIGNAL_WARNING.recovering(title)

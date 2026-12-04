@@ -53,6 +53,21 @@ describe('signalWarning for EEG and recovery', () => {
   })
 })
 
+describe('sensor the bridge could not restore', () => {
+  const text = 'Связь с датчиком не восстановилась: выключите и включите датчик'
+
+  it('replaces the link warning with what the volunteer has to do', () => {
+    expect(signalWarning('recovering', null, 'ЭЭГ', true)).toBe(text)
+    expect(signalWarning('bad', 0.2, 'ЭЭГ', true)).toBe(text)
+  })
+
+  it('names the sensor on the calibration screen', () => {
+    show([emg(), emg({ signal: 'eeg', title: 'ЭЭГ', state: 'disconnected', quality: 'bad', gave_up: true })])
+    expect(screen.getByTestId('signal-warnings').textContent).toContain(text)
+    expect(screen.getByTestId('signal-warnings').textContent).toContain('ЭЭГ')
+  })
+})
+
 describe('calibration screen', () => {
   it('warns the volunteer about a bad link', () => {
     show([emg({ quality: 'bad', delivery: 0.52 })])
