@@ -50,7 +50,7 @@ namespace Neurotlon.Games.Darts
                 Concentration += (Math.Max(0f, Math.Min(1f, eeg.Value)) - Concentration) * k;
             }
             Radius = t.CircleMaxRadius + (t.CircleMinRadius - t.CircleMaxRadius) * Concentration;
-            phase += dt / t.AimSegmentSeconds;
+            phase += dt * t.AimSpeed / t.AimSegmentSeconds;      // aim_speed ускоряет только блуждание, не радиус и историю
             while (phase >= 1f)
             {
                 phase -= 1f;

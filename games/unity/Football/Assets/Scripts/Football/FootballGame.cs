@@ -144,6 +144,8 @@ namespace Neurotlon.Games.Football
             return new FootballRules(settings, Steering.Create(mode, settings), FootballRules.Order(ReadArg("--element")));
         }
 
+        protected override bool ShowsSensorWarning { get { return true; } }
+
         protected override void OnGameStart()
         {
             PrepareWorld();

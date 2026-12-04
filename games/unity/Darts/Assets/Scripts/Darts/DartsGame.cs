@@ -98,7 +98,10 @@ namespace Neurotlon.Games.Darts
         {
             tuning.Throws = Launch.DartsThrows;
             tuning.MinForce = Launch.ReachForce;
+            tuning.AimSpeed = Launch.AimSpeed;
         }
+
+        protected override bool ShowsSensorWarning { get { return true; } }
 
         protected override void OnGameStart()
         {

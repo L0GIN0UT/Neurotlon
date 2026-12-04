@@ -18,7 +18,14 @@ from neurotlon_bridge import client as bridge_client
 from neurotlon_contracts.contract import result_problem
 from neurotlon_contracts.eeg_blocks import TRIAL_MIN_S
 from neurotlon_games.sdk import app
-from neurotlon_games.sdk.launch import REACH_FORCE_DEFAULT, REACH_FORCE_MAX, REACH_FORCE_MIN
+from neurotlon_games.sdk.launch import (
+    AIM_SPEED_DEFAULT,
+    AIM_SPEED_MAX,
+    AIM_SPEED_MIN,
+    REACH_FORCE_DEFAULT,
+    REACH_FORCE_MAX,
+    REACH_FORCE_MIN,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "games" / "unity" / "NeurotlonKit" / "Runtime"
@@ -123,6 +130,7 @@ def test_message_type_constants_match_schema() -> None:
 
 ENUM_PREFIXES: list[tuple[str, set[str]]] = [
     ("SensorState", set(BD["SensorState"]["enum"])),
+    ("LinkQuality", set(BD["LinkQuality"]["enum"])),
     ("Signal", set(BD["SignalName"]["enum"])),
     ("Step", set(BD["CalibrationStep"]["enum"])),
     ("Invalid", set(BD["InvalidReason"]["enum"])),
@@ -465,6 +473,31 @@ def test_games_take_the_reach_force_from_the_launch(tuning: str, game: str) -> N
     assert default in (unity / tuning).read_text(encoding="utf-8")
     assert "tuning.MinForce = Launch.ReachForce;" in (unity / game).read_text(encoding="utf-8")
     assert number(consts(source("NeurotlonStrike.cs"), "float"), "DefaultOnLevel") == 0.25
+
+
+def test_aim_speed_limits_match_the_contract_and_the_python_sdk() -> None:
+    schema = LD["AimSpeed"]
+    assert LD["DartsRules"]["properties"]["aim_speed"] == {"$ref": "#/$defs/AimSpeed"}
+    floats = consts(source("NeurotlonProtocol.cs"), "float")
+    launch = source("NeurotlonLaunch.cs")
+    for name, python, key in (
+        ("Min", AIM_SPEED_MIN, "minimum"),
+        ("Max", AIM_SPEED_MAX, "maximum"),
+        ("Default", AIM_SPEED_DEFAULT, "default"),
+    ):
+        assert number(floats, f"AimSpeed{name}") == python == schema[key], key
+        assert f"NeurotlonProtocol.AimSpeed{name}" in launch
+
+
+def test_darts_takes_the_aim_speed_from_the_launch() -> None:
+    darts = ROOT / "games" / "unity" / "Darts" / "Assets" / "Scripts" / "Darts"
+    assert "tuning.AimSpeed = Launch.AimSpeed;" in (darts / "DartsGame.cs").read_text("utf-8")
+
+
+@pytest.mark.parametrize(("game", "shows"), [("Darts", True), ("Football", True), ("Pong", False)])
+def test_darts_and_football_warn_about_the_muscle_sensor(game: str, shows: bool) -> None:
+    path = ROOT / "games" / "unity" / game / "Assets" / "Scripts" / game / f"{game}Game.cs"
+    assert ("bool ShowsSensorWarning { get { return true; } }" in path.read_text("utf-8")) is shows
 
 
 def test_pong_has_no_time_limit() -> None:

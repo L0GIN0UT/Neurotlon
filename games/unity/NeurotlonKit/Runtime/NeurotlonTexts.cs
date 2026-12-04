@@ -21,6 +21,10 @@ namespace Neurotlon
         public const string Sensor1Left = "Датчик 1 (влево)";
         public const string Sensor2Right = "Датчик 2 (вправо)";
 
+        // Поток датчика мышцы плохой (sensor.quality) или мост не смог восстановить связь (sensor.gave_up).
+        public const string MuscleSignalBad = "Плохой сигнал датчика мышцы: позовите волонтёра";
+        public const string MuscleLinkGaveUp = "Связь с датчиком не восстановилась: позовите волонтёра";
+
         // Проба возможностей после обучения; на экране она называется тренировкой.
         public const string TrialTitle = "ТРЕНИРОВКА: очки не идут";
         public const string TrialNoScore = "Очки не идут";               // когда «Тренировка» уже стоит на плашке счёта
