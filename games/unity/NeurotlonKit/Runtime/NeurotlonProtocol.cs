@@ -43,6 +43,7 @@ namespace Neurotlon
         public const string FeatureEegFocus = "eeg_focus";
         public const string FeatureEegBlocks = "eeg_blocks";
         public const string FeatureEegTrial = "eeg_trial";
+        public const string FeatureEegRounds = "eeg_rounds";
 
         // Метод обработки ЭЭГ (EegMethod)
         public const string EegMethodEmotions = "emotions";
@@ -53,6 +54,14 @@ namespace Neurotlon
         public const string SensorStateConnected = "connected";
         public const string SensorStateDisconnected = "disconnected";
         public const string SensorStateEmulated = "emulated";
+
+        // Качество потока датчика (LinkQuality, sensor.quality); нет поля значит ok
+        public const string LinkQualityOk = "ok";
+        public const string LinkQualityPoor = "poor";
+        public const string LinkQualityBad = "bad";
+        public const string LinkQualityFlat = "flat";
+        public const string LinkQualityRail = "rail";
+        public const string LinkQualityRecovering = "recovering";
 
         // Почему значение нельзя использовать (InvalidReason)
         public const string InvalidArtifact = "artifact";
@@ -96,6 +105,7 @@ namespace Neurotlon
         public const string MessageCalibrate = "calibrate";
         public const string MessageReset = "reset";
         public const string MessageTrial = "trial";
+        public const string MessageElectrodes = "electrodes"; // посадка электродов для лаунчера: игра пропускает
 
         // Лимиты схемы Result
         public const int ResultReasonMaxLength = 200;
@@ -129,6 +139,10 @@ namespace Neurotlon
         public const float ReachForceMin = 0.35f;
         public const float ReachForceMax = 0.9f;
         public const float ReachForceDefault = 0.6f;
+        // aim_speed (дартс): во сколько раз быстрее обычного ходит точка прицела
+        public const float AimSpeedMin = 1f;
+        public const float AimSpeedMax = 1.5f;
+        public const float AimSpeedDefault = 1f;
 
         // Набор дисциплины по умолчанию (launch.signals не передан). Чем игра пользуется на деле: NeurotlonLaunch.Signals.
         public static string[] SignalsFor(string discipline)

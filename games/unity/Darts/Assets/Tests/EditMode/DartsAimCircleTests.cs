@@ -159,6 +159,77 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(a.Z, b.Z);
         }
 
+        static int Bits(float value)
+        {
+            return BitConverter.ToInt32(BitConverter.GetBytes(value), 0);
+        }
+
+        // Эталон снят до появления aim_speed: при 1,0 путь точки тот же до бита.
+        [Test]
+        public void AtTheDefaultAimSpeedThePathIsBitForBitAsBefore()
+        {
+            int[] golden =
+            {
+                -1106827059, 1036974363, 1037741250, -1123675948, -1122296497, -1118527487,
+                -1104523409, -1113729945, 1036902921, -1133983528, 1042278009, -1106347642,
+            };
+            var aim = NewAim(21, new DartsTuning { AimSpeed = 1f });
+            var path = new System.Collections.Generic.List<int>();
+            for (int i = 1; i <= 600; i++)
+            {
+                aim.Step(Dt, (i / 90) % 2 == 0 ? 0.2f : 0.9f);
+                if (i % 100 != 0) continue;
+                path.Add(Bits(aim.X));
+                path.Add(Bits(aim.Z));
+            }
+            Assert.AreEqual(1f, new DartsTuning().AimSpeed);
+            CollectionAssert.AreEqual(golden, path);
+        }
+
+        [TestCase(1.25f)]
+        [TestCase(1.5f)]
+        public void AimSpeedMovesThePointFasterAlongTheSamePath(float speed)
+        {
+            var fast = NewAim(8, new DartsTuning { AimSpeed = speed });
+            var usual = NewAim(8);
+            for (int i = 0; i < 600; i++)
+            {
+                fast.Step(Dt, null);
+                usual.Step(Dt * speed, null);
+                Assert.AreEqual(usual.X, fast.X, 2e-3f);
+                Assert.AreEqual(usual.Z, fast.Z, 2e-3f);
+            }
+        }
+
+        [Test]
+        public void AimSpeedDoesNotChangeTheCircle()
+        {
+            var fast = NewAim(8, new DartsTuning { AimSpeed = 1.5f });
+            var usual = NewAim(8);
+            for (int i = 0; i < 3000; i++)
+            {
+                float eeg = (i / 90) % 2 == 0 ? 0f : 1f;
+                fast.Step(Dt, eeg);
+                usual.Step(Dt, eeg);
+                Assert.AreEqual(usual.Radius, fast.Radius);
+                Assert.AreEqual(usual.Concentration, fast.Concentration);
+                Assert.LessOrEqual(Distance(fast.X, fast.Z), fast.Radius + 1e-5f);
+            }
+        }
+
+        [Test]
+        public void ThePastPositionIsRememberedAtTheHighestAimSpeed()
+        {
+            var aim = NewAim(4, new DartsTuning { AimSpeed = 1.5f });
+            Run(aim, 2f, 0f);
+            float x = aim.X, z = aim.Z;
+            for (int i = 0; i < 18; i++) aim.Step(Dt, 0f);      // 0,3 с настоящего времени, скорость на него не влияет
+            float px, pz;
+            aim.PointAgo(0.3f, out px, out pz);
+            Assert.AreEqual(x, px, 3e-3f);
+            Assert.AreEqual(z, pz, 3e-3f);
+        }
+
         [Test]
         public void ThePastPositionIsRemembered()
         {

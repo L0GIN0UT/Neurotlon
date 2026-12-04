@@ -586,6 +586,7 @@ def test_cli_parses_signals_and_rules() -> None:
     assert parse_rule("throws=10") == ("throws", 10)
     assert parse_rule("single_sensor=true") == ("single_sensor", True)
     assert parse_rule("reach_force=0.35") == ("reach_force", 0.35)
+    assert parse_rule("aim_speed=1.5") == ("aim_speed", 1.5)
     for bad in ("throws", "throws=много", "=1", "reach_force=nan", "reach_force=inf"):
         with pytest.raises(argparse.ArgumentTypeError):
             parse_rule(bad)

@@ -85,6 +85,22 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(expected, r.ResultOf(0));
         }
 
+        [TestCase(1f)]
+        [TestCase(1.5f)]
+        public void AtAnyAimSpeedTheThrowGoesToTheAimPointOfTheJerk(float speed)
+        {
+            var r = new DartsRules(new DartsTuning { AimSpeed = speed }, Seeded(2));
+            RunUntil(r, () => false, 0.5f, 2f);
+            float x = r.AimX, z = r.AimZ;                                   // момент рывка
+            for (int i = 0; i < 30; i++) r.Step(Dt, 0.5f);                  // сила известна через 0,3 с
+            Assert.IsTrue(r.Throw(0.9f, 0.3f));
+            Assert.AreEqual(x, r.HitX, 5e-3f);
+            Assert.AreEqual(z, r.HitZ, 5e-3f);
+            int expected = DartsRules.PointsFor(r.Tuning, r.HitX, r.HitZ);
+            RunUntil(r, () => r.ThrowsMade == 1);
+            Assert.AreEqual(expected, r.Score);
+        }
+
         [Test]
         public void WeakThrowFallsShortAndSpendsTheAttempt()
         {
