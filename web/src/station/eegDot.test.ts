@@ -4,19 +4,21 @@ import {
   BLOCKS_TOTAL,
   DEFAULT_DOT_SPEED,
   DOT_MOTIONS,
+  DOT_SPEED_MAX,
   DOT_SPEEDS,
   dotMotion,
   dotPosition,
   MAX_AREA_RADIUS,
+  motionAt,
   RETURN_S,
   returnPosition,
 } from './eegDot.ts'
-import type { DotSpeed } from './eegDot.ts'
+import type { DotPace, DotSpeed } from './eegDot.ts'
 
 const STEP = 0.005
 const times = (seconds: number) => Array.from({ length: Math.round(seconds / STEP) + 1 }, (_, i) => i * STEP)
 
-function measure(speed: DotSpeed, seconds: number) {
+function measure(speed: DotPace, seconds: number) {
   let previous = dotPosition(0, speed)
   let max = 0
   let path = 0
@@ -45,13 +47,37 @@ const LIMITS: Record<DotSpeed, { radius: number; max: number; ramp: number }> = 
 }
 
 describe('moving dot trajectory', () => {
-  it('offers three speeds, fast by default and for unknown values', () => {
+  it('offers three speeds, the fastest by default and for unknown values', () => {
     expect(DOT_SPEEDS).toEqual(['calm', 'fast', 'very_fast'])
-    expect(DEFAULT_DOT_SPEED).toBe('fast')
-    expect(dotMotion(undefined)).toBe('fast')
-    expect(dotMotion('warp')).toBe('fast')
+    expect(DEFAULT_DOT_SPEED).toBe('very_fast')
+    expect(dotMotion(undefined)).toBe('very_fast')
+    expect(dotMotion('warp')).toBe('very_fast')
     expect(dotMotion('calm')).toBe('calm')
-    expect(dotPosition(7)).toEqual(dotPosition(7, 'fast'))
+    expect(dotPosition(7)).toEqual(dotPosition(7, 'very_fast'))
+  })
+
+  it.each(DOT_SPEEDS)('%s given as a number is the same motion', (speed) => {
+    expect(motionAt(DOT_MOTIONS[speed].maxSpeed)).toEqual(DOT_MOTIONS[speed])
+    expect(dotPosition(9.3, DOT_MOTIONS[speed].maxSpeed)).toEqual(dotPosition(9.3, speed))
+  })
+
+  // скорости лестницы кругов: 0.48 x 1.10, x 1.35, x 1.70 и потолок
+  it.each([0.216, 0.4, 0.528, 0.648, 0.816, 0.8976, 0.96])('keeps %s inside the circle, smooth and within the limit', (limit) => {
+    const seen = measure(limit, 600)
+    expect(seen.reach).toBeLessThanOrEqual(motionAt(limit).radius)
+    expect(motionAt(limit).radius).toBeLessThanOrEqual(0.2)
+    expect(seen.max).toBeLessThanOrEqual(limit)
+    expect(seen.max).toBeGreaterThan(limit * 0.9)
+    expect(seen.turn).toBeLessThan(6) // высот окна на с²: путь без рывков и на потолке
+    expect(dotPosition(0, limit)).toEqual({ x: 0, y: 0 })
+    const first = dotPosition(0.05, limit)
+    expect(Math.hypot(first.x, first.y) / 0.05).toBeLessThan(0.03)
+  })
+
+  it('never passes the ceiling and never gets slower than the calm dot', () => {
+    expect(DOT_SPEED_MAX).toBe(2 * DOT_MOTIONS.very_fast.maxSpeed)
+    expect(motionAt(5).maxSpeed).toBe(DOT_SPEED_MAX)
+    expect(motionAt(0)).toEqual(DOT_MOTIONS.calm)
   })
 
   it.each(DOT_SPEEDS)('%s starts in the centre and eases out of it', (speed) => {

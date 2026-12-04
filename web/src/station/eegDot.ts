@@ -6,9 +6,11 @@ export const BLOCK_S = 15
 export const BLOCKS_TOTAL = 4
 
 export const DOT_SPEEDS = ['calm', 'fast', 'very_fast'] as const
-/** Настройка стенда «Скорость точки»: те же значения в `config.py` лаунчера (сверяется его тестом). */
+/** Настройка стенда «Начальная скорость точки»: те же значения в `config.py` лаунчера (сверяется его тестом). */
 export type DotSpeed = (typeof DOT_SPEEDS)[number]
-export const DEFAULT_DOT_SPEED: DotSpeed = 'fast'
+export const DEFAULT_DOT_SPEED: DotSpeed = 'very_fast'
+/** Потолок скорости точки на кругах калибровки: `DOT_SPEED_MAX` в `neurotlon_contracts`. */
+export const DOT_SPEED_MAX = 0.96
 
 /** Наибольший радиус круга движения: дальше точка наезжает на тексты. Под него размечен экран. */
 export const MAX_AREA_RADIUS = 0.18
@@ -34,6 +36,21 @@ export const DOT_MOTIONS: Record<DotSpeed, DotMotion> = {
 export const dotMotion = (value: string | undefined): DotSpeed =>
   DOT_SPEEDS.find((speed) => speed === value) ?? DEFAULT_DOT_SPEED
 
+/** Движение с пределом скорости `speed`: круг и плавный старт ближайшей настройки не медленнее
+ * (выше «очень быстрой» её же), частоты траектории растут вместе с пределом. */
+export function motionAt(speed: number): DotMotion {
+  const limit = Math.min(DOT_SPEED_MAX, Math.max(DOT_MOTIONS.calm.maxSpeed, speed))
+  const near = DOT_SPEEDS.map((name) => DOT_MOTIONS[name]).find((m) => m.maxSpeed >= limit) ?? DOT_MOTIONS.very_fast
+  const scale = limit / near.maxSpeed
+  // медленнее настройки и выход из центра дольше: иначе на старте точка обгонит предел
+  return { ...near, maxSpeed: limit, rate: near.rate * scale, rampS: near.rampS * Math.max(1, 1 / scale) }
+}
+
+/** Скорость точки: название настройки или предел скорости числом от ядра. */
+export type DotPace = DotSpeed | number
+
+const motionOf = (pace: DotPace): DotMotion => (typeof pace === 'number' ? motionAt(pace) : DOT_MOTIONS[pace])
+
 /** Исходные частоты двух синусов по каждой оси, Гц: несоизмеримы, путь не повторяется за блок. */
 const BASE_HZ = { x: [0.0831, 0.1733], y: [0.1307, 0.0971] } as const
 const WEIGHTS = [0.65, 0.35] as const
@@ -58,9 +75,9 @@ export function returnPosition(from: { x: number; y: number }, t: number): { x: 
 }
 
 /** Смещение точки от центра через `t` секунд после начала задачи. */
-export function dotPosition(t: number, speed: DotSpeed = DEFAULT_DOT_SPEED): { x: number; y: number } {
+export function dotPosition(t: number, pace: DotPace = DEFAULT_DOT_SPEED): { x: number; y: number } {
   if (t <= 0) return { x: 0, y: 0 }
-  const { radius, rate, rampS } = DOT_MOTIONS[speed]
+  const { radius, rate, rampS } = motionOf(pace)
   const x = wave(BASE_HZ.x, t * rate)
   const y = wave(BASE_HZ.y, t * rate)
   const scale = radius * ease(t / rampS)

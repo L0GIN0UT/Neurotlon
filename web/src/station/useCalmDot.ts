@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { dotPosition, RETURN_S, returnPosition } from './eegDot.ts'
-import type { DotSpeed } from './eegDot.ts'
+import type { DotPace } from './eegDot.ts'
 
 type Offset = { x: number; y: number }
 
@@ -25,7 +25,7 @@ function animate(dot: HTMLElement, last: RefObject<Offset>, at: (t: number) => O
 /** Двигает точку на время блока задачи, а после него плавно возвращает в центр. Меняет только
  * саму точку, мимо отрисовки React: рядом с ней во время записи ничего не перерисовывается.
  * Настройка «меньше движения» не учитывается: движение и есть задача. */
-export function useCalmDot(moving: boolean, block: number | null, speed: DotSpeed) {
+export function useCalmDot(moving: boolean, block: number | null, speed: DotPace) {
   const ref = useRef<HTMLSpanElement>(null)
   const last = useRef<Offset>({ x: 0, y: 0 })
   useEffect(() => {

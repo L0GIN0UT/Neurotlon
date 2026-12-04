@@ -17,6 +17,7 @@ import {
   partOf,
   phaseHint,
   phaseWord,
+  roundNumber,
   secondsLeft,
   segmentFills,
   sensorName,
@@ -33,7 +34,7 @@ import {
   trackSignals,
 } from './calibration.ts'
 import type { CalibratingState } from './calibration.ts'
-import { CalmPanel, IntroPanel } from './EegPanels.tsx'
+import { CalmPanel, IntroPanel, PausePanel } from './EegPanels.tsx'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
 import { playerName } from './model.ts'
@@ -115,7 +116,9 @@ function StepCard({
   state: CalibratingState
   send: Send
 }) {
-  const timed = active && isEegStep(step) && state.link !== 'lost' && calibrationStage(state) === 'running'
+  const eeg = active && isEegStep(step) && state.link !== 'lost'
+  const timed = eeg && calibrationStage(state) === 'running'
+  const waiting = eeg && calibrationStage(state) === 'pause' ? roundNumber(step) : null
   return (
     <li
       className={`step-card step-card-${step.status}${active ? ' step-card-active' : ''}`}
@@ -127,7 +130,7 @@ function StepCard({
         <strong>{stepTitle(step)}</strong>
         <span className="step-card-status">{statusText(step)}</span>
       </div>
-      {step.status === 'failed' && (
+      {step.status === 'failed' && !step.exhausted && (
         <button
           type="button"
           className="mini-button"
@@ -137,6 +140,13 @@ function StepCard({
         </button>
       )}
       {timed && <EegTimer step={step} />}
+      {waiting && (
+        <div className="eeg-timer">
+          <p className="step-number" data-testid="step-number">
+            {waiting}
+          </p>
+        </div>
+      )}
     </li>
   )
 }
@@ -353,6 +363,9 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
   const targets = perPlayer ? (failed.length > 0 ? failed : step.signals) : []
   const [asking, setAsking] = useState(false)
   const canSimplify = isEegStep(step) && state.can_simplify === true
+  const exhausted = isEegStep(step) && step.exhausted === true
+  // круги кончились и есть запасная шкала: пятого круга нет, главная кнопка — она
+  const onlySimplify = exhausted && canSimplify
   if (asking && canSimplify) return <SimplifyQuestion send={send} close={() => setAsking(false)} />
   return (
     <div className="calib-fail" role="alert">
@@ -375,11 +388,17 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
       <div className="calib-actions">
         <BackButton send={send} />
         {canSimplify && (
-          <button type="button" className="ghost" onClick={() => setAsking(true)}>
+          <button
+            type="button"
+            className={onlySimplify ? 'go' : 'ghost'}
+            data-primary={onlySimplify ? '' : undefined}
+            autoFocus={onlySimplify}
+            onClick={() => setAsking(true)}
+          >
             {t.CALIB.simplify}
           </button>
         )}
-        {perPlayer ? (
+        {onlySimplify ? null : perPlayer ? (
           targets.map((signal, i) => (
             <button
               key={signal}
@@ -400,7 +419,7 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
             autoFocus
             onClick={() => send({ action: 'calibration_retry', value: step.id })}
           >
-            {t.CALIB.retry}
+            {exhausted ? t.CALIB.newRounds : t.CALIB.retry}
           </button>
         )}
       </div>
@@ -608,6 +627,7 @@ export function CalibrationScreen({
   else if (review) main = <CheckPanel state={state} discipline={discipline} config={config} send={send} />
   else if (connecting && (state.sensors.length > 0 || state.connect_error)) main = <ConnectingPanel state={state} send={send} />
   else if (stage === 'intro') main = <IntroPanel state={state} send={send} />
+  else if (stage === 'pause') main = <PausePanel state={state} send={send} />
   else if (active && isEegStep(active) && stage === 'running') main = <CalmPanel step={active} state={state} send={send} />
   else if (stage === 'countdown') main = <CountdownPanel step={active} state={state} send={send} />
   else if (active) {

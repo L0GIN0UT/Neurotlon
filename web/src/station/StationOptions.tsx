@@ -100,6 +100,7 @@ function DotSpeedOption({ fields, setFields }: Omit<OptionProps, 'state'>) {
         options={DOT_OPTIONS}
         onChange={(dot_speed) => setFields((f) => ({ ...f, dot_speed }))}
       />
+      <span className="setup-hint">{t.SETUP.dotSpeedHint}</span>
     </div>
   )
 }
