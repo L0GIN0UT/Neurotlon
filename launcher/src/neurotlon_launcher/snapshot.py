@@ -66,6 +66,8 @@ def _sensor_view(sensor: SensorStatus) -> dict[str, Any]:
     if sensor.quality is not None:
         view["quality"] = sensor.quality
         view["delivery"] = sensor.delivery
+    if sensor.gave_up:
+        view["gave_up"] = True
     return view
 
 
@@ -77,6 +79,12 @@ def _step_view(step: StepView) -> dict[str, Any]:
         "countdown_s": step.countdown_s,
         "prep_left_s": None if step.prep_left_s is None else round(step.prep_left_s, 1),
         "count_start": step.count_start,
+        "round": step.round,
+        "rounds_total": step.rounds_total,
+        "pause": step.pause,
+        "pause_reason": step.pause_reason,
+        "dot_speed": step.dot_speed,
+        "exhausted": step.exhausted,
         "step": step.step,
         "signals": list(step.signals),
         "status": step.status,

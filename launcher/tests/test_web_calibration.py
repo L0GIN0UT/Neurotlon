@@ -187,6 +187,9 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         "phase_left_s": 3.5,
         "reason_text": None,
         "parts": [{"signal": "emg", "status": "running", "progress": 0.312, "reason_text": None}],
+        # круги калибровки только у шага ЭЭГ
+        **dict.fromkeys(("round", "rounds_total", "pause", "pause_reason", "dot_speed")),
+        "exhausted": False,
     }
     assert view["steps"][1]["status"] == "pending"
     assert view["players"][0]["code"] == "NT07"
@@ -287,7 +290,7 @@ def test_frame_never_exceeds_the_per_frame_limit() -> None:
 def test_calibration_commands_drive_the_machine(rig: tuple[Rig, BridgeServer]) -> None:
     r, server = rig
     r.to_calibrating()
-    r.link.go_live(DARTS_STATES, features=("calibration_state", "eeg_blocks"))
+    r.link.go_live(DARTS_STATES, features=("calibration_state", "eeg_blocks", "eeg_rounds"))
     r.machine.tick()
     assert command(server, "calibration_restart") == 204
     assert r.link.calls[-1] == ("reset",)

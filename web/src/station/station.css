@@ -2869,6 +2869,16 @@ body:has(.station) {
   transition: none;
 }
 
+.eeg-intro .eeg-round {
+  margin: 0;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.eeg-intro .eeg-rest {
+  color: var(--muted);
+}
+
 .calm-above,
 .calm-below {
   display: flex;

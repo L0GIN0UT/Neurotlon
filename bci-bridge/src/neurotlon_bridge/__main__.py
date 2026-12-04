@@ -31,6 +31,7 @@ from .devices.discovery import DiscoveryService
 from .devices.scan import format_devices, scan_devices
 from .discover_session import DiscoverySession, Inbox, start_reader
 from .emulator import CONTACT_PRESETS, EmulatedSource
+from .emulator_rounds import parse_script
 from .processing.trace import TRACE_NAME, CsvTraceWriter, TeeTrace, TraceSink
 from .recording import FileRecorder, SignalRecorder
 from .server import BridgeServer, BridgeThread
@@ -110,6 +111,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="с --emulate: сигналы подаются сами по сценарию, клавиши не нужны",
     )
     parser.add_argument(
+        "--eeg-rounds",
+        help="с --emulate: результаты кругов калибровки ЭЭГ через запятую (AUC 0…1, noise, "
+        "muscle, link); эмулятор выглядит датчиками на связи, и калибровка проходится целиком",
+    )
+    parser.add_argument(
         "--emulate-delivery",
         type=float,
         default=1.0,
@@ -178,6 +184,12 @@ def main(
     if not 0.0 <= args.emulate_delivery <= 1.0:
         print("Ошибка настроек: --emulate-delivery от 0 до 1", file=sys.stderr)
         return EXIT_CONFIG
+    if args.eeg_rounds is not None:
+        try:
+            parse_script(args.eeg_rounds)
+        except ValueError as exc:
+            print(f"Ошибка настроек: --eeg-rounds: {exc}", file=sys.stderr)
+            return EXIT_CONFIG
     if args.emulate:
         if args.record_dir is not None:
             logging.getLogger(__name__).info("эмулятор: сигналы датчиков не записываются")
@@ -309,7 +321,10 @@ def _wait_for_eof(
 
 
 def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
-    source = EmulatedSource(args.profile, time.monotonic, signals=signals, contact=args.contact)
+    rounds = None if args.eeg_rounds is None else parse_script(args.eeg_rounds)
+    source = EmulatedSource(
+        args.profile, time.monotonic, signals=signals, contact=args.contact, rounds=rounds
+    )
     source.set_link(args.emulate_delivery, args.emulate_flat)
     server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
     if args.auto:

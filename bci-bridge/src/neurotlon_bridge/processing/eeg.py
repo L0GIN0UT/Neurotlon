@@ -23,12 +23,14 @@ from ..source import (
     EEG_STEPS,
     FOCUS_REPLACED_REASON,
     NO_BLOCK_SCALE_REASON,
+    BlockRound,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
     Reading,
     TrialResult,
 )
+from .eeg_rounds import RoundPlan, RoundSeries
 
 log = logging.getLogger(__name__)
 
@@ -142,7 +144,7 @@ class EegMark:
 class BlocksEngine(Protocol):
     """Движок, умеющий калибровку блоками (`alpha`)."""
 
-    def start_blocks(self, task: EegTask) -> None: ...
+    def start_blocks(self, task: EegTask, plan: RoundPlan | None = None) -> None: ...
 
     def blocks_status(self) -> CalibrationProgress:
         """Ход или итог шага `blocks`."""
@@ -192,12 +194,18 @@ class EegProcessor:
         self._status: CalibrationProgress | None = None
         self._result: EegResult | None = None
         self._marks: list[EegMark] = []
+        self._series = RoundSeries()  # круги калибровки переживают новый движок каждого шага
 
     def start_calibration(
-        self, step: CalibrationStep, duration_s: float | None = None, task: EegTask | None = None
+        self,
+        step: CalibrationStep,
+        duration_s: float | None = None,
+        task: EegTask | None = None,
+        round_: BlockRound | None = None,
     ) -> None:
         """`duration_s=None` — длительность из настроек (`EegConfig.calibration_s`), только у
-        `baseline`; `task=None` — «Внимание к цели», только у `blocks`."""
+        `baseline`; `task=None` — «Внимание к цели», только у `blocks`; `round_` — круг серии,
+        тоже только у `blocks`."""
         if step == "focus":
             raise CalibrationRefused(FOCUS_REPLACED_REASON)
         if step not in EEG_STEPS:
@@ -207,10 +215,14 @@ class EegProcessor:
             if not isinstance(engine, BlocksEngine):
                 engine.close()
                 raise CalibrationRefused(BLOCKS_UNSUPPORTED_REASON)  # прежняя шкала остаётся
-            engine.start_blocks(task or "attention")
+            if round_ is None or round_.number == 1:
+                self._series.clear()
+            plan = None if round_ is None else RoundPlan(round_.number, round_.verify, self._series)
+            engine.start_blocks(task or "attention", plan)
             status = engine.blocks_status()
             self._close_engine()
         else:
+            self._series.clear()
             self._close_engine()  # библиотеке Emotions два движка сразу не нужны
             engine = self._factory()
             engine.start_calibration(self._calibration_s if duration_s is None else duration_s)
@@ -340,6 +352,7 @@ class EegProcessor:
         return Reading(res.concentration)
 
     def reset(self) -> None:
+        self._series.clear()
         self._close_engine()
         self._status = None
         self._result = None

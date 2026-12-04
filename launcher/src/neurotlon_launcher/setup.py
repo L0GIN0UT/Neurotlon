@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from neurotlon_contracts.eeg_blocks import DOT_SPEEDS
 from neurotlon_contracts.sensor_devices import DeviceRef
 
 from . import texts
@@ -30,7 +31,6 @@ from .config import (
     DEFAULT_BRIDGE_PORT,
     DEFAULT_DOT_SPEED,
     DEFAULT_EEG_TASK,
-    DOT_SPEEDS,
     EEG_METHOD,
     EEG_TASKS,
     RECORDINGS_DIR,

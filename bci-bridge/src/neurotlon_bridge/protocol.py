@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast, get_args
 
-from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask
+from neurotlon_contracts.eeg_blocks import (
+    DOT_SPEED_MAX,
+    BlockPhase,
+    DotSpeed,
+    EegTask,
+    RoundVerdict,
+)
 from neurotlon_contracts.electrodes import Electrode, parse_items, to_items
 
 from .source import (
@@ -42,6 +48,9 @@ _REASONS = frozenset(get_args(InvalidReason))
 _PHASES = frozenset(get_args(Phase))  # сегменты `cycle`
 _BLOCK_PHASES = frozenset(get_args(BlockPhase))
 _EEG_TASKS = frozenset(get_args(EegTask))
+_DOT_SPEEDS = frozenset(get_args(DotSpeed))
+_VERDICTS = frozenset(get_args(RoundVerdict))
+ROUND_MAX = 99
 _TRIAL_EVENTS = frozenset(get_args(TrialEvent))
 _EEG_METHODS = frozenset(get_args(EegMethod))
 _FEATURES = frozenset(get_args(Feature))
@@ -72,6 +81,7 @@ class Sensor:
     battery: int | None = None
     quality: LinkQuality | None = None  # поток ЭМГ; нет поля - замечаний нет
     delivery: float | None = None  # доля дошедших пакетов 0…1
+    gave_up: bool = False  # попытки восстановления кончились: выключить и включить датчик
 
 
 @dataclass(frozen=True)
@@ -86,6 +96,10 @@ class Calibration:
     phase_left_s: float | None = None
     prep_left_s: float | None = None
     fallback: bool | None = None
+    verdict: RoundVerdict | None = None  # итог круга калибровки
+    verify: bool | None = None
+    auc: float | None = None
+    pooled_auc: float | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +129,9 @@ class Calibrate:
     segments: tuple[Segment, ...] | None = None
     duration_s: float | None = None
     task: EegTask | None = None
+    dot_speed: DotSpeed | float | None = None  # скорость точки на экране, только для записи
+    round: int | None = None  # круг серии калибровки, только `blocks`
+    verify: bool | None = None  # только вместе с `round`
 
 
 @dataclass(frozen=True)
@@ -187,6 +204,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 out["quality"] = msg.quality
             if msg.delivery is not None:
                 out["delivery"] = _clamp(msg.delivery)
+            if msg.gave_up:
+                out["gave_up"] = True
             return out
         case Calibration():
             out = {
@@ -209,6 +228,13 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 out["prep_left_s"] = max(0.0, msg.prep_left_s)
             if msg.fallback is not None:
                 out["fallback"] = msg.fallback
+            if msg.verdict is not None:
+                out["verdict"] = msg.verdict
+                if msg.verify is not None:
+                    out["verify"] = msg.verify
+                for key, value in (("auc", msg.auc), ("pooled_auc", msg.pooled_auc)):
+                    if value is not None:
+                        out[key] = _clamp(value)
             return out
         case Burst():
             burst: dict[str, Any] = {
@@ -240,6 +266,12 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 request["duration_s"] = msg.duration_s
             if msg.task is not None:
                 request["task"] = msg.task
+            if msg.dot_speed is not None:
+                request["dot_speed"] = msg.dot_speed
+            if msg.round is not None:
+                request["round"] = msg.round
+                if msg.verify is not None:
+                    request["verify"] = msg.verify
             return request
         case Reset():
             return {"type": "reset"}
@@ -315,6 +347,16 @@ def _optional_phase(value: object) -> Phase | BlockPhase | None:
 
 def _optional_task(value: object) -> EegTask | None:
     return cast(EegTask, value) if isinstance(value, str) and value in _EEG_TASKS else None
+
+
+def _optional_dot_speed(value: object) -> DotSpeed | float | None:
+    """Название настройки или предел скорости числом. Только для записи: незнакомое значение не
+    повод отклонять калибровку."""
+    if isinstance(value, str):
+        return cast(DotSpeed, value) if value in _DOT_SPEEDS else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if 0 < value <= DOT_SPEED_MAX else None
 
 
 def _optional_quality(value: object) -> LinkQuality | None:
@@ -447,6 +489,35 @@ def _decode_sensor(data: dict[str, Any]) -> Sensor:
         None if battery is None else int(_number(battery, "battery")),
         _optional_quality(data.get("quality")),
         None if delivery is None else _clamp(delivery),
+        data.get("gave_up") is True,
+    )
+
+
+def _round_fields(data: dict[str, Any]) -> tuple[int | None, bool | None]:
+    """`round` и `verify`; 0 и отсутствие - не задано (так Unity `JsonUtility` пишет поля)."""
+    number = _optional_number(data, "round")
+    if not number:
+        return None, None
+    if not (number.is_integer() and 1 <= number <= ROUND_MAX):
+        raise ValueError(f"bad round: {number!r}")
+    verify = data.get("verify")
+    if verify is not None and not isinstance(verify, bool):
+        raise ValueError(f"bad verify: {verify!r}")
+    return int(number), verify
+
+
+def _decode_result(data: dict[str, Any], message: Calibration) -> Calibration:
+    """Поля итога круга; незнакомое решение из будущей версии сообщение не ломает."""
+    verdict = data.get("verdict")
+    if not isinstance(verdict, str) or verdict not in _VERDICTS:
+        return message
+    verify = data.get("verify")
+    return replace(
+        message,
+        verdict=cast(RoundVerdict, verdict),
+        verify=verify if isinstance(verify, bool) else None,
+        auc=_optional_number(data, "auc"),
+        pooled_auc=_optional_number(data, "pooled_auc"),
     )
 
 
@@ -454,15 +525,20 @@ def _decode_calibrate(data: dict[str, Any]) -> Calibrate:
     step = _step(data)
     duration = _optional_number(data, "duration_s")
     task = None
-    # `task` есть только у `blocks`; пустая строка - незаданное поле Unity
-    if step == "blocks" and data.get("task") not in (None, ""):
-        task = cast(EegTask, _enum(data.get("task"), _EEG_TASKS, "task"))
+    number, verify = None, None
+    if step == "blocks":  # `task`, `round` и `verify` есть только у этого шага
+        number, verify = _round_fields(data)
+        if data.get("task") not in (None, ""):  # пустая строка - незаданное поле Unity
+            task = cast(EegTask, _enum(data.get("task"), _EEG_TASKS, "task"))
     return Calibrate(
         _enum(data.get("signal"), _SIGNALS, "signal"),
         step,
         _parse_segments(data.get("segments")),
         duration or None,  # 0 — незаданное поле Unity
         task,
+        _optional_dot_speed(data.get("dot_speed")) if step == "blocks" else None,
+        number,
+        verify,
     )
 
 
@@ -486,7 +562,7 @@ def _decode(line: bytes | str) -> Message | None:
             return _decode_sensor(data)
         case "calibration":
             reason = data.get("reason")
-            return Calibration(
+            message = Calibration(
                 _enum(data.get("signal"), _SIGNALS, "signal"),
                 _step(data),
                 cast(CalibrationStatus, _enum(data.get("status"), _STATUSES, "status")),
@@ -498,6 +574,7 @@ def _decode(line: bytes | str) -> Message | None:
                 _optional_number(data, "prep_left_s"),
                 data["fallback"] if isinstance(data.get("fallback"), bool) else None,
             )
+            return _decode_result(data, message)
         case "burst":
             return _decode_burst(data)
         case "strike":

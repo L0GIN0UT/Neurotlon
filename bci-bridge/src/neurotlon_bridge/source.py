@@ -6,7 +6,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Literal, Protocol, get_args
 
-from neurotlon_contracts.eeg_blocks import BlockPhase, EegTask
+from neurotlon_contracts.eeg_blocks import BlockPhase, DotSpeed, EegTask, RoundVerdict
 from neurotlon_contracts.electrodes import Electrode
 
 SensorState = Literal["connecting", "connected", "disconnected", "emulated"]
@@ -29,6 +29,7 @@ Feature = Literal[
     "eeg_focus",  # устарел: объявляют только старые мосты
     "eeg_blocks",
     "eeg_trial",
+    "eeg_rounds",
 ]
 
 # Границы `calibrate.segments` и `calibrate.duration_s` (shared/bridge-protocol.schema.json;
@@ -144,6 +145,18 @@ class CalibrationProgress:
     phase_left_s: float | None = None
     prep_left_s: float | None = None  # `blocks`: только во время отсчёта
     fallback: bool = False  # `blocks` не прошёл, но есть запасная шкала по покою
+    verdict: RoundVerdict | None = None  # итог круга (`blocks` с `round`)
+    verify: bool | None = None  # круг посчитан как проверочный
+    auc: float | None = None  # разделимость круга
+    pooled_auc: float | None = None  # проверочный: по обоим кругам
+
+
+@dataclass(frozen=True)
+class BlockRound:
+    """Круг серии калибровки (`calibrate` с `round`)."""
+
+    number: int  # с 1; 1 начинает серию заново
+    verify: bool = False  # проверить прошлый круг-кандидат
 
 
 @dataclass(frozen=True)
@@ -160,6 +173,7 @@ class LinkStatus:
 
     quality: LinkQuality
     delivery: float | None = None
+    gave_up: bool = False  # попытки восстановления кончились: нужен человек, мост пробует редко
 
 
 class SignalSource(Protocol):
@@ -188,9 +202,16 @@ class SignalSource(Protocol):
         `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
         ...
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(
+        self,
+        task: EegTask,
+        dot_speed: DotSpeed | float | None = None,
+        round_: BlockRound | None = None,
+    ) -> None:
         """Шаг `blocks` сигнала `eeg` с задачей; `start_calibration("eeg", "blocks")` без неё
-        берёт «Внимание к цели». `CalibrationRefused`, как у `start_calibration`."""
+        берёт «Внимание к цели». `dot_speed` - скорость точки на экране клиента, только для записи.
+        `round_` - круг серии, без него накопленное забывается.
+        `CalibrationRefused`, как у `start_calibration`."""
         ...
 
     def start_trial(self) -> None:

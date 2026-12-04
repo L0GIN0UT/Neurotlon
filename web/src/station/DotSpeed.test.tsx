@@ -34,16 +34,17 @@ const setup = (discipline = 'darts', eeg_task = 'attention', dot_speed?: string)
 const field = () => screen.queryByTestId('dot-speed')
 
 describe('dot speed option of the stand setup', () => {
-  it('shows «Быстрая» when the core sends nothing', () => {
+  it('is the starting speed, «Очень быстрая» when the core sends nothing', () => {
     render(<SetupScreen state={setup()} send={vi.fn()} />)
-    expect(field()?.textContent).toContain('Скорость точки')
-    expect(field()?.textContent).toContain('Быстрая')
+    expect(field()?.textContent).toContain('Начальная скорость точки')
+    expect(field()?.textContent).toContain('Очень быстрая')
+    expect(field()?.textContent).toContain('точка ускоряется сама')
   })
 
   it('sends the chosen speed with the check', () => {
     const send = vi.fn()
     render(<SetupScreen state={setup('darts', 'attention', 'calm')} send={send} />)
-    fireEvent.click(screen.getByRole('combobox', { name: 'Скорость точки' }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Начальная скорость точки' }))
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Спокойная', 'Быстрая', 'Очень быстрая'])
     fireEvent.click(screen.getByRole('option', { name: 'Очень быстрая' }))
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))

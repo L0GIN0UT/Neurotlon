@@ -25,12 +25,14 @@ from typing import IO, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from ..devices.base import PACKET_MODULUS, DeviceKind
 from ..processing.link import PacketMarks, PacketTracker
 from ..processing.trace import HEADER as METRICS_HEADER
 from ..processing.trace import TraceRow, format_row
 from ..source import Clock
 from .edf import EdfWriter
 from .folders import prune
+from .rate import RateEstimate
 
 log = logging.getLogger(__name__)
 
@@ -54,10 +56,13 @@ EVENT_NUMBERS = (
     *("delivery", "lost", "received", "pack_from", "pack_to", "rail", "std_uv"),  # связь ЭМГ
     *("offset_v", "mains_uv", "band_uv"),  # посадка электродов
     "attempt",  # самовосстановление связи
+    *("measured_hz", "nominal_hz"),  # измеренная частота датчика
+    *("round", "verify", "pooled_auc"),  # круги калибровки ЭЭГ
 )
 EVENTS_HEADER = (
     *("wall_time", "t_s", "event", "signal", "step", "status", "label"),
     *EVENT_NUMBERS,
+    *("task", "dot_speed"),  # калибровка ЭЭГ блоками
     "reason",
 )
 Floats = NDArray[np.float64]
@@ -94,6 +99,8 @@ class SignalRecorder(Protocol):
         label: str = "",
         t: float | None = None,
         numbers: dict[str, float] | None = None,
+        task: str = "",
+        dot_speed: str = "",
     ) -> None: ...
 
     def write(self, row: TraceRow) -> None:
@@ -271,6 +278,7 @@ class FileRecorder:
         self._drop_logged = float("-inf")
         self._part = 1
         self._losses: dict[str, _Losses] = {}
+        self._rates: dict[str, tuple[RateEstimate, float]] = {}  # оценка и частота настроек
         root.mkdir(parents=True, exist_ok=True)  # нет доступа - OSError сразу, при запуске
         prune(root, limit_bytes - self._part_limit)
         self._folder = self._open_folder()
@@ -316,6 +324,8 @@ class FileRecorder:
         label: str = "",
         t: float | None = None,
         numbers: dict[str, float] | None = None,
+        task: str = "",
+        dot_speed: str = "",
     ) -> None:
         at = self._clock() if t is None else t
         self._put(
@@ -326,6 +336,7 @@ class FileRecorder:
                 (name, signal, step, status, label),
                 dict(numbers or {}),
                 reason,
+                (task, dot_speed),
             )
         )
 
@@ -402,6 +413,10 @@ class FileRecorder:
                 self._report_drops()
                 for signal in self._losses:
                     self._report_losses(signal, self._clock())
+                for signal, (estimate, fs) in self._rates.items():
+                    found = estimate.finish()
+                    if found is not None:
+                        self._write_rate(signal, fs, self._clock(), found)
                 self._write_event(
                     self._clock(), self._wall(), ("recording_end", "", "", "", ""), {}, ""
                 )
@@ -445,9 +460,13 @@ class FileRecorder:
             return
         losses = self._losses.get(signal)
         if losses is None:
-            losses = self._losses[signal] = _Losses(PacketTracker(), t)
-        for part in _parts(losses, fs, t, volts, marks):
+            kind: DeviceKind = "brainbit" if signal == "eeg" else "callibri"
+            losses = self._losses[signal] = _Losses(PacketTracker(PACKET_MODULUS[kind]), t)
+        parts = _parts(losses, fs, t, volts, marks)
+        for part in parts:
             self._write_part(signal, fs, t - part.behind / fs, part)
+        if parts and parts[0].chunks[0][2] is not None:  # без номеров потери занизили бы частоту
+            self._measure_rate(signal, fs, t, parts)
         if t - losses.since >= LOSS_EVENT_S:
             self._report_losses(signal, t)
 
@@ -487,6 +506,20 @@ class FileRecorder:
         folder.rows(f"{signal}.csv", ",".join(header), "".join(lines))
         folder.written += stream.edf.write(np.concatenate(filled) * VOLTS_TO_MICROVOLTS)
 
+    def _measure_rate(self, signal: str, fs: float, t: float, parts: Sequence[_Part]) -> None:
+        estimate = self._rates[signal][0] if signal in self._rates else RateEstimate()
+        self._rates[signal] = (estimate, fs)
+        restart = any(part.restart for part in parts)
+        samples = sum(part.chunks[0][0] + part.span for part in parts)
+        found = estimate.add(t, samples, restart=restart)
+        if found is not None:
+            self._write_rate(signal, fs, t, found)
+
+    def _write_rate(self, signal: str, fs: float, t: float, measured: float) -> None:
+        """Только событие: в заголовке EDF/BDF остаётся частота настройки датчика."""
+        numbers = {"measured_hz": measured, "nominal_hz": fs}
+        self._write_event(t, self._wall(), ("sample_rate", signal, "", "", ""), numbers, "")
+
     def _report_losses(self, signal: str, t: float) -> None:
         losses = self._losses[signal]
         if losses.lost:
@@ -520,11 +553,12 @@ class FileRecorder:
         what: Sequence[str],
         numbers: dict[str, float],
         reason: str,
+        info: tuple[str, str] = ("", ""),
     ) -> None:
         line = io.StringIO()
         values = [f"{numbers[k]:.6g}" if k in numbers else "" for k in EVENT_NUMBERS]
         csv.writer(line, lineterminator="\n").writerow(
-            [_stamp(wall), f"{t - self._born:.4f}", *what, *values, reason]
+            [_stamp(wall), f"{t - self._born:.4f}", *what, *values, *info, reason]
         )
         self._folder.rows("events.csv", ",".join(EVENTS_HEADER), line.getvalue())
 

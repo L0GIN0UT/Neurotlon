@@ -116,6 +116,8 @@ export interface SensorView {
   quality?: string | null
   /** Доля дошедших пакетов 0…1. */
   delivery?: number | null
+  /** Мост не восстановил связь сам: нужно выключить и включить датчик. */
+  gave_up?: boolean
 }
 
 export interface CalibrationPartView {
@@ -125,7 +127,10 @@ export interface CalibrationPartView {
   reason_text: string | null
 }
 
-export type CalibrationStage = 'connecting' | 'intro' | 'countdown' | 'running' | 'review'
+export type CalibrationStage = 'connecting' | 'intro' | 'pause' | 'countdown' | 'running' | 'review'
+
+/** Что сказать между кругами калибровки ЭЭГ. */
+export type RoundPause = 'verify' | 'faster' | 'again' | 'disturbed'
 
 export interface CalibrationStepView {
   /** `emg` | `eeg`; старое ядро присылает `muscle` | `brain` (понимаются как алиасы). */
@@ -141,6 +146,17 @@ export interface CalibrationStepView {
   prep_left_s?: number | null
   /** Счёт в уме: число, от которого считают в этой половине шага. */
   count_start?: number | null
+  /** ЭЭГ: номер идущего или следующего круга и сколько их всего. */
+  round?: number | null
+  rounds_total?: number | null
+  /** ЭЭГ: пауза между кругами; вне паузы null. */
+  pause?: RoundPause | null
+  /** Пауза `disturbed`: причина моста. */
+  pause_reason?: string | null
+  /** ЭЭГ: предел скорости точки этого круга, высот окна в секунду. */
+  dot_speed?: number | null
+  /** ЭЭГ: круги кончились без подтверждения. */
+  exhausted?: boolean
   signals: string[]
   status: CalibrationStatus
   progress: number
@@ -180,7 +196,7 @@ export type StateView =
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean
-      /** Калибровка ЭЭГ не прошла дважды: можно разрешить игру по запасной шкале. */
+      /** Круги калибровки ЭЭГ кончились без подтверждения: можно разрешить игру по запасной шкале. */
       can_simplify?: boolean
       /** Общая стадия; у старого ядра нет: тогда по `ready` и шагам. */
       stage?: CalibrationStage

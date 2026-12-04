@@ -143,9 +143,42 @@ export function eegScene(state: CalibratingState, step: CalibrationStepView): Ee
   return { ...calm, ...texts, moving: task && kind === 'attention' }
 }
 
-/** «Шаг 2 из 4» на ЭЭГ: номер блока; пока мост его не назвал — null. */
-export const blockNumber = (step: CalibrationStepView): string | null =>
-  step.status === 'running' && step.segment ? t.CALIB.blockNumber(step.segment, BLOCKS_TOTAL) : null
+/** «Круг 2 из 4» на ЭЭГ; у старого ядра номера круга нет. */
+export const roundNumber = (step: CalibrationStepView): string | null =>
+  step.round && step.rounds_total ? t.CALIB.round(step.round, step.rounds_total) : null
+
+/** «Круг 2 из 4 · Шаг 1 из 4» на ЭЭГ: круг и номер блока; пока мост блок не назвал — null. */
+export function blockNumber(step: CalibrationStepView): string | null {
+  if (step.status !== 'running' || !step.segment) return null
+  const block = t.CALIB.blockNumber(step.segment, BLOCKS_TOTAL)
+  const round = roundNumber(step)
+  return round ? `${round} · ${block}` : block
+}
+
+export interface PauseText {
+  title: string
+  lead: string
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** Что сказать на паузе между кругами. */
+export function pauseText(state: CalibratingState, step: CalibrationStepView): PauseText {
+  const task = eegTask(state)
+  const { pause } = t.CALIB
+  switch (step.pause) {
+    case 'verify':
+      return { title: pause.verify.title[task], lead: pause.verify.lead }
+    case 'faster':
+      return { title: pause.faster.title[task], lead: pause.faster.lead }
+    case 'disturbed': {
+      const reason = step.pause_reason?.trim()
+      return { title: pause.disturbed.title, lead: reason ? `${capital(reason)}.` : pause.disturbed.lead }
+    }
+    default:
+      return { title: pause.again.title[task], lead: pause.again.lead[task] }
+  }
+}
 
 /** «Шаг 1 из 2 · ЭМГ»: где участник в калибровке. */
 export function stepNumber(state: CalibratingState, step: CalibrationStepView): string {

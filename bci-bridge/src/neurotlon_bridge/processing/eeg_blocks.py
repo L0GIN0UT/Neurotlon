@@ -38,6 +38,13 @@ FAILURE_REASONS: dict[Failure, str] = {
     "no_difference": "нет разницы между покоем и задачей: выполняйте задачу без пауз и повторите",
 }
 
+# столько записи шага пропало по связи: неудачу объясняем связью, а не помехами
+LOST_SHARE_TO_BLAME = 0.15
+LOST_DATA_REASON = (
+    "мало данных: связь с датчиком ЭЭГ плохая, дошло {percent} % записи. "
+    "Поднесите компьютер ближе к повязке и повторите"
+)
+
 
 @dataclass(frozen=True)
 class EegBlocksConfig:
@@ -363,12 +370,18 @@ def emg_limit(rest: Sequence[Window], cfg: EegBlocksConfig) -> EmgLimit | None:
 
 
 def evaluate_blocks(
-    blocks: Sequence[Sequence[Window]], task: EegTask, cfg: EegBlocksConfig
+    blocks: Sequence[Sequence[Window]],
+    task: EegTask,
+    cfg: EegBlocksConfig,
+    direction: int | None = None,
 ) -> BlockEvaluation:
     """Приём калибровки по окнам 1 с четырёх блоков (A, B, A, B).
 
     Порядок проверок задаёт причину отказа: помехи по амплитуде, мышцы на задаче, чистых окон
     после мышечного порога, направление в обеих парах, разделимость.
+
+    `direction` - проверочный круг: обе пары должны идти в эту сторону, а разделимость
+    проверяется по двум кругам вместе (`eeg_rounds`), не по одному.
     """
     if len(blocks) != len(BLOCKS):
         raise ValueError(f"нужно {len(BLOCKS)} блока")
@@ -406,11 +419,13 @@ def evaluate_blocks(
     a1, b1, a2, b2 = ([w.s for w in block] for block in clean)
     first = _median(b1) - _median(a1)
     second = _median(b2) - _median(a2)
-    k = -1 if task == "attention" else int(np.sign(first))
+    own = -1 if task == "attention" else int(np.sign(first))
+    k = own if direction is None else direction
     if k == 0 or not (k * first > 0 and k * second > 0):
         return result("no_difference", k, delta=delta)
     score = auc(a1 + a2, b1 + b2, k)
     # в «Счёте» знак выбран по первой паре, поэтому вторая проверяет его отдельно
-    if score < cfg.auc_min or (task == "count" and auc(a2, b2, k) < cfg.auc_min):
+    weak = score < cfg.auc_min or (task == "count" and auc(a2, b2, k) < cfg.auc_min)
+    if direction is None and weak:
         return result("no_difference", k, score, delta)
     return result(None, k, score, delta)

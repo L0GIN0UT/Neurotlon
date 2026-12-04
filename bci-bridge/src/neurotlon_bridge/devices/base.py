@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Literal, Protocol
 
 DeviceKind = Literal["brainbit", "callibri"]
+
+PACKET_MODULUS: Mapping[DeviceKind, int] = MappingProxyType({"brainbit": 2048, "callibri": 65501})
+"""Через сколько пакетов номер начинается с нуля: BrainBit - 11 бит (круг 16,4 с), Callibri -
+после 65500."""
 
 
 class DeviceError(Exception):

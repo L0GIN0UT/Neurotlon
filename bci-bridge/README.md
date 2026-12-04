@@ -68,12 +68,17 @@ uv run neurotlon-bridge --scan
   8 с; поиск `--discover` отключает подключённые датчики сразу, а начатое подключение ждёт отдельно. Датчики
   отключаются параллельно, в журнале `датчик <сигнал> отпущен за X с` и `датчики отпущены за X с`.
   Поиск (`--discover`) пишет `датчик <вид> <адрес> отпущен за X с` и `поиск: датчики отпущены за X с`.
-- Связь ЭЭГ (тот же `[link]`): по `PackNum` BrainBit, а без номеров — по часам. Потерянные отсчёты идут в
+- Связь ЭЭГ (тот же `[link]`): по `PackNum` BrainBit (2 отсчёта в пакете, номера 0…2047, круг 16,4 с; у Callibri 0…65500), а без номеров — по часам. Потерянные отсчёты идут в
   обработку как пустые: блоки калибровки и отсчёт на экране идут по реальному времени, окна с потерями не чистые.
   В журнале: `датчик eeg: связь bad, доходит 51 % (по часам …, пакетов …, потеряно …)`; запись пишет `pack` в `eeg.csv`.
 - Самовосстановление (раздел `[recovery]`): плохая связь 8 с или тишина 4 с — перезапуск потока, затем
   переподключение только этого датчика; журнал `датчик eeg: перезапускаем поток, попытка 1 (доходит 50%)`,
-  событие `recovery` в записи.
+  событие `recovery` в записи. Пропавший после подключения датчик (выключен, вне зоны, унесён) через 4 с
+  переподключается: `датчик eeg: связь с датчиком пропала …`, `переподключаем датчик, попытка N (нет связи с
+  датчиком)`. После `max_attempts` (4) попыток, около трёх минут, — строка уровня ERROR
+  `Связь с датчиком не восстановилась: выключите и включите датчик`, событие `recovery` `gave_up`, `gave_up` в
+  сообщении `sensor` и медленные повторы раз в `slow_pause_s` (60 с). Команды датчику идут в фоне: зависший вызов
+  SDK не останавливает обработку, в журнале `попытка не началась, прошлая команда датчику ещё не завершилась`.
 - Связь ЭМГ (раздел `[link]` в `bridge.toml`): по номерам пакетов считается доля дошедших за 5 с. Меньше 90 % —
   предупреждение, меньше 80 % — плохая связь; сигнал на пределе входа или неподвижный — плоский. При плохой связи и
   плоском сигнале (`block_on_bad = true`) уровень непригоден, рывки не выдаются, калибровка ЭМГ прерывается без
@@ -119,6 +124,11 @@ uv run neurotlon-bridge --scan
 
 - `blocks` (`task`: `attention` или `count`): покой, задача, покой, задача по 15 с с отсчётом 3 с. При отказе с чистым
   покоем строится запасная шкала (`fallback: true`).
+- Круги (`calibrate` с `round` и `verify`, `hello.features` содержит `eeg_rounds`): расчёт — `processing/eeg_rounds.py`.
+  Круг, прошедший приём, становится кандидатом (`verdict: candidate`); проверочный подтверждает его, если обе пары в ту
+  же сторону и AUC по всем четырём парам не ниже `auc_min`; тогда шкала строится по обоим кругам. Иначе действует
+  запасная шкала по покою всех кругов серии с годным покоем. Серия живёт в памяти процесса; `round: 1`, шаг без
+  `round` и `reset` начинают заново. Помехи и мышцы — `disturbed`, потеря от 15 % записи — `link`.
 - `trial` `start` / `end`: проба не короче 30 с и с 15 с чистого сигнала уточняет верх шкалы (`applied`), иначе `kept`.
   Отключение игры отменяет идущую пробу.
 - `baseline` устарел: все его окна — покой, направление «альфа падает», в `hello.focused` сигнал не попадает.
@@ -127,7 +137,11 @@ uv run neurotlon-bridge --scan
   `z_hi_source` (`task`, `default`, `trial`), `focused`, `auc`, `fs`, `calibrated_at`. Файлы прежних версий стираются.
   Уточнение по пробе сохраняется без продления срока.
 - В журнале моста после каждой калибровки одна строка: задача, итог и причина, AUC, медианы по блокам, чистые окна.
+  У круга две строки: начало (номер, тип, задача, скорость точки) и решение (AUC круга и общий, чистые окна, есть ли
+  запасная шкала).
 - Эмулятор проходит `blocks` по тому же расписанию (фазы и отсчёты), `trial` у него ничего не меняет (`kept`).
+  `--eeg-rounds 0.52,0.66,0.74,0.71` задаёт результаты кругов (AUC, `noise`, `muscle`, `link`; последний повторяется):
+  тогда эмулятор показывает датчики `connected`, и калибровку можно пройти лаунчером в режиме «мост запущен отдельно».
   `focus` он принимает только прямым вызовом из `neurotlon-game-check` (по сокету сервер отказывает), пока проверка игр
   не переведена на `blocks`.
 
@@ -170,7 +184,7 @@ uv run neurotlon-bridge --scan
 | `emg.csv` | `t_s,emg_V,pack`: `pack` — номер пакета Callibri; `t_s` учитывает потерянные пакеты |
 | `emg_envelope.csv` | `t_s,rms_uv,level`: RMS каждые 20 мс и уровень 0…1 (пусто без калибровки) |
 | `eeg_metrics.csv` | те же колонки, что у `eeg-trace.csv` (метод `alpha`): `phase,s,emg,z,value,valid,reason,label` |
-| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `electrode_quality` (`label`: электрод, `status`: оценка, `reason`; `offset_v`, `mains_uv`, `band_uv`), `strike` (`force`), `packet_loss` (не чаще раза в секунду: `delivery`, `lost`, `received`, `pack_from`, `pack_to`), `saturation` (`status` `start` или `end`, `rail`, `std_uv`), `game_start`, `game_end`, `dropped` |
+| `events.csv` | `wall_time,t_s,event,signal,step,status,label`, числа, `task`, `dot_speed` (задача и скорость точки, у кругов числом в высотах окна в секунду: `calibration_start`, `calibration_end` шага `blocks`, `block_start`, `block_end`, `block_summary`, `blocks_result`; скорость только в задаче `attention`) и `reason`: `recording_start`, `recording_end`, `calibration_start`, `calibration_end` (ЭМГ: `rest`, `peak` — максимум MVC, `spread`; ЭЭГ: `k`, `m_rest`, `sd_rest`, `emg_med`, `emg_sd`, `z_b_p90`, `z_hi`, `focused`, `auc`; `label=fallback` у запасной шкалы), `block_start`, `block_end` (`label`: `rest1`, `task2`, `rest3`, `task4`), `block_summary` (`s_med`, `emg_med`, `clean`), `blocks_result` (`auc`, `k`, `emg_delta`; у круга ещё `status` — решение, `label` `search` или `verify`, `round`, `verify`, `pooled_auc`; `round` и `verify` есть и у `block_start`, `block_end`, `block_summary`), `trial_start`, `trial_end` (`status` `applied` или `kept`, `duration_s`, `clean_s`, `z_hi`), `trial_cancel`, `calibration_restored`, `calibration_reset`, `electrode_quality` (`label`: электрод, `status`: оценка, `reason`; `offset_v`, `mains_uv`, `band_uv`), `strike` (`force`), `recovery` (`status`: `lost`, `restart`, `reconnect`, `gave_up`, `recovered`; `attempt`), `sample_rate` (раз в минуту и в конце: `measured_hz` — измеренная по номерам пакетов и часам частота, `nominal_hz`; в заголовке EDF/BDF остаётся частота настройки, Callibri на стенде давал около 1008 Гц при 1000), `packet_loss` (не чаще раза в секунду: `delivery`, `lost`, `received`, `pack_from`, `pack_to`), `saturation` (`status` `start` или `end`, `rail`, `std_uv`), `game_start`, `game_end`, `dropped` |
 
 В понге и футболе файлы называются по сигналам: `emg_left`, `emg_right`. `t_s` — секунды от запуска записи, общие для всех файлов. Настоящая пауза в данных дольше 2 с (или сброс счётчика пакетов с паузой) начинает следующий файл EDF/BDF (`_002`); потерянные пакеты ЭМГ в EDF заполнены прямой, в CSV их строк нет.
 

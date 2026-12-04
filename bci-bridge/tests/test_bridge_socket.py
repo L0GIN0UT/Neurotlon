@@ -436,6 +436,7 @@ def test_hello_announces_features(env: Env) -> None:
             "strike",
             "eeg_blocks",
             "eeg_trial",
+            "eeg_rounds",
         )
     finally:
         conn.close()

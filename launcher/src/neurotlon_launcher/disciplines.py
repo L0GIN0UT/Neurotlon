@@ -10,6 +10,7 @@ from typing import Any
 
 SINGLE_SENSOR_RULE = "single_sensor"
 REACH_FORCE_RULE = "reach_force"
+AIM_SPEED_RULE = "aim_speed"
 REACH_DISCIPLINES = ("darts", "football")  # где сила рывка решает, долетит ли
 # `ReachForce` в shared/game-launch.schema.json (сверяется тестом)
 DEFAULT_REACH_FORCE = 0.6
@@ -53,6 +54,11 @@ def launch_rules(
     if discipline in REACH_DISCIPLINES:
         result[REACH_FORCE_RULE] = reach_force
     return result or None
+
+
+def with_aim_speed(rules: Mapping[str, Any] | None, value: float) -> Mapping[str, Any] | None:
+    """`rules` дартса со скоростью точки прицела; 1,0 - значение по умолчанию, поле не нужно."""
+    return rules if value <= 1.0 else {**(rules or {}), AIM_SPEED_RULE: value}
 
 
 def session_duration(discipline: str, duration_s: int, rules: Mapping[str, Any] | None) -> int:

@@ -269,6 +269,10 @@ def test_new_shapes_match_station_api(name: str) -> None:
         # порог долёта тоже настройка стенда
         assert launch["properties"].pop("reach_force") == {"$ref": "#/$defs/ReachForce"}
         assert "reach_force" not in api["properties"]
+    if name == "DartsRules":
+        # скорость прицела считает лаунчер по калибровке: настройки в админке нет
+        assert launch["properties"].pop("aim_speed") == {"$ref": "#/$defs/AimSpeed"}
+        assert "aim_speed" not in api["properties"]
     assert api == launch
 
 

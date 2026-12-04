@@ -8,9 +8,9 @@ import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DOT_SPEEDS, DotSpeed, EegTask
 
 from .disciplines import DEFAULT_REACH_FORCE, MAX_REACH_FORCE, MIN_REACH_FORCE
 
@@ -20,12 +20,12 @@ DEFAULT_BRIDGE_PORT = 8765
 RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
 EEG_TASKS: tuple[EegTask, ...] = ("attention", "count")  # задача шага ЭЭГ `blocks`
 DEFAULT_EEG_TASK: EegTask = "attention"
-DotSpeed = Literal["calm", "fast", "very_fast"]  # скорость точки калибровки ЭЭГ
-DOT_SPEEDS: tuple[DotSpeed, ...] = ("calm", "fast", "very_fast")  # те же в `eegDot.ts`
-DEFAULT_DOT_SPEED: DotSpeed = "fast"
+DEFAULT_DOT_SPEED: DotSpeed = "very_fast"  # с неё начинается первый круг калибровки
 RETIRED_GAZE_TASK = "gaze"  # был в настройках до 0.7.0
 # версия `launcher.toml`: без неё файл записан до 0.7.0, и `count` там был значением по умолчанию
-SETTINGS_VERSION = 2
+SETTINGS_VERSION = 3
+TASK_CHOSEN_VERSION = 2  # с неё `count` в файле - выбор волонтёра
+START_SPEED_VERSION = 3  # с неё скорость точки - стартовая; прежняя один раз заменяется
 EEG_METHOD = "alpha"  # единственный метод ЭЭГ стенда: мосту уходит `--eeg-method alpha`
 RECORDINGS_DIR = "recordings"  # внутри data_dir: отладочные записи сигналов моста
 
@@ -67,7 +67,8 @@ class LauncherConfig:
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
     eeg_task: EegTask = DEFAULT_EEG_TASK  # дартс: задача участника на калибровке ЭЭГ
     replaced_eeg_task: str | None = None  # прежняя задача из файла, заменённая на `eeg_task`
-    dot_speed: DotSpeed = DEFAULT_DOT_SPEED  # дартс: скорость точки в задаче на внимание
+    replaced_dot_speed: str | None = None  # прежняя скорость точки, заменённая стартовой
+    dot_speed: DotSpeed = DEFAULT_DOT_SPEED  # дартс: стартовая скорость точки задачи на внимание
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
@@ -125,13 +126,19 @@ def log_replaced_settings(config: LauncherConfig) -> None:
             config.replaced_eeg_task,
             config.eeg_task,
         )
+    if config.replaced_dot_speed:
+        log.info(
+            '[station] dot_speed = "%s" заменена на "%s" (настройки прежней версии)',
+            config.replaced_dot_speed,
+            config.dot_speed,
+        )
 
 
 def _eeg_task(station: dict[str, Any], version: int) -> tuple[EegTask, str | None]:
     """(задача, прежнее значение, если оно заменено). `gaze` больше нет; `count` из файла без
     версии настроек был значением по умолчанию, а не выбором."""
     saved = station.get("eeg_task", DEFAULT_EEG_TASK)
-    if saved == RETIRED_GAZE_TASK or (saved == "count" and version < SETTINGS_VERSION):
+    if saved == RETIRED_GAZE_TASK or (saved == "count" and version < TASK_CHOSEN_VERSION):
         return DEFAULT_EEG_TASK, str(saved)
     for task in EEG_TASKS:
         if saved == task:
@@ -139,11 +146,15 @@ def _eeg_task(station: dict[str, Any], version: int) -> tuple[EegTask, str | Non
     raise ConfigError(f"в [station] eeg_task — одно из: {', '.join(EEG_TASKS)}")
 
 
-def _dot_speed(station: dict[str, Any]) -> DotSpeed:
+def _dot_speed(station: dict[str, Any], version: int) -> tuple[DotSpeed, str | None]:
+    """(стартовая скорость, прежнее значение, если оно заменено). До 0.8.0 это была постоянная
+    скорость точки; теперь с неё начинаются круги, и сохранённое один раз заменяется."""
     saved = station.get("dot_speed", DEFAULT_DOT_SPEED)
     for speed in DOT_SPEEDS:
         if saved == speed:
-            return speed
+            if version < START_SPEED_VERSION and speed != DEFAULT_DOT_SPEED:
+                return DEFAULT_DOT_SPEED, speed
+            return speed, None
     raise ConfigError(f"в [station] dot_speed — одно из: {', '.join(DOT_SPEEDS)}")
 
 
@@ -224,6 +235,7 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     if not isinstance(version, int) or isinstance(version, bool):
         raise ConfigError("settings_version должен быть целым числом")
     eeg_task, replaced_task = _eeg_task(station, version)
+    dot_speed, replaced_speed = _dot_speed(station, version)
     single = station.get("single_sensor", False)
     if not isinstance(single, bool):
         raise ConfigError("в [station] single_sensor — true или false")
@@ -250,7 +262,8 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         fallback_duration_s=fallback,
         eeg_task=eeg_task,
         replaced_eeg_task=replaced_task,
-        dot_speed=_dot_speed(station),
+        dot_speed=dot_speed,
+        replaced_dot_speed=replaced_speed,
         single_sensor=single,
         record_signals=record,
         reach_force=float(reach),

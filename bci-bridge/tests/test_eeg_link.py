@@ -83,7 +83,9 @@ class Eeg:
             self.clock.advance(BATCH / FS)
             if keep(self.batches):
                 rows = brainbit_rows(self.sent, BATCH)
-                marks = [(self.sent + i, 1) for i in range(BATCH)] if numbered else None
+                first = self.sent // 2  # пакеты BrainBit по два отсчёта, номер 11-битный
+                packets = [((first + i) % 2048, 2) for i in range(BATCH // 2)]
+                marks = packets if numbered else None
                 self.raw.emit_samples(rows, marks)
             self.sent += BATCH
             self.batches += 1

@@ -36,7 +36,10 @@ from .eeg import EegCalibration, EegMark, EegResult, ZHiSource, calibration_prob
 from .eeg_blocks import (
     CHANNELS,
     FAILURE_REASONS,
+    LOST_DATA_REASON,
+    LOST_SHARE_TO_BLAME,
     BandFilter,
+    BlockEvaluation,
     BlockSchedule,
     EegBlocksConfig,
     EmgLimit,
@@ -46,6 +49,7 @@ from .eeg_blocks import (
     is_clean,
     window_features,
 )
+from .eeg_rounds import RoundOutcome, RoundPlan, settle_round
 from .eeg_scale import (
     CalibrationOutcome,
     EegScaleConfig,
@@ -61,12 +65,6 @@ from .trace import TraceRow, TraceSink
 log = logging.getLogger(__name__)
 
 VOLTS_TO_MICROVOLTS = 1e6
-# столько записи шага пропало по связи: неудачу объясняем связью, а не помехами
-LOST_SHARE_TO_BLAME = 0.15
-LOST_DATA_REASON = (
-    "мало данных: связь с датчиком ЭЭГ плохая, дошло {percent} % записи. "
-    "Поднесите компьютер ближе к повязке и повторите"
-)
 
 BASELINE_FAILURE = (
     "мало чистого сигнала для калибровки: {clean} окон из {need}. "
@@ -101,6 +99,7 @@ class _Blocks:
     schedule: BlockSchedule
     seen_n: int = 0
     chunks: list[NDArray[np.float64]] = field(default_factory=list)  # сырые (n, 4), мкВ
+    plan: RoundPlan | None = None  # круг серии
 
 
 @dataclass(frozen=True)
@@ -111,6 +110,13 @@ class _Trial:
 
 def _finite(**numbers: float) -> dict[str, float]:
     return {name: float(value) for name, value in numbers.items() if math.isfinite(value)}
+
+
+def _round_numbers(plan: RoundPlan | None, verify: bool | None = None) -> dict[str, float]:
+    """Номер круга и его тип для записи; без серии пусто."""
+    if plan is None:
+        return {}
+    return {"round": float(plan.number), "verify": float(plan.verify if verify is None else verify)}
 
 
 def _block_label(index: int) -> str:
@@ -188,9 +194,9 @@ class AlphaEngine:
         self._clear()
         self._run = _Baseline(max(1, round(duration_s * self._fs)))
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(self, task: EegTask, plan: RoundPlan | None = None) -> None:
         self._clear()
-        self._run = _Blocks(task, BlockSchedule(self._fs, self._blocks_cfg.skip_s))
+        self._run = _Blocks(task, BlockSchedule(self._fs, self._blocks_cfg.skip_s), plan=plan)
 
     def blocks_status(self) -> CalibrationProgress:
         run = self._run
@@ -347,7 +353,9 @@ class AlphaEngine:
                 for name, edge in (("block_start", begin), ("block_end", end)):
                     if before < edge <= run.seen_n:
                         at = end_t - (run.seen_n - edge) / self._fs
-                        self._marks.append(EegMark(name, at, _block_label(index)))
+                        numbers = _round_numbers(run.plan)
+                        mark = EegMark(name, at, _block_label(index), numbers=numbers)
+                        self._marks.append(mark)
 
     def _on_step(self) -> None:
         if len(self._raw) < self._window_n:
@@ -447,6 +455,9 @@ class AlphaEngine:
 
     def _finish_blocks(self, run: _Blocks, now: float) -> None:
         raw = np.concatenate(run.chunks)
+        if run.plan is not None:
+            self._finish_round(run.task, run.plan, raw, now)
+            return
         outcome = calibrate_blocks(raw, self._fs, run.task, self._blocks_cfg, self._scale_cfg)
         evaluation = outcome.evaluation
         auc = evaluation.auc if math.isfinite(evaluation.auc) else None
@@ -467,13 +478,84 @@ class AlphaEngine:
         self._mark_blocks(outcome, now, reason or "")
         self._log_blocks(run.task, outcome, reason)
 
-    def _mark_blocks(self, outcome: CalibrationOutcome, now: float, reason: str) -> None:
+    def _finish_round(
+        self, task: EegTask, plan: RoundPlan, raw: NDArray[np.float64], now: float
+    ) -> None:
+        outcome = settle_round(
+            raw, self._fs, task, plan.verify, plan.series, self._blocks_cfg, self._scale_cfg
+        )
+        if outcome.scale is not None:
+            source: ZHiSource = "task" if outcome.scale.focused else "default"
+            auc = outcome.pooled_auc if outcome.passed else outcome.auc
+            self._adopt(outcome.scale, task, source, auc)
+        self._blocks_result = CalibrationProgress(
+            "blocks",
+            "done" if outcome.passed else "failed",
+            1.0 if outcome.passed else 0.0,
+            outcome.reason,
+            fallback=outcome.fallback,
+            verdict=outcome.verdict,
+            verify=outcome.verify,
+            auc=outcome.auc,
+            pooled_auc=outcome.pooled_auc,
+        )
+        self._mark_round(plan, outcome, now)
+        self._log_round(task, plan, outcome)
+
+    def _mark_round(self, plan: RoundPlan, outcome: RoundOutcome, now: float) -> None:
+        self._mark_summaries(outcome.evaluation, now, _round_numbers(plan, outcome.verify))
+        optional = {"auc": outcome.auc, "pooled_auc": outcome.pooled_auc}
+        numbers = _finite(
+            k=outcome.evaluation.k,
+            emg_delta=outcome.evaluation.emg_delta,
+            **{name: value for name, value in optional.items() if value is not None},
+            **_round_numbers(plan, outcome.verify),
+        )
+        mark = EegMark(
+            "blocks_result",
+            now,
+            "verify" if outcome.verify else "search",
+            outcome.verdict,
+            outcome.reason or "",
+            numbers,
+        )
+        self._marks.append(mark)
+
+    def _log_round(self, task: EegTask, plan: RoundPlan, outcome: RoundOutcome) -> None:
+        """Решение по кругу в журнал моста: только задача и числа, без участника."""
         evaluation = outcome.evaluation
+
+        def number(value: float | None) -> str:
+            return "-" if value is None else f"{value:.2f}"
+
+        log.info(
+            "калибровка ЭЭГ (%s), круг %d (%s): решение %s%s; AUC круга %s, общий AUC %s, "
+            "k=%d, прирост помех %.2f; чистых окон: %s; запасная шкала: %s",
+            task,
+            plan.number,
+            "проверочный" if outcome.verify else "обычный",
+            outcome.verdict,
+            f" ({outcome.reason})" if outcome.reason else "",
+            number(outcome.auc),
+            number(outcome.pooled_auc),
+            evaluation.k,
+            evaluation.emg_delta,
+            "/".join(str(n) for n in evaluation.clean),
+            "есть" if outcome.fallback else "нет",
+        )
+
+    def _mark_summaries(
+        self, evaluation: BlockEvaluation, now: float, extra: dict[str, float]
+    ) -> None:
         for index, (s_med, emg_med, clean) in enumerate(
             zip(evaluation.s_medians, evaluation.emg_medians, evaluation.clean, strict=True)
         ):
-            numbers = _finite(s_med=s_med, emg_med=emg_med, clean=clean)
+            numbers = _finite(s_med=s_med, emg_med=emg_med, clean=clean, **extra)
             self._marks.append(EegMark("block_summary", now, _block_label(index), numbers=numbers))
+
+    def _mark_blocks(self, outcome: CalibrationOutcome, now: float, reason: str) -> None:
+        evaluation = outcome.evaluation
+        self._mark_summaries(evaluation, now, {})
         numbers = _finite(auc=evaluation.auc, k=evaluation.k, emg_delta=evaluation.emg_delta)
         self._marks.append(EegMark("blocks_result", now, reason=reason, numbers=numbers))
 

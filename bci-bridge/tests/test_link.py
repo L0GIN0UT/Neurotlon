@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
+from neurotlon_bridge.devices.base import PACKET_MODULUS
 from neurotlon_bridge.devices.fakes import FakeClock
 from neurotlon_bridge.processing.link import (
-    PACKET_MODULUS,
     EmgLink,
     FlatDetector,
     Gap,
@@ -20,7 +20,9 @@ PACKET_S = 0.009
 
 
 def step(prev: int | None, number: int, elapsed: float = 0.009) -> tuple[str, int]:
-    found = packet_step(prev, number, elapsed_s=elapsed, packet_s=PACKET_S)
+    found = packet_step(
+        prev, number, modulus=PACKET_MODULUS["callibri"], elapsed_s=elapsed, packet_s=PACKET_S
+    )
     return found.kind, found.lost
 
 
@@ -34,7 +36,7 @@ def test_skipped_numbers_are_lost_packets() -> None:
 
 
 def test_counter_wraps_after_65500() -> None:
-    assert PACKET_MODULUS == 65501
+    assert PACKET_MODULUS["callibri"] == 65501
     assert step(65500, 0) == ("next", 0)
     assert step(65499, 2) == ("next", 3)
 
@@ -55,7 +57,7 @@ def test_long_loss_with_a_matching_pause_is_counted() -> None:
 
 
 def test_tracker_remembers_the_last_number_until_reset() -> None:
-    tracker = PacketTracker()
+    tracker = PacketTracker(PACKET_MODULUS["callibri"])
     assert tracker.push(5, 0.0, PACKET_S).kind == "first"
     assert tracker.push(5, 0.0, PACKET_S).kind == "duplicate"
     assert tracker.push(8, 0.01, PACKET_S).lost == 2

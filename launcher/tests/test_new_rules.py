@@ -67,7 +67,7 @@ from neurotlon_launcher.testing import (
 )
 
 CD = float(COUNTDOWN_S)
-FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks")
+FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks", "eeg_rounds")
 DARTS = {"eeg": "connected", "emg": "connected"}
 FOOTBALL = {"emg_left": "connected", "emg_right": "connected"}
 FOOTBALL_RULES: dict[str, Any] = {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False}

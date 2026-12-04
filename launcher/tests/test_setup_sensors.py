@@ -690,7 +690,7 @@ def test_only_the_station_setting_decides_the_roles_and_is_saved(
     saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
     assert saved["station"] == {
         "eeg_task": "count",
-        "dot_speed": "fast",
+        "dot_speed": "very_fast",
         "single_sensor": True,
         "record_signals": False,
         "reach_force": 0.6,
