@@ -144,8 +144,8 @@ def test_the_limit_offers_the_spare_scale_and_the_result_is_marked() -> None:
     rig = Rig("darts", DARTS_DONE)
     exhaust(rig)
     assert can_simplify(rig)
-    screen = state_view(rig.machine)
-    assert screen["steps"][1]["exhausted"] and screen["steps"][1]["reason_text"] == ROUNDS_EXHAUSTED
+    shown = state_view(rig.machine)["steps"][1]
+    assert shown["exhausted"] and shown["reason_text"] == ROUNDS_EXHAUSTED
     calls = list(rig.link.calls)
     retry_eeg(rig)  # пятого круга нет
     assert rig.link.calls == calls and counted(rig) == ROUNDS_MAX

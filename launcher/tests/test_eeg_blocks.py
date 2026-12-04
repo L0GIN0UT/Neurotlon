@@ -515,9 +515,9 @@ def test_emulator_bridge_walks_through_four_rounds(task: str, paused: list[str])
                     command.round,
                     command.verify,
                 )
-        view = run.view(link.view())
-        if view.stage == "pause":  # волонтёр жмёт «Продолжить»
-            pauses.append(view.steps[1].pause)
+        shown = run.view(link.view())
+        if shown.stage == "pause":  # волонтёр жмёт «Продолжить»
+            pauses.append(shown.steps[1].pause)
             run.begin(link.view(), time.monotonic())
         progress = link.view().progress.get("eeg")
         if progress is not None and progress.segment is not None and progress.phase:
