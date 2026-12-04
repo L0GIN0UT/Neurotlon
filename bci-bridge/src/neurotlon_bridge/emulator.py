@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
 from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
 from .processing.burst import BurstConfig, BurstDetector
@@ -313,7 +313,7 @@ class EmulatedSource:
             return True
         return run.step == "baseline" and run.failed is None and self._progress(run) >= 1.0
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(self, task: EegTask, dot_speed: DotSpeed | None = None) -> None:
         self.start_calibration("eeg", "blocks")
         with self._lock:
             self._runs["eeg"].task = task

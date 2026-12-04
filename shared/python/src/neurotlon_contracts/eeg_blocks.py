@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
-from typing import Final, Literal
+from typing import Final, Literal, get_args
 
 BlockPhase = Literal["rest", "task"]
 EegTask = Literal["attention", "count"]
+DotSpeed = Literal["calm", "fast", "very_fast"]
+"""Скорость движущейся точки задачи на внимание; те же значения в `web/src/station/eegDot.ts`."""
+DOT_SPEEDS: Final[tuple[DotSpeed, ...]] = get_args(DotSpeed)
 
 BLOCK_S: Final = 15
 """Длительность одного блока, с."""

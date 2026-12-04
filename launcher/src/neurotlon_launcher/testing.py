@@ -206,6 +206,7 @@ class FakeLink:
         self.generation = 0
         self.calls: list[tuple[str, ...]] = []
         self.tasks: dict[str, str | None] = {}
+        self.dot_speeds: dict[str, str | None] = {}
         self.closed = False
         self.samples: list[SampleRecord] = []
         self.bursts: list[BurstRecord] = []
@@ -226,9 +227,12 @@ class FakeLink:
             self.electrodes,
         )
 
-    def calibrate(self, signal: str, step: str, task: str | None = None) -> bool:
+    def calibrate(
+        self, signal: str, step: str, task: str | None = None, dot_speed: str | None = None
+    ) -> bool:
         self.calls.append(("calibrate", signal, step))
         self.tasks[signal] = task
+        self.dot_speeds[signal] = dot_speed
         self.calibrated.discard(signal)
         self.focused.discard(signal)
         self.progress.pop(signal, None)

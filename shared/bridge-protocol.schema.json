@@ -43,6 +43,10 @@
     "EegTask": {
       "enum": ["attention", "count"]
     },
+    "DotSpeed": {
+      "$comment": "скорость движущейся точки задачи на внимание, только для записи",
+      "enum": ["calm", "fast", "very_fast"]
+    },
     "EegMethod": {
       "enum": ["emotions", "alpha"]
     },
@@ -182,7 +186,8 @@
         "state": { "$ref": "#/$defs/SensorState" },
         "battery": { "type": "integer", "minimum": 0, "maximum": 100 },
         "quality": { "$ref": "#/$defs/LinkQuality" },
-        "delivery": { "type": "number", "minimum": 0, "maximum": 1 }
+        "delivery": { "type": "number", "minimum": 0, "maximum": 1 },
+        "gave_up": { "type": "boolean" }
       }
     },
     "Calibration": {
@@ -284,7 +289,8 @@
           ]
         },
         "duration_s": { "type": "number", "minimum": 5, "maximum": 30 },
-        "task": { "$ref": "#/$defs/EegTask" }
+        "task": { "$ref": "#/$defs/EegTask" },
+        "dot_speed": { "$ref": "#/$defs/DotSpeed" }
       },
       "allOf": [
         {
@@ -296,6 +302,10 @@
         },
         {
           "if": { "required": ["task"] },
+          "then": { "properties": { "step": { "const": "blocks" } } }
+        },
+        {
+          "if": { "required": ["dot_speed"] },
           "then": { "properties": { "step": { "const": "blocks" } } }
         }
       ]

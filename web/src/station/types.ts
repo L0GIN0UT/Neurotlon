@@ -116,6 +116,8 @@ export interface SensorView {
   quality?: string | null
   /** Доля дошедших пакетов 0…1. */
   delivery?: number | null
+  /** Мост не восстановил связь сам: нужно выключить и включить датчик. */
+  gave_up?: boolean
 }
 
 export interface CalibrationPartView {

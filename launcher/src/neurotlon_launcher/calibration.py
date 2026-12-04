@@ -86,6 +86,7 @@ EEG_LATE_LINK = "Калибровка ЭЭГ прервана: плохая св
 EEG_LATE_RECOVERING = (
     "Калибровка ЭЭГ прервана: мост восстанавливает связь с датчиком ЭЭГ, повторите"
 )
+LINK_GAVE_UP = "Связь с датчиком не восстановилась: выключите и включите датчик"
 BRIDGE_OUTDATED = "Мост датчиков устарел: обновите программу стенда"
 
 TEXT_WEAK = "Мышца с датчиком напряглась слабо: напрягите сильнее"
@@ -101,6 +102,8 @@ _REASON_TEXTS = {
 def late_reason(step: PlanStep, quality: SignalQuality | None) -> str:
     """Почему шаг ЭЭГ не закончился вовремя: по замечанию моста к связи, если оно есть."""
     limit = round(step.duration_s + BLOCKS_GRACE_S)
+    if quality is not None and quality.gave_up:
+        return LINK_GAVE_UP
     if quality is not None and quality.quality in ("bad", "poor", "recovering"):
         if quality.quality == "recovering":
             return EEG_LATE_RECOVERING
@@ -215,6 +218,7 @@ class SensorStatus:
     battery: int | None
     quality: str | None = None  # замечание моста к потоку ЭМГ: poor | bad | flat
     delivery: float | None = None  # доля дошедших пакетов 0…1
+    gave_up: bool = False  # мост не восстановил связь: выключить и включить датчик
 
 
 @dataclass(frozen=True)
@@ -714,6 +718,7 @@ class CalibrationRun:
                     link.batteries.get(signal),
                     noted.quality if noted else None,
                     noted.delivery if noted else None,
+                    noted.gave_up if noted else False,
                 )
             )
         return tuple(items)

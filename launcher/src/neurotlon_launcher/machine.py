@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
 
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
 
 from . import texts
 from .api import (
@@ -44,7 +44,7 @@ from .calibration import (
 )
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
-from .config import DEFAULT_DOT_SPEED, DEFAULT_EEG_TASK, DotSpeed
+from .config import DEFAULT_DOT_SPEED, DEFAULT_EEG_TASK
 from .disciplines import (
     DEFAULT_DURATION_S,
     DEFAULT_REACH_FORCE,
@@ -640,7 +640,8 @@ class StationMachine:
                 case ResetCommand():
                     sent = link.reset()
                 case Calibrate(signal=signal, step=step, task=task):
-                    sent = link.calibrate(signal, step, task)
+                    moving = self.dot_speed if task == "attention" else None
+                    sent = link.calibrate(signal, step, task, moving)
             if not sent:  # связь оборвалась между проверкой и отправкой
                 run.command_failed(command)
 

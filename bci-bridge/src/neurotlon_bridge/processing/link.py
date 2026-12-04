@@ -1,9 +1,9 @@
 """Качество потока датчика: потери пакетов по их номерам и по часам, доля доставки, плоский сигнал.
 
-Чистый код: без SDK и потоков; часы передаёт вызывающий. Callibri шлёт пакеты по 9 отсчётов,
-номер растёт на единицу и после 65500 начинается с нуля. BrainBit (`EegLink`) даёт номер
-каждому отсчёту; его потери видны и по номерам, и по тому, сколько отсчётов пришло за время:
-частота прихода считается по часам, а не по числу отсчётов.
+Чистый код: без SDK и потоков; часы передаёт вызывающий. Номер пакета растёт на единицу и
+начинается с нуля после круга, длина которого зависит от датчика (`PACKET_MODULUS`). Callibri шлёт
+пакеты по 9 отсчётов, BrainBit (`EegLink`) по 2; потери BrainBit видны и по номерам, и по тому,
+сколько отсчётов пришло за время: частота прихода считается по часам, а не по числу отсчётов.
 """
 
 from __future__ import annotations
@@ -16,13 +16,13 @@ from typing import Literal
 import numpy as np
 from numpy.typing import NDArray
 
+from ..devices.base import PACKET_MODULUS
 from ..source import Clock, LinkQuality, LinkStatus
 
 Floats = NDArray[np.float64]
 PacketMarks = Sequence[tuple[int, int]]
 """На каждый пакет пачки: его номер и сколько в нём отсчётов."""
 
-PACKET_MODULUS = 65501
 LATE_PACKETS = 50  # номер чуть меньше прежнего без паузы: опоздавший повтор
 LATE_WINDOW_S = 1.0
 LOSS_SLACK_S = 3.0  # потеряно по номерам больше, чем прошло времени плюс запас: счётчик сброшен
@@ -31,6 +31,7 @@ EMG_TITLE = "ЭМГ"
 EEG_TITLE = "ЭЭГ"
 BAD_LINK_REASON = "Плохая связь с датчиком {title}: доходит {percent} %"
 RECOVERING_REASON = "Восстанавливаем связь с датчиком {title}…"
+GAVE_UP_REASON = "Связь с датчиком не восстановилась: выключите и включите датчик"
 FLAT_REASON = (
     "Сигнал ЭМГ плоский: датчик не передаёт сигнал. "
     "Проверьте, что электроды подключены к датчику и прилегают к коже"
@@ -96,18 +97,23 @@ class PacketStep:
     lost: int = 0
 
 
-def packet_step(prev: int | None, number: int, *, elapsed_s: float, packet_s: float) -> PacketStep:
-    """`elapsed_s` - сколько прошло с прихода пакета `prev`, `packet_s` - длительность пакета."""
+def packet_step(
+    prev: int | None, number: int, *, modulus: int, elapsed_s: float, packet_s: float
+) -> PacketStep:
+    """`elapsed_s` - сколько прошло с прихода пакета `prev`, `packet_s` - длительность пакета,
+    `modulus` - длина круга номеров этого датчика."""
     if prev is None:
         return PacketStep("first")
-    delta = (number - prev) % PACKET_MODULUS
+    if elapsed_s >= modulus * packet_s:  # прошёл целый круг: сколько пропало, по номеру не узнать
+        return PacketStep("reset")
+    delta = (number - prev) % modulus
     if delta == 0:
         return PacketStep("duplicate")
-    if delta >= PACKET_MODULUS - LATE_PACKETS and elapsed_s < LATE_WINDOW_S:
+    if delta >= modulus - LATE_PACKETS and elapsed_s < LATE_WINDOW_S:
         return PacketStep("duplicate")
     lost = delta - 1
     plausible = (max(0.0, elapsed_s) + LOSS_SLACK_S) / packet_s
-    if delta > PACKET_MODULUS // 2 or lost > plausible:
+    if delta > modulus // 2 or lost > plausible:
         return PacketStep("reset")
     return PacketStep("next", lost)
 
@@ -115,7 +121,8 @@ def packet_step(prev: int | None, number: int, *, elapsed_s: float, packet_s: fl
 class PacketTracker:
     """Помнит прошлый номер; один экземпляр на один поток пакетов."""
 
-    def __init__(self) -> None:
+    def __init__(self, modulus: int) -> None:
+        self.modulus = modulus
         self.reset()
 
     def reset(self) -> None:
@@ -123,7 +130,9 @@ class PacketTracker:
         self._at = 0.0
 
     def push(self, number: int, now: float, packet_s: float) -> PacketStep:
-        found = packet_step(self.last, number, elapsed_s=now - self._at, packet_s=packet_s)
+        found = packet_step(
+            self.last, number, modulus=self.modulus, elapsed_s=now - self._at, packet_s=packet_s
+        )
         if found.kind != "duplicate":
             self.last = number
             self._at = now
@@ -259,7 +268,7 @@ class EmgLink:
 
     def __init__(self, cfg: LinkConfig, clock: Clock) -> None:
         self.cfg = cfg
-        self.tracker = PacketTracker()
+        self.tracker = PacketTracker(PACKET_MODULUS["callibri"])
         self.monitor = LinkMonitor(cfg, clock)
         self.flat = FlatDetector(cfg)
         self._last: float | None = None
@@ -335,6 +344,8 @@ class EmgLink:
 
 def link_reason(status: LinkStatus, title: str = EMG_TITLE) -> str | None:
     """Текст для плохой связи, восстановления и негодного сигнала; для `ok` и `poor` - None."""
+    if status.gave_up:
+        return GAVE_UP_REASON
     if status.quality == "flat":
         return FLAT_REASON
     if status.quality == "rail":
@@ -398,7 +409,7 @@ class EegLink:
         self.cfg = cfg
         self.fs = float(fs)
         self._clock = clock
-        self.tracker = PacketTracker()
+        self.tracker = PacketTracker(PACKET_MODULUS["brainbit"])
         self.monitor = LinkMonitor(cfg, clock)
         self.rate = RateMeter(cfg, clock)
         self.numbered = True  # номерам можно верить

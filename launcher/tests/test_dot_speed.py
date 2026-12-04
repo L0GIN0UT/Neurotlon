@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 
+from neurotlon_contracts.eeg_blocks import DOT_SPEEDS
 from neurotlon_launcher.config import (
     DEFAULT_DOT_SPEED,
-    DOT_SPEEDS,
     ConfigError,
     load_config,
     parse_config,

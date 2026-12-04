@@ -22,7 +22,7 @@ from neurotlon_bridge.source import (
     TrialResult,
     steps_for,
 )
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
 
 SCHEMA = json.loads(
     (Path(__file__).resolve().parents[2] / "shared" / "bridge-protocol.schema.json").read_text(
@@ -191,9 +191,9 @@ class Source(EmulatedSource):
         self.calls.append(step)
         super().start_calibration(signal, step, segments, duration_s)
 
-    def start_blocks(self, task: EegTask) -> None:
+    def start_blocks(self, task: EegTask, dot_speed: DotSpeed | None = None) -> None:
         self.calls.append(f"task:{task}")
-        super().start_blocks(task)
+        super().start_blocks(task, dot_speed)
 
     def start_trial(self) -> None:
         self.calls.append("start")
