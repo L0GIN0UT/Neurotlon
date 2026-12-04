@@ -43,6 +43,10 @@
     "EegTask": {
       "enum": ["attention", "count"]
     },
+    "RoundVerdict": {
+      "$comment": "итог круга калибровки: confirmed - проверка пройдена, candidate - нужен проверочный круг, weak - различие слабое, disturbed - помехи или мышцы, link - пропали данные",
+      "enum": ["confirmed", "candidate", "weak", "disturbed", "link"]
+    },
     "EegMethod": {
       "enum": ["emotions", "alpha"]
     },
@@ -56,7 +60,8 @@
         "strike",
         "eeg_focus",
         "eeg_blocks",
-        "eeg_trial"
+        "eeg_trial",
+        "eeg_rounds"
       ]
     },
     "ElectrodeName": {
@@ -201,7 +206,16 @@
         },
         "phase_left_s": { "type": "number", "minimum": 0, "maximum": 15 },
         "prep_left_s": { "type": "number", "minimum": 0, "maximum": 5 },
-        "fallback": { "type": "boolean" }
+        "fallback": { "type": "boolean" },
+        "verdict": { "$ref": "#/$defs/RoundVerdict" },
+        "verify": { "type": "boolean" },
+        "auc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "pooled_auc": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "dependentRequired": {
+        "verify": ["verdict"],
+        "auc": ["verdict"],
+        "pooled_auc": ["verdict"]
       },
       "allOf": [
         {
@@ -222,6 +236,15 @@
           "if": { "required": ["prep_left_s"] },
           "then": {
             "properties": { "step": { "const": "blocks" }, "status": { "const": "running" } }
+          }
+        },
+        {
+          "if": { "required": ["verdict"] },
+          "then": {
+            "properties": { "step": { "const": "blocks" }, "status": { "enum": ["done", "failed"] } },
+            "if": { "properties": { "verdict": { "const": "confirmed" } } },
+            "then": { "properties": { "status": { "const": "done" } } },
+            "else": { "properties": { "status": { "const": "failed" } } }
           }
         },
         {
@@ -284,8 +307,11 @@
           ]
         },
         "duration_s": { "type": "number", "minimum": 5, "maximum": 30 },
-        "task": { "$ref": "#/$defs/EegTask" }
+        "task": { "$ref": "#/$defs/EegTask" },
+        "round": { "type": "integer", "minimum": 1, "maximum": 99 },
+        "verify": { "type": "boolean" }
       },
+      "dependentRequired": { "verify": ["round"] },
       "allOf": [
         {
           "if": {
@@ -296,6 +322,10 @@
         },
         {
           "if": { "required": ["task"] },
+          "then": { "properties": { "step": { "const": "blocks" } } }
+        },
+        {
+          "if": { "required": ["round"] },
           "then": { "properties": { "step": { "const": "blocks" } } }
         }
       ]
