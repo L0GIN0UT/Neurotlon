@@ -8,9 +8,9 @@ import stat
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from neurotlon_contracts.eeg_blocks import EegTask
+from neurotlon_contracts.eeg_blocks import DOT_SPEEDS, DotSpeed, EegTask
 
 from .disciplines import DEFAULT_REACH_FORCE, MAX_REACH_FORCE, MIN_REACH_FORCE
 
@@ -20,8 +20,6 @@ DEFAULT_BRIDGE_PORT = 8765
 RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
 EEG_TASKS: tuple[EegTask, ...] = ("attention", "count")  # задача шага ЭЭГ `blocks`
 DEFAULT_EEG_TASK: EegTask = "attention"
-DotSpeed = Literal["calm", "fast", "very_fast"]  # скорость точки калибровки ЭЭГ
-DOT_SPEEDS: tuple[DotSpeed, ...] = ("calm", "fast", "very_fast")  # те же в `eegDot.ts`
 DEFAULT_DOT_SPEED: DotSpeed = "fast"
 RETIRED_GAZE_TASK = "gaze"  # был в настройках до 0.7.0
 # версия `launcher.toml`: без неё файл записан до 0.7.0, и `count` там был значением по умолчанию
