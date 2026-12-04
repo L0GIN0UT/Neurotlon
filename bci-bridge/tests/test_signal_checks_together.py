@@ -44,8 +44,8 @@ def test_lossy_emg_and_noisy_electrode_are_reported_and_recorded(tmp_path: Path)
 
     link = source.link("emg")
     assert link is not None and link.quality == "bad"
-    eeg = source.link("eeg")  # связь ЭЭГ теперь тоже измеряется: она хорошая
-    assert eeg is not None and eeg.quality == "ok"
+    eeg_link = source.link("eeg")  # связь ЭЭГ теперь тоже измеряется: она хорошая
+    assert eeg_link is not None and eeg_link.quality == "ok"
     electrodes = source.electrodes()
     assert electrodes is not None
     assert [e.quality for e in electrodes] == ["good", "bad", "good", "good"]
