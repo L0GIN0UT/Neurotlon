@@ -10,6 +10,9 @@
 связи). Перед шагом ЭМГ идёт отсчёт «Приготовьтесь» 5…1 и только потом команда `calibrate`
 в мост. Шаг ЭЭГ `blocks` стоит на экране объяснения, пока волонтёр не нажмёт «Начать» (`begin`):
 команда уходит сразу, а отсчёты перед блоками и сами блоки ведёт мост.
+
+Шаг ЭЭГ идёт кругами (`eeg_rounds`): после засчитанного круга без подтверждения он снова ждёт
+волонтёра на экране паузы; после `ROUNDS_MAX` кругов можно разрешить запасную шкалу.
 """
 
 from __future__ import annotations
@@ -18,12 +21,21 @@ import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, cast
 
-from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S, EegTask
+from neurotlon_contracts.eeg_blocks import (
+    BLOCK_S,
+    BLOCKS,
+    FEATURE_EEG_ROUNDS,
+    PREP_S,
+    ROUNDS_MAX,
+    EegTask,
+    RoundVerdict,
+)
 
-from .bridge_link import FEATURE_EEG_BLOCKS, STEP_BLOCKS, LinkView, SignalQuality, StepProgress
-from .config import DEFAULT_EEG_TASK
+from .bridge_link import STEP_BLOCKS, LinkView, SignalQuality, StepProgress
+from .config import DEFAULT_DOT_SPEED, DEFAULT_EEG_TASK
+from .eeg_rounds import COUNTED, START_SPEEDS, NextRound, RoundResult, plan_round
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +55,6 @@ BLOCKS_GRACE_S = 30.0
 COUNT_STARTS: tuple[tuple[int, int], ...] = ((100, 92), (90, 82), (110, 103))
 # значение `eeg_scale` результата (openapi): запасная шкала только по покою
 EEG_SCALE_SIMPLIFIED = "alpha"
-SIMPLIFY_AFTER = 2  # столько неудач шага ЭЭГ, и волонтёр может разрешить запасную шкалу
 TIMEOUT_FACTOR = 2.0
 TIMEOUT_EXTRA_S = 5.0
 TIMEOUT_MIN_S = 20.0
@@ -88,6 +99,7 @@ EEG_LATE_RECOVERING = (
 )
 LINK_GAVE_UP = "Связь с датчиком не восстановилась: выключите и включите датчик"
 BRIDGE_OUTDATED = "Мост датчиков устарел: обновите программу стенда"
+ROUNDS_EXHAUSTED = f"Все круги пройдены ({ROUNDS_MAX}), а подтвердить результат не вышло"
 
 TEXT_WEAK = "Мышца с датчиком напряглась слабо: напрягите сильнее"
 TEXT_NO_SIGNAL = "Нет сигнала с датчика: проверьте, что он плотно прилегает"
@@ -152,7 +164,7 @@ def station_plan(discipline: str, signals: tuple[str, ...]) -> tuple[PlanStep, .
             return (_cycle(STEP_EMG, signals, TITLE_EMG),)
         return tuple(_cycle(s, (s,), FOOTBALL_STEP_TITLES[s]) for s in signals)
     eeg = PlanStep(
-        STEP_EEG, "blocks", ("eeg",), BLOCKS_TOTAL_S, len(BLOCKS), TITLE_EEG, FEATURE_EEG_BLOCKS
+        STEP_EEG, "blocks", ("eeg",), BLOCKS_TOTAL_S, len(BLOCKS), TITLE_EEG, FEATURE_EEG_ROUNDS
     )
     return (_cycle(STEP_EMG, ("emg",), TITLE_EMG), eeg)
 
@@ -166,6 +178,9 @@ class Calibrate:
     signal: str
     step: StepKind
     task: EegTask | None = None  # только `blocks`
+    dot_speed: float | None = None  # задача на внимание: предел скорости точки
+    round: int | None = None  # номер круга серии
+    verify: bool = False  # проверочный круг
 
 
 @dataclass(frozen=True)
@@ -205,6 +220,12 @@ class StepView:
     countdown_s: int | None = None  # целых секунд до старта шага (5…1), пока идёт отсчёт
     prep_left_s: float | None = None  # `blocks`: отсчёт моста перед блоком
     count_start: int | None = None  # счёт в уме: стартовое число задачи этой половины шага
+    round: int | None = None  # `blocks`: номер идущего или следующего круга
+    rounds_total: int | None = None
+    pause: str | None = None  # `blocks` между кругами: verify | faster | again | disturbed
+    pause_reason: str | None = None  # `disturbed`: причина моста
+    dot_speed: float | None = None  # `blocks`: предел скорости точки этого круга
+    exhausted: bool = False  # `blocks`: круги кончились без подтверждения
 
 
 @dataclass(frozen=True)
@@ -226,10 +247,10 @@ class CalibrationView:
     steps: tuple[StepView, ...]
     current: str | None
     ready: bool
-    stage: str = "connecting"  # connecting | intro | countdown | running | review
+    stage: str = "connecting"  # connecting | intro | pause | countdown | running | review
     sensors: tuple[SensorStatus, ...] = ()
     connect_error: str | None = None
-    can_simplify: bool = False  # ЭЭГ не прошла дважды: можно разрешить запасную шкалу
+    can_simplify: bool = False  # круги кончились: можно разрешить запасную шкалу
 
 
 @dataclass
@@ -237,9 +258,22 @@ class EegRecord:
     """Шаг ЭЭГ в пределах одной сессии: переживает повторный заход на экран калибровки и
     перезапуск моста."""
 
-    failures: int = 0
+    rounds: tuple[RoundResult, ...] = ()  # засчитанные круги текущей серии
     simplified: bool = False  # волонтёр разрешил играть по запасной шкале
     attempts: int = 0  # сколько раз шаг уходил в мост: по нему выбираются числа для счёта
+    accepted_speed: float | None = None  # скорость точки, на которой калибровка принята
+
+    @property
+    def confirmed(self) -> bool:
+        return bool(self.rounds) and self.rounds[-1].verdict == "confirmed"
+
+    @property
+    def between_rounds(self) -> bool:
+        return bool(self.rounds) and not self.confirmed
+
+    def new_series(self) -> None:
+        self.rounds = ()
+        self.accepted_speed = None
 
 
 @dataclass
@@ -249,6 +283,9 @@ class _Sent:
     last: StepProgress | None = None
     started: float = 0.0  # когда шаг ушёл в мост: окно ЭЭГ отмеряется от этого момента
     sensor_lost: bool = False  # датчик пропадал во время шага
+    speed: float = 0.0  # `blocks`: предел скорости точки круга
+    number: int = 1  # `blocks`: номер круга
+    verify: bool = False
 
 
 Key = tuple[str, str]  # (id шага, сигнал)
@@ -302,8 +339,10 @@ class CalibrationRun:
         titles: Mapping[str, str] = SENSOR_TITLES,
         eeg_task: EegTask = DEFAULT_EEG_TASK,
         record: EegRecord | None = None,
+        start_speed: float = START_SPEEDS[DEFAULT_DOT_SPEED],
     ) -> None:
         self.plan = plan
+        self.start_speed = start_speed  # настройка стенда: скорость точки первого круга
         self.eeg_task: EegTask = eeg_task
         self.record = record or EegRecord()
         self.fresh = fresh  # новая сессия участника: прежняя калибровка стирается командой `reset`
@@ -328,6 +367,14 @@ class CalibrationRun:
     @property
     def signals(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys(s for step in self.plan for s in step.signals))
+
+    @property
+    def next_round(self) -> NextRound:
+        return plan_round(self.start_speed, self.record.rounds)
+
+    @property
+    def _exhausted(self) -> bool:
+        return self.next_round.action == "exhausted"
 
     def _skipped(self, step: PlanStep, scales: _Scales) -> bool:
         """Волонтёр разрешил запасную шкалу, и она у моста. Потеряна: шаг идёт заново."""
@@ -467,6 +514,8 @@ class CalibrationRun:
                     sent.sensor_lost = True
                 problem = self._eeg_problem(step, sent, progress, now, link.quality.get(signal))
                 if scales.ready(step, signal):  # `calibrate` стёр сигнал из списка: он вернулся
+                    if step.kind == STEP_BLOCKS:
+                        self._accept(sent, progress)
                     self._done_here.add(signal)
                     del self._sent[key]
                     continue
@@ -474,15 +523,52 @@ class CalibrationRun:
                     problem = progress.reason or _default_reason(step.kind)
                     if signal in scales.calibrated:  # запасная шкала этой сессии: не чужая
                         self._done_here.add(signal)
-                    # в счёт идёт только неудача самих блоков: не молчание, не мгновенный отказ
-                    # моста (без `running`) и не потеря датчика
-                    if step.kind == STEP_BLOCKS and progress.ran and not sent.sensor_lost:
-                        self.record.failures += 1
+                    if step.kind == STEP_BLOCKS and self._counted(sent, progress):
+                        self._count(sent, progress)
+                        del self._sent[key]  # круг засчитан: дальше пауза или конец кругов
+                        continue
                 if problem is None and now - sent.at > step.timeout_s:
                     problem = BRIDGE_SILENT
                 if problem is not None:
                     self._failed[key] = problem
                     del self._sent[key]
+
+    @staticmethod
+    def _counted(sent: _Sent, progress: StepProgress) -> bool:
+        """Засчитывается только дошедший до конца круг: не молчание, не мгновенный отказ моста
+        (без `running`), не прерванный связью. Круг-кандидат мост принял, значит данных хватило."""
+        if progress.verdict not in COUNTED or not progress.ran:
+            return False
+        return progress.verdict == "candidate" or not sent.sensor_lost
+
+    def _count(self, sent: _Sent, progress: StepProgress) -> None:
+        verify = sent.verify if progress.verify is None else progress.verify
+        verdict = cast(RoundVerdict, progress.verdict)  # проверено `_counted`
+        reason = reason_text(progress.reason)
+        self._remember(sent, RoundResult(verdict, progress.auc, sent.speed, verify, reason))
+
+    def _accept(self, sent: _Sent, progress: StepProgress | None) -> None:
+        """Шкала с задачей у моста: серия подтверждена."""
+        auc = None if progress is None else progress.auc
+        self.record.accepted_speed = sent.speed
+        self._remember(sent, RoundResult("confirmed", auc, sent.speed, sent.verify))
+
+    def _remember(self, sent: _Sent, result: RoundResult) -> None:
+        """Учесть круг и записать в журнал решение: только числа, без участника."""
+        self.record.rounds = (*self.record.rounds, result)
+        after = self.next_round
+        log.info(
+            "круг ЭЭГ %d (%s), задача %s: скорость %.3f, AUC %s, решение %s; дальше %s, "
+            "скорость %.3f",
+            sent.number,
+            "проверочный" if result.verify else "обычный",
+            self.eeg_task,
+            result.speed,
+            "-" if result.auc is None else f"{result.auc:.2f}",
+            result.verdict,
+            after.action,
+            after.speed,
+        )
 
     @staticmethod
     def _eeg_problem(
@@ -519,6 +605,8 @@ class CalibrationRun:
             return PartView(signal, "pending", 0.0)  # прежняя калибровка не в счёт
         if scales.ready(step, signal):  # и шаг, который мост только что завершил
             return PartView(signal, "done", 1.0)
+        if step.kind == STEP_BLOCKS and key not in self._sent and self._exhausted:
+            return PartView(signal, "failed", 0.0, ROUNDS_EXHAUSTED)
         if key in self._sent:
             progress = _progress_of(link, signal, step.kind)
             return PartView(signal, "running", progress.progress if progress else 0.0)
@@ -533,36 +621,52 @@ class CalibrationRun:
 
     def _start(self, step: PlanStep, signals: tuple[str, ...], now: float) -> list[Command]:
         commands: list[Command] = []
-        task: EegTask | None = None
-        if step.kind == STEP_BLOCKS:
-            task = self.eeg_task
-            self.record.attempts += 1
-            self._armed.discard(step.id)
+        circle = self._begin_round(step) if step.kind == STEP_BLOCKS else None
         if signals:
             self._countdown.pop(step.id, None)
         for signal in signals:
             key = (step.id, signal)
             self._failed.pop(key, None)
-            self._sent[key] = _Sent(step.kind, now, started=now)
             self._redo.discard(key)
-            commands.append(Calibrate(signal, step.kind, task))
+            sent = _Sent(step.kind, now, started=now)
+            self._sent[key] = sent
+            if circle is None:
+                commands.append(Calibrate(signal, step.kind))
+                continue
+            sent.speed, sent.number = circle.speed, circle.number
+            sent.verify = circle.action == "verify"
+            moving = round(circle.speed, 4) if self.eeg_task == "attention" else None
+            commands.append(
+                Calibrate(signal, step.kind, self.eeg_task, moving, circle.number, sent.verify)
+            )
         return commands
+
+    def _begin_round(self, step: PlanStep) -> NextRound:
+        """Шаг ЭЭГ уходит в мост: каким будет этот круг."""
+        self.record.attempts += 1
+        self._armed.discard(step.id)
+        if self.record.confirmed:  # калибруют заново: прежняя серия закончена
+            self.record.new_series()
+        if not self.record.rounds:
+            self.record.accepted_speed = None
+        return self.next_round
 
     # --- действия волонтёра ---
 
     def begin(self, link: LinkView, now: float) -> bool:
-        """«Начать» на экране объяснения: шаг ЭЭГ уйдёт в мост на ближайшем `update`."""
+        """«Начать» на экране объяснения и «Продолжить» на паузе между кругами: шаг ЭЭГ уйдёт в
+        мост на ближайшем `update`."""
         self._now = now
         view = self.view(link)
-        if view.stage != "intro" or view.current is None:
+        if view.stage not in ("intro", "pause") or view.current is None:
             return False
         self._armed.add(view.current)
         return True
 
     def can_simplify(self, link: LinkView) -> bool:
-        """ЭЭГ не прошла `SIMPLIFY_AFTER` раз, шаг стоит с ошибкой, а у моста есть запасная
+        """Все круги пройдены без подтверждения, шаг стоит с ошибкой, а у моста есть запасная
         шкала (`fallback` в его ответе) и нет шкалы с пройденной задачей."""
-        if self.record.simplified or self.record.failures < SIMPLIFY_AFTER or link.link != "live":
+        if self.record.simplified or not self._exhausted or link.link != "live":
             return False
         scales = _Scales(link.calibrated, link.focused)
         return any(
@@ -589,8 +693,11 @@ class CalibrationRun:
         return True
 
     def restart(self, link: LinkView, now: float) -> list[Command]:
-        """«Всё заново»: калибровка стирается, подключение и шаги идут с начала."""
+        """«Всё заново»: калибровка стирается, подключение и шаги идут с начала. Засчитанные
+        круги остаются; если они кончились, начинается новая серия."""
         self._now = now
+        if self._exhausted:
+            self.record.new_series()
         self._sent.clear()
         self._failed.clear()
         self._sensor_wait.clear()
@@ -625,6 +732,10 @@ class CalibrationRun:
                 continue
             if link.link != "live":
                 return self._wait_again(now)
+            if step.kind == STEP_BLOCKS and self._exhausted:
+                if self.can_simplify(link):
+                    continue  # круги кончились: дальше только запасная шкала или «Назад»
+                self.record.new_series()  # запасной шкалы нет: иначе участнику не играть
             self._sensor_wait.clear()
             for signal in signals:
                 if (step.id, signal) in self._sent:
@@ -661,14 +772,16 @@ class CalibrationRun:
         steps = tuple(self._step_view(step, link, scales) for step in self.plan)
         current = next((s for s in steps if s.status not in PASSED), None)
         if current is not None and self._awaits_begin(current, link):
-            current = replace(current, stage="intro", phase="intro")
+            waits = "pause" if self.record.between_rounds else "intro"
+            current = replace(current, stage=waits, phase=waits)
             steps = tuple(current if s.id == current.id else s for s in steps)
         stage = "review"
         if current is not None:
             if not self._connected:
                 stage = "connecting"
             else:
-                stage = current.stage if current.stage in ("countdown", "intro") else "running"
+                waiting = ("countdown", "intro", "pause")
+                stage = current.stage if current.stage in waiting else "running"
         return CalibrationView(
             steps,
             current.id if current else None,
@@ -766,7 +879,7 @@ class CalibrationRun:
             stage = "countdown"
         phase = lead.phase if lead else (stage if stage in ("countdown", "waiting") else None)
         blocks = step.kind == STEP_BLOCKS
-        return StepView(
+        view = StepView(
             step.id,
             step.kind,
             step.signals,
@@ -784,3 +897,34 @@ class CalibrationRun:
             lead.prep_left_s if lead and blocks else None,
             self._count_start(lead) if blocks else None,
         )
+        return self._with_round(step, view) if blocks else view
+
+    def _with_round(self, step: PlanStep, view: StepView) -> StepView:
+        """Номер круга, скорость точки и пауза между кругами."""
+        plan = self.next_round
+        keys = ((step.id, signal) for signal in step.signals)
+        sent = next((self._sent[key] for key in keys if key in self._sent), None)
+        number, speed = (plan.number, plan.speed) if sent is None else (sent.number, sent.speed)
+        pause, reason = None, None
+        if view.status == "pending" and self.record.between_rounds:
+            pause, reason = self._pause(plan)
+        return replace(
+            view,
+            round=number,
+            rounds_total=ROUNDS_MAX,
+            pause=pause,
+            pause_reason=reason,
+            dot_speed=round(speed, 4),
+            exhausted=view.status == "failed" and sent is None and self._exhausted,
+        )
+
+    def _pause(self, plan: NextRound) -> tuple[str, str | None]:
+        """Что сказать на паузе перед следующим кругом и причина, если мешали помехи."""
+        last = self.record.rounds[-1]
+        if plan.action == "verify":
+            return "verify", None
+        if last.verdict == "disturbed":
+            return "disturbed", last.reason
+        if self.eeg_task == "attention" and plan.speed > last.speed:
+            return "faster", None
+        return "again", None

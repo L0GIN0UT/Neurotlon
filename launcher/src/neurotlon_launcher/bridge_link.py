@@ -65,6 +65,9 @@ class StepProgress:
     ran: bool = False  # в этой попытке мост присылал `running`: шаг действительно шёл
     prep_left_s: float | None = None  # `blocks`: отсчёт перед блоком
     fallback: bool = False  # `blocks` не прошёл, но мост построил запасную шкалу
+    verdict: str | None = None  # итог круга калибровки
+    verify: bool | None = None  # круг посчитан как проверочный
+    auc: float | None = None
 
 
 @dataclass(frozen=True)
@@ -142,10 +145,17 @@ class BridgeLink(Protocol):
     def view(self) -> LinkView: ...
 
     def calibrate(
-        self, signal: str, step: str, task: str | None = None, dot_speed: str | None = None
+        self,
+        signal: str,
+        step: str,
+        task: str | None = None,
+        dot_speed: float | None = None,
+        round_number: int | None = None,
+        verify: bool = False,
     ) -> bool:
         """Запустить шаг (`task` у `blocks`, `dot_speed` - скорость точки на экране, для записи
-        моста); сигнал сразу не считается откалиброванным."""
+        моста; `round_number` и `verify` - круг серии); сигнал сразу не считается
+        откалиброванным."""
         ...
 
     def reset(self) -> bool:
@@ -208,6 +218,7 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
     if progress is None:
         progress = 1.0 if status == "done" else 0.0
     reason = data.get("reason")
+    verdict, verify = data.get("verdict"), data.get("verify")
     segment = _number(data.get("segment"))
     phase = data.get("phase")
     return signal, StepProgress(
@@ -220,6 +231,9 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
         _number(data.get("phase_left_s")),
         prep_left_s=_number(data.get("prep_left_s")),
         fallback=data.get("fallback") is True,
+        verdict=verdict if isinstance(verdict, str) else None,
+        verify=verify if isinstance(verify, bool) else None,
+        auc=_number(data.get("auc")),
     )
 
 
@@ -308,7 +322,13 @@ class SocketBridgeLink:
     # --- команды ---
 
     def calibrate(
-        self, signal: str, step: str, task: str | None = None, dot_speed: str | None = None
+        self,
+        signal: str,
+        step: str,
+        task: str | None = None,
+        dot_speed: float | None = None,
+        round_number: int | None = None,
+        verify: bool = False,
     ) -> bool:
         with self._lock:
             self._calibrated.discard(signal)  # новый шаг стирает прежнюю шкалу
@@ -323,6 +343,9 @@ class SocketBridgeLink:
             message["task"] = task
         if dot_speed is not None:
             message["dot_speed"] = dot_speed
+        if round_number is not None:
+            message["round"] = round_number
+            message["verify"] = verify
         return self._send(message)
 
     def reset(self) -> bool:

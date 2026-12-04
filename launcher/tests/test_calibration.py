@@ -32,8 +32,8 @@ PONG = {"emg_left": "connected", "emg_right": "connected"}
 CD = float(COUNTDOWN_S)
 
 
-FEATURES = ("calibration_state", "eeg_blocks")
-BLOCKS = Calibrate("eeg", "blocks", "attention")
+FEATURES = ("calibration_state", "eeg_blocks", "eeg_rounds")
+BLOCKS = Calibrate("eeg", "blocks", "attention", 0.48, 1)
 
 
 def live(states: dict[str, str], calibrated: tuple[str, ...] = ()) -> FakeLink:
