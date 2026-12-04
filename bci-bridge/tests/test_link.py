@@ -153,7 +153,7 @@ def test_constant_signal_is_flat_and_recovers(value: float) -> None:
         detector.push(np.full(20, value), 1000)
     assert detector.flat
     rng = np.random.default_rng(0)
-    for _ in range(100):
+    for _ in range(175):  # окно 1,5 с очищается, затем 2 с чистого сигнала снимают состояние
         detector.push(rng.normal(0, 5.0, 20), 1000)
     assert not detector.flat
 

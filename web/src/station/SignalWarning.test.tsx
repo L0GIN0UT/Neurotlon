@@ -33,10 +33,23 @@ describe('signalWarning', () => {
   })
 
   it('asks to check the electrodes for a flat signal and stays quiet otherwise', () => {
-    expect(signalWarning('flat', 0.5)).toBe('Сигнал ЭМГ плоский: проверьте электроды')
+    expect(signalWarning('flat', 0.5)).toMatch(/^Сигнал ЭМГ плоский: .*электроды/)
+    expect(signalWarning('rail', null)).toMatch(/^Сигнал ЭМГ упирается в предел: .*подождите 10 секунд$/)
     expect(signalWarning('ok', 1)).toBeNull()
     expect(signalWarning(undefined, undefined)).toBeNull()
     expect(signalWarning('something new', 0.1)).toBeNull()
+  })
+})
+
+describe('signalWarning for EEG and recovery', () => {
+  it('names the EEG sensor and says the bridge is restoring the link', () => {
+    expect(signalWarning('bad', 0.51, 'ЭЭГ')).toBe('Плохая связь с датчиком ЭЭГ: доходит 51 %')
+    expect(signalWarning('recovering', null, 'ЭЭГ')).toBe('Восстанавливаем связь с датчиком ЭЭГ…')
+  })
+
+  it('shows the EEG link warning on the calibration screen', () => {
+    show([emg(), emg({ signal: 'eeg', title: 'ЭЭГ', quality: 'bad', delivery: 0.5 })])
+    expect(screen.getByTestId('signal-warnings').textContent).toBe('Плохая связь с датчиком ЭЭГ: доходит 50 %')
   })
 })
 
@@ -51,9 +64,7 @@ describe('calibration screen', () => {
       emg({ signal: 'emg_left', title: 'левый' }),
       emg({ signal: 'emg_right', title: 'правый', quality: 'flat', delivery: null }),
     ])
-    expect(screen.getByTestId('signal-warnings').textContent).toBe(
-      'Датчик правый. Сигнал ЭМГ плоский: проверьте электроды',
-    )
+    expect(screen.getByTestId('signal-warnings').textContent).toMatch(/^Датчик правый\. Сигнал ЭМГ плоский: /)
   })
 
   it('shows nothing while the signal is fine', () => {

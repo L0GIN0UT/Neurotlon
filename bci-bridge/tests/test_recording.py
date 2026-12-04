@@ -332,7 +332,12 @@ def test_hardware_source_records_raw_signals_and_calibration(tmp_path: Path) -> 
     assert len(table(folder / "emg.csv")) == 100 * (hz // 10)
     assert len(table(folder / "eeg.csv")) == 25
     assert table(folder / "emg_envelope.csv")
-    events = table(folder / "events.csv")
+    # ЭЭГ дала одну пачку и замолчала: связь ЭЭГ и её восстановление пишутся отдельно
+    events = [
+        row
+        for row in table(folder / "events.csv")
+        if row["event"] not in ("link_quality", "recovery")
+    ]
     names = [row["event"] for row in events]
     assert names[:3] == ["recording_start", "calibration_start", "calibration_end"]
     end = events[2]

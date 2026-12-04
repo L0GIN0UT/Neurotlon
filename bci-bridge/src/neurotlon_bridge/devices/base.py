@@ -47,7 +47,7 @@ class SensorHandlers:
     on_samples: SampleSink
     """Строки отсчётов в вольтах: BrainBit (O1, O2, T3, T4), Callibri (значение,).
 
-    `packets` (только Callibri): на каждый пакет пачки его номер `PackNum` и число отсчётов."""
+    `packets`: на каждый пакет пачки его номер `PackNum` и число отсчётов."""
     on_state: Callable[[bool], None]
     """Датчик на связи (True) или вне зоны (False)."""
     on_battery: Callable[[int], None]

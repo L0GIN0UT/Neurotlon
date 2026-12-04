@@ -37,7 +37,7 @@ import { CalmPanel, IntroPanel } from './EegPanels.tsx'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
 import { playerName } from './model.ts'
-import { signalWarning } from './sensorModel.ts'
+import { signalWarning, streamTitle } from './sensorModel.ts'
 import { SignalChart } from './SignalChart.tsx'
 import * as t from './texts.ts'
 import type { CalibrationStepView, CandidateView, Command } from './types.ts'
@@ -564,8 +564,9 @@ function TopChips({ state }: { state: CalibratingState }) {
 function SignalWarnings({ state }: { state: CalibratingState }) {
   const named = state.sensors.filter((s) => s.signal.startsWith('emg')).length > 1
   const warnings = state.sensors.flatMap((sensor) => {
-    const text = signalWarning(sensor.quality, sensor.delivery)
-    return text ? [{ signal: sensor.signal, text: named ? `${sensorName(sensor)}. ${text}` : text }] : []
+    const text = signalWarning(sensor.quality, sensor.delivery, streamTitle(sensor.signal))
+    const prefix = named && sensor.signal.startsWith('emg')
+    return text ? [{ signal: sensor.signal, text: prefix ? `${sensorName(sensor)}. ${text}` : text }] : []
   })
   if (warnings.length === 0) return null
   return (

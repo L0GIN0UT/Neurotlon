@@ -190,7 +190,7 @@ def test_flat_signal_is_reported_and_blocks(caplog: pytest.LogCaptureFixture) ->
     assert status is not None and status.quality == "flat"
     reading = rig.src.read(0)["emg"]
     assert not reading.valid and reading.reason == "no_contact"
-    assert "Сигнал ЭМГ плоский: проверьте электроды" in caplog.text
+    assert "Сигнал ЭМГ плоский" in caplog.text
     with pytest.raises(CalibrationRefused, match="плоский"):
         rig.src.start_calibration("emg", "cycle")
 

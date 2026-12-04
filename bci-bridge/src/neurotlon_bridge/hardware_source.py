@@ -29,12 +29,22 @@ from .calibration_store import (
 )
 from .config import BridgeConfig, required_devices
 from .devices.base import DeviceBackend, DeviceKind
+from .devices.recovery import Decision, LinkRecovery, RecoveryConfig
 from .devices.sdk_sensor import Batch, SdkSensor
 from .processing.alpha import AlphaEngine
 from .processing.contact import ContactConfig, ContactMonitor
 from .processing.eeg import EegEngine, EegProcessor
 from .processing.emg import EmgProcessor
-from .processing.link import EmgLink, Gap, LinkConfig, link_reason
+from .processing.link import (
+    EEG_TITLE,
+    EMG_TITLE,
+    EegLink,
+    EmgLink,
+    Gap,
+    LinkConfig,
+    PacketMarks,
+    link_reason,
+)
 from .processing.trace import TraceSink
 from .recording import SignalRecorder
 from .source import (
@@ -65,6 +75,8 @@ EMG_PERIOD_S = 0.02
 EEG_PERIOD_S = 0.04
 CLOSE_TIMEOUT_S = 30.0
 STARTUP_FAST_S = 60.0  # столько после старта повторы идут без растущих пауз
+RECONNECT_REASON = "Связь с датчиком прервалась: повторите калибровку"
+LINK_ABORT_S = 5.0  # связь ЭЭГ плохая столько подряд - идущая калибровка прерывается
 
 
 def _nothing() -> None:
@@ -77,10 +89,17 @@ class _Channel:
     kind: DeviceKind
     period_s: float
 
-    def __init__(self, name: str, sensor: SdkSensor, clock: Clock) -> None:
+    title = ""  # имя потока в текстах волонтёру
+
+    def __init__(
+        self, name: str, sensor: SdkSensor, clock: Clock, recovery: RecoveryConfig | None = None
+    ) -> None:
         self.name = name
         self.sensor = sensor
         self._clock = clock
+        self._recovery = LinkRecovery(recovery or RecoveryConfig(), clock)
+        self._reconnecting = False  # мост сам переподключает датчик
+        self._recover_noted: tuple[bool, bool] = (False, False)  # (восстанавливаем, сдались)
         self.on_change: Callable[[], None] = _nothing  # шаг мог изменить калибровку
         self.recorder: SignalRecorder | None = None  # отладочная запись, обычно нет
         self._reported: tuple[str, str] | None = None  # какой исход калибровки уже записан
@@ -139,12 +158,88 @@ class _Channel:
             self._tick(now)
             if batches:
                 self._updated = batches[-1].t
+            connected = self.sensor.state == "connected"
+            if connected:
+                self._reconnecting = False
+            decision = self._recovery.update(
+                connected, self._link_healthy(), self.sensor.silent_for(now)
+            )
+            seen = None if decision is None else self._status()
+            if decision is not None and decision.action == "restart":
+                self._on_restart()
         if self.recorder is not None:
-            for t, data, packets in batches:
-                self.recorder.raw(self.name, self._record_hz(), t, data, packets)
+            for batch in batches:
+                self.recorder.raw(
+                    self.name, self._record_hz(), batch.t, batch.data, self._record_packets(batch)
+                )
             self._record_marks(self.recorder)
             self._record_outcome(self.recorder)
+        if decision is not None:
+            self._recover(decision, seen)
+        self._note_recovery()
         self.on_change()  # вне замка: источник сам берёт замки каналов
+
+    # --- самовосстановление ---
+    def _link_healthy(self) -> bool:
+        """Доставка годится; каналы с учётом пакетов переопределяют."""
+        return True
+
+    def _on_restart(self) -> None:
+        """Поток перезапускается: номера пакетов начнутся заново (под замком)."""
+
+    def _record_packets(self, batch: Batch) -> PacketMarks | None:
+        return batch.packets
+
+    def recovering(self) -> bool:
+        return self._recovery.active() or self._reconnecting
+
+    def _status(self) -> LinkStatus | None:
+        """Состояние потока под замком; None - не измеряется."""
+        return None
+
+    def _recover(self, decision: Decision, seen: LinkStatus | None) -> None:
+        delivery = None if seen is None else seen.delivery
+        share = "?" if delivery is None else f"{delivery:.0%}"
+        what = "перезапускаем поток" if decision.action == "restart" else "переподключаем датчик"
+        why = "нет отсчётов" if decision.why == "silence" else f"доходит {share}"
+        log.warning("датчик %s: %s, попытка %d (%s)", self.name, what, decision.attempt, why)
+        if decision.action == "restart":
+            started = self.sensor.restart_stream()
+        else:
+            started = self.sensor.reconnect()
+            self._reconnecting = started
+        if not started:
+            log.warning("датчик %s: восстановление не началось, датчик занят", self.name)
+        if self.recorder is not None:
+            numbers = {"attempt": float(decision.attempt)}
+            if delivery is not None:
+                numbers["delivery"] = delivery
+            self.recorder.event(
+                "recovery", self.name, status=decision.action, reason=decision.why, numbers=numbers
+            )
+
+    def _note_recovery(self) -> None:
+        """Конец восстановления и отказ от попыток: один раз в журнал и в запись."""
+        now = (self.recovering(), self._recovery.exhausted)
+        before, self._recover_noted = self._recover_noted, now
+        status = ""
+        if before[0] and not now[0] and self._link_healthy():
+            status = "recovered"
+            log.info("датчик %s: связь восстановлена", self.name)
+        if now[1] and not before[1]:
+            status = "gave_up"
+            log.warning(
+                "датчик %s: связь не восстановилась за %d попыток, ждём улучшения",
+                self.name,
+                self._recovery.attempts,
+            )
+        if status and self.recorder is not None:
+            self.recorder.event(
+                "recovery",
+                self.name,
+                status=status,
+                numbers={"attempt": float(self._recovery.attempts)},
+            )
 
     def record_start(self, step: CalibrationStep) -> None:
         if self.recorder is not None:
@@ -269,6 +364,7 @@ class _EmgRecordTap:
 class _EmgChannel(_Channel):
     kind: DeviceKind = "callibri"
     period_s = EMG_PERIOD_S
+    title = EMG_TITLE
 
     def __init__(
         self,
@@ -277,8 +373,9 @@ class _EmgChannel(_Channel):
         clock: Clock,
         processor: EmgProcessor,
         link: LinkConfig,
+        recovery: RecoveryConfig | None = None,
     ) -> None:
-        super().__init__(name, sensor, clock)
+        super().__init__(name, sensor, clock, recovery)
         self._proc = processor
         self._link = EmgLink(link, clock)
         self._quality: LinkQuality = "ok"  # о каком уровне уже сказано в журнале
@@ -327,13 +424,30 @@ class _EmgChannel(_Channel):
         self._follow_link()
         self._proc.update(now)
 
+    def _link_healthy(self) -> bool:
+        return self._link.healthy()
+
+    def _on_restart(self) -> None:
+        self._link.tracker.reset()
+        self._link.monitor.reset()
+
+    def _status(self) -> LinkStatus:
+        """Состояние потока; пока мост восстанавливает связь - `recovering` (под замком)."""
+        status = self._link.status()
+        if self.recovering():
+            return LinkStatus("recovering", status.delivery)
+        return status
+
     def _follow_link(self) -> None:
         """Передать обработчику состояние связи; смену уровня записать в журнал."""
-        self._proc.set_blocked(self._link.blocked_reason())
-        status = self._link.status()
+        status = self._status()
+        blocked = link_reason(status, self.title) if self._link.cfg.block_on_bad else None
+        self._proc.set_blocked(blocked)
         if status.quality == self._quality:
             return
-        was_flat, self._quality = self._quality == "flat", status.quality
+        signal_faults = ("flat", "rail")
+        was_flat = self._quality in signal_faults
+        self._quality = status.quality
         monitor, flat = self._link.monitor, self._link.flat
         share = "?" if status.delivery is None else f"{status.delivery:.0%}"
         reason = link_reason(status)
@@ -351,23 +465,25 @@ class _EmgChannel(_Channel):
             flat.rail * 100,
             f": {reason}" if reason else "",
         )
-        if self.recorder is not None and (was_flat or status.quality == "flat"):
+        now_flat = status.quality in signal_faults
+        if self.recorder is not None and was_flat != now_flat:
             self.recorder.event(
                 "saturation",
                 self.name,
                 status="end" if was_flat else "start",
+                reason=status.quality if now_flat else "",
                 numbers={"rail": flat.rail, "std_uv": flat.std_uv},
             )
 
     def link(self) -> LinkStatus | None:
         if self.sensor.state != "connected":
-            return None
+            return LinkStatus("recovering") if self.recovering() else None
         with self._lock:
-            return self._link.status()
+            return self._status()
 
     def _reading(self) -> Reading:
         if self._proc.blocked is not None:
-            flat = self._link.status().quality == "flat"
+            flat = self._link.flat.flat
             return Reading(0.0, False, "no_contact" if flat else "artifact")
         return self._proc.reading()
 
@@ -420,6 +536,7 @@ class _EmgChannel(_Channel):
 class _EegChannel(_Channel):
     kind: DeviceKind = "brainbit"
     period_s = EEG_PERIOD_S
+    title = EEG_TITLE
 
     def __init__(
         self,
@@ -429,13 +546,18 @@ class _EegChannel(_Channel):
         processor: EegProcessor,
         sampling_hz: float,
         contact: ContactConfig,
+        link: LinkConfig | None = None,
+        recovery: RecoveryConfig | None = None,
     ) -> None:
-        super().__init__(name, sensor, clock)
+        super().__init__(name, sensor, clock, recovery)
         self._proc = processor
         self._sampling_hz = sampling_hz
         self._contact = ContactMonitor(sampling_hz, contact, clock)
         self._electrodes = NO_DATA
         self._recorded: dict[str, Electrode] = {}  # что уже записано в события
+        self._link = EegLink(link or LinkConfig(), clock, sampling_hz)
+        self._quality: LinkQuality = "ok"  # о каком уровне уже сказано в журнале
+        self._bad_since: float | None = None  # с какого момента связь плохая
 
     def record_to(self, recorder: SignalRecorder) -> None:
         self.recorder = recorder
@@ -463,8 +585,9 @@ class _EegChannel(_Channel):
         return numbers
 
     def _on_reconnect(self) -> None:
-        self._proc.abort_calibration("связь с датчиком прервалась")
+        self._proc.abort_calibration(RECONNECT_REASON)
         self._contact.reset()
+        self._link.reset()
         self._updated = None
 
     def _abort(self, reason: str) -> None:
@@ -472,13 +595,87 @@ class _EegChannel(_Channel):
         self._contact.reset()
 
     def _push(self, batch: Batch) -> None:
-        if batch.data.shape[1] == 4:
-            self._proc.push(batch.data)
-            self._contact.push(batch.data)
+        if batch.data.ndim != 2 or batch.data.shape[1] != 4:
+            return
+        for piece in self._link.ingest(batch.data, batch.packets, batch.t):
+            if isinstance(piece, Gap):
+                self._proc.gap(piece.samples)  # шаги по расписанию идут по часам
+            else:
+                self._proc.push(piece.data)
+                self._contact.push(piece.data)
+        self._follow_link()
 
     def _tick(self, now: float) -> None:
+        missing = self._link.catch_up(now)
+        if missing:
+            self._proc.gap(missing)  # тишина: отсчёт на экране не замирает
+        self._follow_link()
         # оценка посадки только читает сырые отсчёты: ни поток, ни калибровку не трогает
         self._electrodes = self._contact.read()
+
+    def _link_healthy(self) -> bool:
+        return self._link.healthy()
+
+    def _on_restart(self) -> None:
+        # привязку к часам не сбрасываем: тишина перезапуска остаётся разрывом в расписании
+        self._link.tracker.reset()
+        self._link.monitor.reset()
+        self._link.rate.reset()
+
+    def _record_packets(self, batch: Batch) -> PacketMarks | None:
+        return batch.packets if self._link.numbered else None
+
+    def _status(self) -> LinkStatus:
+        status = self._link.status()
+        if self.recovering():
+            return LinkStatus("recovering", status.delivery)
+        return status
+
+    def link(self) -> LinkStatus | None:
+        if self.sensor.state != "connected":
+            return LinkStatus("recovering") if self.recovering() else None
+        with self._lock:
+            return self._status()
+
+    def _follow_link(self) -> None:
+        """Плохая связь прерывает идущую калибровку с понятной причиной; смена - в журнал."""
+        status = self._status()
+        reason = link_reason(status, self.title)
+        now = self._clock()
+        if reason is None:
+            self._bad_since = None
+        elif self._bad_since is None:
+            self._bad_since = now
+        # короткий провал калибровка переживает (разрыв в расписании, честный счёт чистых окон
+        # в конце), устойчиво плохую связь - нет
+        lasting = self._bad_since is not None and now - self._bad_since >= LINK_ABORT_S
+        if reason is not None and lasting and self._link.cfg.block_on_bad:
+            self._proc.abort_calibration(reason)
+        if status.quality == self._quality:
+            return
+        self._quality = status.quality
+        monitor, rate = self._link.monitor, self._link.rate.share(self._link.fs)
+        share = "?" if status.delivery is None else f"{status.delivery:.0%}"
+        log.log(
+            logging.INFO if status.quality == "ok" else logging.WARNING,
+            "датчик %s: связь %s, доходит %s (по часам %s, пакетов %d, потеряно %d, номер %s, "
+            "номерам %s, вставлено отсчётов %d)%s",
+            self.name,
+            status.quality,
+            share,
+            "?" if rate is None else f"{rate:.0%}",
+            monitor.received,
+            monitor.lost,
+            self._link.tracker.last,
+            "верим" if self._link.numbered else "не верим",
+            self._link.filled,
+            f": {reason}" if reason else "",
+        )
+        if self.recorder is not None:
+            numbers = {"lost": float(monitor.lost), "received": float(monitor.received)}
+            if status.delivery is not None:
+                numbers["delivery"] = status.delivery
+            self.recorder.event("link_quality", self.name, status=status.quality, numbers=numbers)
 
     def electrodes(self) -> tuple[Electrode, ...]:
         if self.sensor.state != "connected":
@@ -502,11 +699,19 @@ class _EegChannel(_Channel):
         if step != "focus" and step not in EEG_STEPS:  # на `focus` обработчик ответит отказом
             raise ValueError(f"шаг {step} не подходит для {self.name}")
         with self._lock:
+            self._refuse_on_bad_link()
             self._proc.start_calibration(step, duration_s)
 
     def start_blocks(self, task: EegTask) -> None:
         with self._lock:
+            self._refuse_on_bad_link()
             self._proc.start_calibration("blocks", task=task)
+
+    def _refuse_on_bad_link(self) -> None:
+        """Плохая связь или восстановление: калибровка не начинается, причина понятна."""
+        reason = link_reason(self._status(), self.title)
+        if reason is not None and self._link.cfg.block_on_bad:
+            raise CalibrationRefused(reason)
 
     def start_trial(self) -> None:
         with self._lock:
@@ -688,6 +893,8 @@ class HardwareSource:
                     EegProcessor(factory, config.eeg.calibration_s),
                     config.eeg.sampling_rate,
                     config.contact,
+                    config.link,
+                    config.recovery,
                 )
             else:
                 sensor = SdkSensor(
@@ -699,7 +906,9 @@ class HardwareSource:
                     fast_window_s=STARTUP_FAST_S,
                 )
                 processor = EmgProcessor(config.emg, burst=config.burst)
-                self._channels[signal] = _EmgChannel(signal, sensor, clock, processor, config.link)
+                self._channels[signal] = _EmgChannel(
+                    signal, sensor, clock, processor, config.link, config.recovery
+                )
         self._started = False
         self._eeg_method: EegMethod | None = eeg_method if "eeg" in self._channels else None
         self._eeg_fs = float(config.eeg.sampling_rate)

@@ -10,11 +10,22 @@ export function rssiBars(rssi: number | null): number {
   return 1
 }
 
-/** Замечание волонтёру о потоке ЭМГ; `null`: всё в порядке или значение незнакомо. */
-export function signalWarning(quality: string | null | undefined, delivery: number | null | undefined): string | null {
+/** Замечание волонтёру о потоке датчика (`title`: ЭМГ или ЭЭГ); `null`: всё в порядке или значение незнакомо. */
+export function signalWarning(
+  quality: string | null | undefined,
+  delivery: number | null | undefined,
+  title = 'ЭМГ',
+): string | null {
   if (quality === 'flat') return t.SIGNAL_WARNING.flat
+  if (quality === 'rail') return t.SIGNAL_WARNING.rail
+  if (quality === 'recovering') return t.SIGNAL_WARNING.recovering(title)
   if (quality !== 'poor' && quality !== 'bad') return null
-  return t.SIGNAL_WARNING.badLink(typeof delivery === 'number' ? Math.round(delivery * 100) : null)
+  return t.SIGNAL_WARNING.badLink(title, typeof delivery === 'number' ? Math.round(delivery * 100) : null)
+}
+
+/** Название потока сигнала в замечаниях. */
+export function streamTitle(signal: string): string {
+  return signal === 'eeg' ? 'ЭЭГ' : 'ЭМГ'
 }
 
 /** Текст состояния датчика роли: цвет только дополняет слова. */

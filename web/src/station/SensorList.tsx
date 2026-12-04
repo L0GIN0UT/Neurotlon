@@ -162,7 +162,8 @@ function AssignedRow({
   }
   const status = linkStatus(d)
   const muscle = d.kind === 'callibri' && d.link === 'connected'
-  const warning = muscle ? signalWarning(d.quality, d.delivery) : null
+  const streaming = d.link === 'connected'
+  const warning = streaming ? signalWarning(d.quality, d.delivery, d.kind === 'brainbit' ? 'ЭЭГ' : 'ЭМГ') : null
   const level = Math.min(1, Math.max(0, d.level ?? 0))
   return (
     <li className="sensor-row assigned" data-testid={`role-${role}`} data-role={role} tabIndex={-1}>

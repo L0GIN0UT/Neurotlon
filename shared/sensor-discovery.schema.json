@@ -77,7 +77,7 @@
         "contact": { "type": ["boolean", "null"] },
         "signal": { "type": "boolean" },
         "level": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-        "quality": { "enum": ["ok", "poor", "bad", "flat"] },
+        "quality": { "enum": ["ok", "poor", "bad", "flat", "rail", "recovering"] },
         "delivery": { "type": "number", "minimum": 0, "maximum": 1 },
         "electrodes": { "$ref": "#/$defs/ElectrodeList" },
         "error": { "type": "string", "maxLength": 300 }

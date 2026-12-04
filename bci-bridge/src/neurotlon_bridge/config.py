@@ -15,6 +15,7 @@ from neurotlon_contracts.eeg_blocks import BLOCK_S
 from neurotlon_contracts.sensor_devices import DeviceRef, DevicesFormatError, parse_devices
 
 from .calibration_store import DEFAULT_TTL_H
+from .devices.recovery import RecoveryConfig
 from .processing.alpha import AlphaConfig
 from .processing.burst import BurstConfig
 from .processing.contact import ContactConfig
@@ -88,6 +89,7 @@ class BridgeConfig:
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
     contact: ContactConfig = field(default_factory=ContactConfig)
+    recovery: RecoveryConfig = field(default_factory=RecoveryConfig)
 
 
 def default_config_path() -> Path | None:
@@ -120,7 +122,7 @@ def load_config(path: Path | None) -> BridgeConfig:
 
 def parse_config(data: dict[str, Any]) -> BridgeConfig:
     sections = {"devices", "emg", "eeg", "burst", "link", "alpha", "eeg_blocks", "eeg_scale"}
-    unknown = set(data) - sections - {"calibration", "contact", "debug"}
+    unknown = set(data) - sections - {"calibration", "contact", "debug", "recovery"}
     if unknown:
         raise ConfigError(f"неизвестные разделы: {', '.join(sorted(unknown))}")
     devices_raw = dict(data.get("devices", {}))
@@ -144,6 +146,7 @@ def parse_config(data: dict[str, Any]) -> BridgeConfig:
         calibration=_section(CalibrationConfig, data.get("calibration", {}), "calibration"),
         debug=_debug_section(data.get("debug", {})),
         contact=_section(ContactConfig, data.get("contact", {}), "contact"),
+        recovery=_section(RecoveryConfig, data.get("recovery", {}), "recovery"),
     )
     _check_eeg(config)
     return config

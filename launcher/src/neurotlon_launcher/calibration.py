@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -21,8 +22,10 @@ from typing import Literal
 
 from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S, EegTask
 
-from .bridge_link import FEATURE_EEG_BLOCKS, STEP_BLOCKS, LinkView, StepProgress
+from .bridge_link import FEATURE_EEG_BLOCKS, STEP_BLOCKS, LinkView, SignalQuality, StepProgress
 from .config import DEFAULT_EEG_TASK
+
+log = logging.getLogger(__name__)
 
 StepKind = Literal["cycle", "blocks"]
 StepStatus = Literal["pending", "running", "done", "failed", "skipped"]
@@ -33,7 +36,7 @@ PASSED: frozenset[str] = frozenset({"done", "skipped"})
 CYCLE_DURATION_S = 20.0
 CYCLE_SEGMENTS = 4
 BLOCKS_TOTAL_S = float(len(BLOCKS) * (BLOCK_S + PREP_S))  # весь шаг ЭЭГ с отсчётами
-# мост считает блоки по отсчётам датчика: при потерях по радио шаг идёт дольше расписания
+# запас на итог моста: блоки идут по часам (потери - пустые отсчёты), шаг кончается вовремя
 BLOCKS_GRACE_S = 30.0
 # счёт в уме: стартовые числа двух блоков задачи; повторная попытка берёт следующую пару.
 # В паре нет общих членов при вычитании по 3
@@ -78,6 +81,11 @@ CONNECT_TIMEOUT = (
 )
 NO_EEG_DATA = "Нет данных от датчика ЭЭГ: повторите"
 EEG_FAILED = "ЭЭГ не откалибровалась: сядьте спокойно, расслабьте лицо и повторите"
+EEG_LATE = "Калибровка ЭЭГ не закончилась за {limit} с: мост датчиков не прислал итог, повторите"
+EEG_LATE_LINK = "Калибровка ЭЭГ прервана: плохая связь с датчиком ЭЭГ{percent}. Повторите"
+EEG_LATE_RECOVERING = (
+    "Калибровка ЭЭГ прервана: мост восстанавливает связь с датчиком ЭЭГ, повторите"
+)
 BRIDGE_OUTDATED = "Мост датчиков устарел: обновите программу стенда"
 
 TEXT_WEAK = "Мышца с датчиком напряглась слабо: напрягите сильнее"
@@ -88,6 +96,17 @@ _REASON_TEXTS = {
     "нет данных в покое": TEXT_NO_SIGNAL,
     "нет данных при напряжении": TEXT_NO_SIGNAL,
 }
+
+
+def late_reason(step: PlanStep, quality: SignalQuality | None) -> str:
+    """Почему шаг ЭЭГ не закончился вовремя: по замечанию моста к связи, если оно есть."""
+    limit = round(step.duration_s + BLOCKS_GRACE_S)
+    if quality is not None and quality.quality in ("bad", "poor", "recovering"):
+        if quality.quality == "recovering":
+            return EEG_LATE_RECOVERING
+        percent = "" if quality.delivery is None else f": доходит {round(quality.delivery * 100)} %"
+        return EEG_LATE_LINK.format(percent=percent)
+    return EEG_LATE.format(limit=limit)
 
 
 def reason_text(reason: str | None) -> str | None:
@@ -442,7 +461,7 @@ class CalibrationRun:
                         self._seen_segments[signal] = max(seen, progress.segment)
                 if link.states.get(signal) not in READY_STATES:
                     sent.sensor_lost = True
-                problem = self._eeg_problem(step, sent, progress, now)
+                problem = self._eeg_problem(step, sent, progress, now, link.quality.get(signal))
                 if scales.ready(step, signal):  # `calibrate` стёр сигнал из списка: он вернулся
                     self._done_here.add(signal)
                     del self._sent[key]
@@ -463,16 +482,25 @@ class CalibrationRun:
 
     @staticmethod
     def _eeg_problem(
-        step: PlanStep, sent: _Sent, progress: StepProgress | None, now: float
+        step: PlanStep,
+        sent: _Sent,
+        progress: StepProgress | None,
+        now: float,
+        quality: SignalQuality | None = None,
     ) -> str | None:
-        """ЭЭГ: нет данных от моста или шаг не уложился в расписание: причина по-русски."""
+        """ЭЭГ: нет данных от моста или шаг не уложился в расписание: причина по-русски.
+
+        Мост ведёт блоки по часам, так что шаг кончается вовремя; если нет - это сбой связи,
+        и волонтёр видит, что случилось, а не общий отказ."""
         if step.kind != STEP_BLOCKS:
             return None
         elapsed = now - sent.started
         if progress is None and elapsed > EEG_NO_DATA_S:
             return NO_EEG_DATA
         if elapsed > step.duration_s + BLOCKS_GRACE_S:
-            return _default_reason(step.kind)
+            reason = late_reason(step, quality)
+            log.warning("шаг %s не закончился за %.0f с: %s", step.id, elapsed, reason)
+            return reason
         return None
 
     def _part(self, step: PlanStep, signal: str, link: LinkView, scales: _Scales) -> PartView:

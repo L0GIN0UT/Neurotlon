@@ -29,7 +29,7 @@
     },
     "LinkQuality": {
       "$comment": "поток ЭМГ: poor - предупреждение, bad - плохая связь, flat - сигнал плоский",
-      "enum": ["ok", "poor", "bad", "flat"]
+      "enum": ["ok", "poor", "bad", "flat", "rail", "recovering"]
     },
     "CalibrationStep": {
       "enum": ["rest", "contract", "cycle", "baseline", "focus", "blocks"]

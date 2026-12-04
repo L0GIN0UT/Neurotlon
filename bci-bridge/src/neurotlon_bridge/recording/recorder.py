@@ -53,6 +53,7 @@ EVENT_NUMBERS = (
     *("s_med", "emg_delta", "clean", "duration_s", "clean_s"),  # блоки и проба
     *("delivery", "lost", "received", "pack_from", "pack_to", "rail", "std_uv"),  # связь ЭМГ
     *("offset_v", "mains_uv", "band_uv"),  # посадка электродов
+    "attempt",  # самовосстановление связи
 )
 EVENTS_HEADER = (
     *("wall_time", "t_s", "event", "signal", "step", "status", "label"),

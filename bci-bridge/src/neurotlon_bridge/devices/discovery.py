@@ -24,7 +24,7 @@ from neurotlon_contracts.electrodes import NO_DATA, to_items
 from neurotlon_contracts.sensor_devices import MAX_ADDRESS, MAX_NAME, clean_text
 
 from ..processing.contact import ContactConfig, ContactMonitor
-from ..processing.link import EmgLink, LinkConfig
+from ..processing.link import EegLink, EmgLink, LinkConfig
 from ..source import Clock
 from .base import (
     DeviceError,
@@ -99,6 +99,7 @@ class _Link:
         self._error = ""
         self._hz = 1000
         self._quality = EmgLink(LinkConfig(), clock)  # только Callibri
+        self._eeg_link = EegLink(LinkConfig(), clock, BRAINBIT_HZ)  # только BrainBit
         self.raw: RawSensor | None = None
         self.cancelled = False
         self.abandoned = False
@@ -116,12 +117,12 @@ class _Link:
             with self._lock:
                 now = self._clock()
                 self._samples.extend(values)
-                now = self._clock()
-                self._samples.extend(values)
                 self._last_data = now
                 if self.kind == "callibri":
                     microvolts = np.asarray(values, dtype=float) * 1e6
                     self._quality.ingest(microvolts, packets, now, self._hz)
+                elif block is not None:
+                    self._eeg_link.ingest(block, packets, now)
                 if block is not None and self._electrodes is not None:
                     self._electrodes.push(block)
         except Exception:
@@ -149,6 +150,7 @@ class _Link:
             self.raw = raw
             if self._electrodes is not None and hz != BRAINBIT_HZ:
                 self._electrodes = ContactMonitor(hz, self._contact_cfg, self._clock)
+                self._eeg_link = EegLink(LinkConfig(), self._clock, hz)
             self._hz = hz
             self._serial = serial
             if battery is not None and self._battery is None:
@@ -185,9 +187,13 @@ class _Link:
                 "signal": signal,
                 "level": level,
             }
-            if signal and self.kind == "callibri":
-                self._quality.monitor.refresh()
-                status = self._quality.status()
+            if signal:
+                if self.kind == "callibri":
+                    self._quality.monitor.refresh()
+                    status = self._quality.status()
+                else:
+                    self._eeg_link.catch_up(now)  # только пересчёт доли: отсчёты здесь не нужны
+                    status = self._eeg_link.status()
                 if status.quality != "ok":
                     message["quality"] = status.quality
                     if status.delivery is not None:

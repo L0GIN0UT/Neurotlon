@@ -4,8 +4,9 @@
 O1, O2 после полосового фильтра и режекции сети (сигнал `s`). Раз в `step_s` по ним считается
 окно (`eeg_blocks`), из окон складываются калибровка, значение в игре и проба (`eeg_scale`).
 
-Калибровка идёт по числу отсчётов (а не по часам). Шаг `blocks` копит всю запись и разбирает её
-целиком. Прежний `baseline` (устаревший): все его окна - покой, направление «альфа падает»,
+Калибровка идёт по числу отсчётов; потерянные отсчёты канал отдаёт через `gap` как пустые, так что
+число отсчётов идёт вровень с часами. Шаг `blocks` копит всю запись и разбирает её целиком.
+Прежний `baseline` (устаревший): все его окна - покой, направление «альфа падает»,
 шкала без задачи.
 
 Это игровое правило, а не медицинское измерение. Расчёты - в чистых модулях, класс `AlphaEngine`
@@ -60,6 +61,12 @@ from .trace import TraceRow, TraceSink
 log = logging.getLogger(__name__)
 
 VOLTS_TO_MICROVOLTS = 1e6
+# столько записи шага пропало по связи: неудачу объясняем связью, а не помехами
+LOST_SHARE_TO_BLAME = 0.15
+LOST_DATA_REASON = (
+    "мало данных: связь с датчиком ЭЭГ плохая, дошло {percent} % записи. "
+    "Поднесите компьютер ближе к повязке и повторите"
+)
 
 BASELINE_FAILURE = (
     "мало чистого сигнала для калибровки: {clean} окон из {need}. "
@@ -293,6 +300,15 @@ class AlphaEngine:
                 self._on_step()
             self._finish_if_due(end_t)
 
+    def gap(self, samples: int) -> None:
+        """Потерянные отсчёты: идут в счёт как не-числа (окна с ними бракуются как `invalid`),
+        поэтому блоки и отсчёт на экране длятся по часам. Фильтр после разрыва начинается
+        заново, чтобы скачок через разрыв не звенел в следующих окнах."""
+        if samples <= 0:
+            return
+        self.push(np.full((samples, CHANNELS), np.nan))
+        self._filter = None
+
     def close(self) -> None:
         """Нативных ресурсов нет."""
 
@@ -438,6 +454,9 @@ class AlphaEngine:
             source: ZHiSource = "task" if outcome.scale.focused else "default"
             self._adopt(outcome.scale, run.task, source, auc)
         reason = None if outcome.passed else FAILURE_REASONS[evaluation.failure or "noise"]
+        lost = float(np.mean(~np.isfinite(raw[:, 0]))) if len(raw) else 0.0
+        if not outcome.passed and lost >= LOST_SHARE_TO_BLAME:
+            reason = LOST_DATA_REASON.format(percent=round((1.0 - lost) * 100))
         self._blocks_result = CalibrationProgress(
             "blocks",
             "done" if outcome.passed else "failed",
