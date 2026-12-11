@@ -15,8 +15,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
 
-from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
-
 from . import texts
 from .api import (
     ApiProblem,
@@ -43,16 +41,16 @@ from .calibration import (
 )
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
-from .config import DEFAULT_DOT_SPEED, DEFAULT_EEG_TASK
 from .disciplines import (
+    DEFAULT_CIRCLE_EXPAND_S,
+    DEFAULT_CIRCLE_HOLD_S,
     DEFAULT_DURATION_S,
     DEFAULT_REACH_FORCE,
     launch_rules,
     session_duration,
     signals_for,
-    with_aim_speed,
+    with_circle,
 )
-from .eeg_rounds import START_SPEEDS, aim_speed
 from .game import (
     Aborted,
     Crashed,
@@ -251,8 +249,8 @@ class StationMachine:
         executor: Executor | None = None,
         bridge_link: BridgeLinkFactory | None = None,
         single_sensor: bool = False,
-        eeg_task: EegTask = DEFAULT_EEG_TASK,
-        dot_speed: DotSpeed = DEFAULT_DOT_SPEED,
+        circle_hold_s: float = DEFAULT_CIRCLE_HOLD_S,
+        circle_expand_s: float = DEFAULT_CIRCLE_EXPAND_S,
         reach_force: float = DEFAULT_REACH_FORCE,
     ) -> None:
         self.discipline = discipline
@@ -267,8 +265,8 @@ class StationMachine:
         self._fallback_duration_s = fallback_duration_s or DEFAULT_DURATION_S[discipline]
         # режим одного датчика футбола: только настройка стенда
         self._single_sensor = discipline == "football" and single_sensor
-        self.eeg_task: EegTask = eeg_task
-        self.dot_speed: DotSpeed = dot_speed  # скорость точки первого круга задачи на внимание
+        self.circle_hold_s = circle_hold_s  # дартс: круг прицела после открытия глаз
+        self.circle_expand_s = circle_expand_s
         self.reach_force = reach_force  # порог долёта: игре в `rules`, окну в проверку рывка
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(
@@ -423,8 +421,6 @@ class StationMachine:
         )
         if active.eeg_scale == EEG_SCALE_SIMPLIFIED:
             self._eeg_session, self._eeg = sid, EegRecord(simplified=True)
-        elif active.eeg_speed is not None:
-            self._eeg_session, self._eeg = sid, EegRecord(accepted_speed=active.eeg_speed)
         if isinstance(outcome, Finished):
             self._finish(sid, outcome, self._clock())
         else:
@@ -602,14 +598,6 @@ class StationMachine:
         simplified = session_id == self._eeg_session and self._eeg.simplified
         return EEG_SCALE_SIMPLIFIED if simplified and self.discipline == "darts" else None
 
-    def _eeg_speed(self, session_id: uuid.UUID) -> float | None:
-        """Скорость точки принятой калибровки; нет её, запасная шкала или «Счёт» - None."""
-        if session_id != self._eeg_session or self.discipline != "darts":
-            return None
-        if self.eeg_task != "attention" or self._eeg.simplified:
-            return None
-        return self._eeg.accepted_speed
-
     def _open_link(self, state: Calibrating) -> None:
         self._close_link()
         self._link = self._link_factory() if self._link_factory else None
@@ -617,9 +605,7 @@ class StationMachine:
             station_plan(self.discipline, state.signals),
             fresh=state.fresh,
             titles=sensor_titles(self.discipline),
-            eeg_task=self.eeg_task,
             record=self._eeg_for(state.session_id),
-            start_speed=START_SPEEDS[self.dot_speed],
         )
         self._link_epoch += 1
         self.state = state
@@ -652,14 +638,7 @@ class StationMachine:
                 case ResetCommand():
                     sent = link.reset()
                 case Calibrate():
-                    sent = link.calibrate(
-                        command.signal,
-                        command.step,
-                        command.task,
-                        command.dot_speed,
-                        command.round,
-                        command.verify,
-                    )
+                    sent = link.calibrate(command.signal, command.step)
             if not sent:  # связь оборвалась между проверкой и отправкой
                 run.command_failed(command)
 
@@ -706,9 +685,9 @@ class StationMachine:
             return
         if run.simplify(link.view()):
             log.info(
-                "session %s: fallback EEG scale allowed after %d rounds",
+                "session %s: fallback EEG scale allowed after %d failures",
                 state.session_id,
-                len(run.record.rounds),
+                run.record.failures,
             )
             self._calibrate(state)
 
@@ -729,8 +708,9 @@ class StationMachine:
     def _launch(self, state: Calibrating) -> None:
         """Связь с мостом закрыта; запускаем игру. Сбой не должен оставлять станцию на экране."""
         self._close_link()
-        speed = self._eeg_speed(state.session_id)
-        rules = state.rules if speed is None else with_aim_speed(state.rules, aim_speed(speed))
+        rules = state.rules
+        if self.discipline == "darts":
+            rules = with_circle(rules, self.circle_hold_s, self.circle_expand_s)
         request = GameRequest(
             state.session_id,
             self.discipline,
@@ -749,7 +729,6 @@ class StationMachine:
                     tuple((p.code, p.display_name) for p in state.players),
                     state.max_points,
                     self._eeg_scale(state.session_id),
-                    speed,
                 )
             )
             self._runner.start(request)

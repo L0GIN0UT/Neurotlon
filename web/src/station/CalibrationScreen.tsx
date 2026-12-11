@@ -3,6 +3,7 @@ import { BackButton } from './BackButton.tsx'
 import type { BridgeConfig } from './bridge.ts'
 import {
   activeStep,
+  askToOpenEyes,
   blockNumber,
   calibrationStage,
   checkTips,
@@ -17,7 +18,6 @@ import {
   partOf,
   phaseHint,
   phaseWord,
-  roundNumber,
   secondsLeft,
   segmentFills,
   sensorName,
@@ -34,14 +34,15 @@ import {
   trackSignals,
 } from './calibration.ts'
 import type { CalibratingState } from './calibration.ts'
-import { CalmPanel, IntroPanel, PausePanel } from './EegPanels.tsx'
+import { EyesPanel, IntroPanel } from './EegPanels.tsx'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
+import { NeuroPlayStatus } from './NeuroPlayStatus.tsx'
 import { playerName } from './model.ts'
 import { signalWarning, streamTitle } from './sensorModel.ts'
 import { SignalChart } from './SignalChart.tsx'
 import * as t from './texts.ts'
-import type { CalibrationStepView, CandidateView, Command } from './types.ts'
+import type { CalibrationStepView, CandidateView, Command, NeuroPlayView } from './types.ts'
 import { useSignalStream } from './useSignalStream.ts'
 
 type Send = (command: Command) => void
@@ -118,7 +119,6 @@ function StepCard({
 }) {
   const eeg = active && isEegStep(step) && state.link !== 'lost'
   const timed = eeg && calibrationStage(state) === 'running'
-  const waiting = eeg && calibrationStage(state) === 'pause' ? roundNumber(step) : null
   return (
     <li
       className={`step-card step-card-${step.status}${active ? ' step-card-active' : ''}`}
@@ -130,7 +130,7 @@ function StepCard({
         <strong>{stepTitle(step)}</strong>
         <span className="step-card-status">{statusText(step)}</span>
       </div>
-      {step.status === 'failed' && !step.exhausted && (
+      {step.status === 'failed' && (
         <button
           type="button"
           className="mini-button"
@@ -140,13 +140,6 @@ function StepCard({
         </button>
       )}
       {timed && <EegTimer step={step} />}
-      {waiting && (
-        <div className="eeg-timer">
-          <p className="step-number" data-testid="step-number">
-            {waiting}
-          </p>
-        </div>
-      )}
     </li>
   )
 }
@@ -240,7 +233,16 @@ function StepPanel({ step, state }: { step: CalibrationStepView; state: Calibrat
 }
 
 /** Стадия «подключаем»: статус каждого датчика, без кнопок калибровки. */
-function ConnectingPanel({ state, send }: { state: CalibratingState; send: Send }) {
+function ConnectingPanel({
+  state,
+  send,
+  neuroplay,
+}: {
+  state: CalibratingState
+  send: Send
+  neuroplay: NeuroPlayView | null
+}) {
+  const noStream = state.sensors.some((s) => s.signal === 'eeg' && s.status !== 'connected')
   return (
     <div className="calib-running calib-connecting" data-testid="calib-connecting">
       <div className="spinner" aria-hidden />
@@ -260,6 +262,7 @@ function ConnectingPanel({ state, send }: { state: CalibratingState; send: Send 
           ))}
         </ul>
       )}
+      {neuroplay && noStream && <NeuroPlayStatus view={neuroplay} send={send} noStream />}
       {state.connect_error && (
         <div className="calib-fail" role="alert" data-testid="connect-error">
           <p className="calib-fail-reason card">{state.connect_error}</p>
@@ -363,9 +366,6 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
   const targets = perPlayer ? (failed.length > 0 ? failed : step.signals) : []
   const [asking, setAsking] = useState(false)
   const canSimplify = isEegStep(step) && state.can_simplify === true
-  const exhausted = isEegStep(step) && step.exhausted === true
-  // круги кончились и есть запасная шкала: пятого круга нет, главная кнопка — она
-  const onlySimplify = exhausted && canSimplify
   if (asking && canSimplify) return <SimplifyQuestion send={send} close={() => setAsking(false)} />
   return (
     <div className="calib-fail" role="alert">
@@ -373,6 +373,7 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
         <Icon name="x" />
       </span>
       <h2>{t.CALIB.failedTitle}</h2>
+      {isEegStep(step) && <p className="eeg-open-eyes">{t.CALIB.eeg.finished}</p>}
       {perPlayer ? (
         <ul className="calib-fail-list">
           {targets.map((signal) => (
@@ -390,15 +391,13 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
         {canSimplify && (
           <button
             type="button"
-            className={onlySimplify ? 'go' : 'ghost'}
-            data-primary={onlySimplify ? '' : undefined}
-            autoFocus={onlySimplify}
+            className="ghost"
             onClick={() => setAsking(true)}
           >
             {t.CALIB.simplify}
           </button>
         )}
-        {onlySimplify ? null : perPlayer ? (
+        {perPlayer ? (
           targets.map((signal, i) => (
             <button
               key={signal}
@@ -419,7 +418,7 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
             autoFocus
             onClick={() => send({ action: 'calibration_retry', value: step.id })}
           >
-            {exhausted ? t.CALIB.newRounds : t.CALIB.retry}
+            {t.CALIB.retry}
           </button>
         )}
       </div>
@@ -522,6 +521,11 @@ function CheckPanel({
   return (
     <div className="check">
       <header className="check-head">
+        {askToOpenEyes(state.steps) && (
+          <p className="eeg-open-eyes" data-testid="open-eyes">
+            {t.CALIB.eeg.finished}
+          </p>
+        )}
         <h2 aria-live="polite">{t.CALIB.checkTitle}</h2>
         <p>{t.CALIB.checkLead}</p>
       </header>
@@ -607,11 +611,14 @@ export function CalibrationScreen({
   discipline,
   config,
   send,
+  neuroplay = null,
 }: {
   state: CalibratingState
   discipline: string
   config: BridgeConfig
   send: Send
+  /** Программа повязки на стенде дартса. */
+  neuroplay?: NeuroPlayView | null
 }) {
   const active = activeStep(state)
   const failed = state.steps.find((s) => s.status === 'failed')
@@ -625,10 +632,9 @@ export function CalibrationScreen({
   if (lost) main = <LostPanel send={send} />
   else if (failed) main = <FailedPanel step={failed} state={state} send={send} />
   else if (review) main = <CheckPanel state={state} discipline={discipline} config={config} send={send} />
-  else if (connecting && (state.sensors.length > 0 || state.connect_error)) main = <ConnectingPanel state={state} send={send} />
+  else if (connecting && (state.sensors.length > 0 || state.connect_error)) main = <ConnectingPanel state={state} send={send} neuroplay={neuroplay} />
   else if (stage === 'intro') main = <IntroPanel state={state} send={send} />
-  else if (stage === 'pause') main = <PausePanel state={state} send={send} />
-  else if (active && isEegStep(active) && stage === 'running') main = <CalmPanel step={active} state={state} send={send} />
+  else if (active && isEegStep(active) && stage === 'running') main = <EyesPanel step={active} send={send} />
   else if (stage === 'countdown') main = <CountdownPanel step={active} state={state} send={send} />
   else if (active) {
     main = (

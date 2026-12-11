@@ -10,23 +10,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from neurotlon_contracts.eeg_blocks import DOT_SPEEDS, DotSpeed, EegTask
-
-from .disciplines import DEFAULT_REACH_FORCE, MAX_REACH_FORCE, MIN_REACH_FORCE
+from .disciplines import (
+    DEFAULT_CIRCLE_EXPAND_S,
+    DEFAULT_CIRCLE_HOLD_S,
+    DEFAULT_REACH_FORCE,
+    MAX_CIRCLE_EXPAND_S,
+    MAX_CIRCLE_HOLD_S,
+    MAX_REACH_FORCE,
+    MIN_CIRCLE_EXPAND_S,
+    MIN_CIRCLE_HOLD_S,
+    MIN_REACH_FORCE,
+)
+from .neuroplay import DEFAULT_EXE
 
 DISCIPLINES = ("darts", "football", "pong")
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 8765
-RETIRED_EEG_METHOD = "emotions"  # был в настройках до 0.6.1
-EEG_TASKS: tuple[EegTask, ...] = ("attention", "count")  # задача шага ЭЭГ `blocks`
-DEFAULT_EEG_TASK: EegTask = "attention"
-DEFAULT_DOT_SPEED: DotSpeed = "very_fast"  # с неё начинается первый круг калибровки
-RETIRED_GAZE_TASK = "gaze"  # был в настройках до 0.7.0
-# версия `launcher.toml`: без неё файл записан до 0.7.0, и `count` там был значением по умолчанию
-SETTINGS_VERSION = 3
-TASK_CHOSEN_VERSION = 2  # с неё `count` в файле - выбор волонтёра
-START_SPEED_VERSION = 3  # с неё скорость точки - стартовая; прежняя один раз заменяется
-EEG_METHOD = "alpha"  # единственный метод ЭЭГ стенда: мосту уходит `--eeg-method alpha`
 RECORDINGS_DIR = "recordings"  # внутри data_dir: отладочные записи сигналов моста
 
 log = logging.getLogger(__name__)
@@ -65,14 +64,12 @@ class LauncherConfig:
     ca_file: Path | None = None
     allow_insecure_http: bool = False
     fallback_duration_s: int | None = None  # None: время по умолчанию своей дисциплины
-    eeg_task: EegTask = DEFAULT_EEG_TASK  # дартс: задача участника на калибровке ЭЭГ
-    replaced_eeg_task: str | None = None  # прежняя задача из файла, заменённая на `eeg_task`
-    replaced_dot_speed: str | None = None  # прежняя скорость точки, заменённая стартовой
-    dot_speed: DotSpeed = DEFAULT_DOT_SPEED  # дартс: стартовая скорость точки задачи на внимание
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
-    retired_eeg_method: bool = False  # в файле прежний метод `emotions`: сказать в журнале
+    circle_hold_s: float = DEFAULT_CIRCLE_HOLD_S  # дартс: круг прицела держит размер
+    circle_expand_s: float = DEFAULT_CIRCLE_EXPAND_S  # дартс: и потом расширяется
+    neuroplay_path: str = DEFAULT_EXE  # дартс: программа повязки, лаунчер запускает её сам
 
     def read_token(self) -> str:
         try:
@@ -109,60 +106,23 @@ def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
     return value
 
 
-def _check_eeg_method(value: object) -> bool:
-    """Метод ЭЭГ на стенде один. Прежний выбор `emotions` в файле не ошибка: вернёт `True`."""
-    if value not in (EEG_METHOD, RETIRED_EEG_METHOD):
-        raise ConfigError(f'в [bridge] eeg_method — только "{EEG_METHOD}"')
-    return value == RETIRED_EEG_METHOD
-
-
-def log_replaced_settings(config: LauncherConfig) -> None:
-    """Сказать, что из файла настроек заменено. Звать, когда журнал уже настроен."""
-    if config.retired_eeg_method:
-        log.info('[bridge] eeg_method = "emotions" не используется: мост запускается с alpha')
-    if config.replaced_eeg_task:
-        log.info(
-            '[station] eeg_task = "%s" заменена на "%s" (настройки прежней версии)',
-            config.replaced_eeg_task,
-            config.eeg_task,
-        )
-    if config.replaced_dot_speed:
-        log.info(
-            '[station] dot_speed = "%s" заменена на "%s" (настройки прежней версии)',
-            config.replaced_dot_speed,
-            config.dot_speed,
-        )
-
-
-def _eeg_task(station: dict[str, Any], version: int) -> tuple[EegTask, str | None]:
-    """(задача, прежнее значение, если оно заменено). `gaze` больше нет; `count` из файла без
-    версии настроек был значением по умолчанию, а не выбором."""
-    saved = station.get("eeg_task", DEFAULT_EEG_TASK)
-    if saved == RETIRED_GAZE_TASK or (saved == "count" and version < TASK_CHOSEN_VERSION):
-        return DEFAULT_EEG_TASK, str(saved)
-    for task in EEG_TASKS:
-        if saved == task:
-            return task, None
-    raise ConfigError(f"в [station] eeg_task — одно из: {', '.join(EEG_TASKS)}")
-
-
-def _dot_speed(station: dict[str, Any], version: int) -> tuple[DotSpeed, str | None]:
-    """(стартовая скорость, прежнее значение, если оно заменено). До 0.8.0 это была постоянная
-    скорость точки; теперь с неё начинаются круги, и сохранённое один раз заменяется."""
-    saved = station.get("dot_speed", DEFAULT_DOT_SPEED)
-    for speed in DOT_SPEEDS:
-        if saved == speed:
-            if version < START_SPEED_VERSION and speed != DEFAULT_DOT_SPEED:
-                return DEFAULT_DOT_SPEED, speed
-            return speed, None
-    raise ConfigError(f"в [station] dot_speed — одно из: {', '.join(DOT_SPEEDS)}")
-
-
 def is_reach_force(value: object) -> bool:
     """Число в допустимых границах порога долёта."""
+    return _in_range(value, MIN_REACH_FORCE, MAX_REACH_FORCE)
+
+
+def is_circle_hold(value: object) -> bool:
+    return _in_range(value, MIN_CIRCLE_HOLD_S, MAX_CIRCLE_HOLD_S)
+
+
+def is_circle_expand(value: object) -> bool:
+    return _in_range(value, MIN_CIRCLE_EXPAND_S, MAX_CIRCLE_EXPAND_S)
+
+
+def _in_range(value: object, low: float, high: float) -> bool:
     if not isinstance(value, int | float) or isinstance(value, bool):
         return False
-    return MIN_REACH_FORCE <= value <= MAX_REACH_FORCE
+    return low <= value <= high
 
 
 def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
@@ -201,7 +161,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     mode = bridge.get("mode", "external")
     if mode not in ("external", "hardware", "emulate"):
         raise ConfigError("в [bridge] mode — external, hardware или emulate")
-    retired = _check_eeg_method(bridge.get("eeg_method", EEG_METHOD))
     camera = data.get("camera_index", 0)
     if not isinstance(camera, int) or isinstance(camera, bool) or camera < 0:
         raise ConfigError("camera_index должен быть целым числом, не меньше 0")
@@ -231,11 +190,6 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     ):
         raise ConfigError("fallback_duration_s должен быть целым числом 10…3600")
     station = _table(data, "station")
-    version = data.get("settings_version", 1)
-    if not isinstance(version, int) or isinstance(version, bool):
-        raise ConfigError("settings_version должен быть целым числом")
-    eeg_task, replaced_task = _eeg_task(station, version)
-    dot_speed, replaced_speed = _dot_speed(station, version)
     single = station.get("single_sensor", False)
     if not isinstance(single, bool):
         raise ConfigError("в [station] single_sensor — true или false")
@@ -245,6 +199,19 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     reach = station.get("reach_force", DEFAULT_REACH_FORCE)
     if not is_reach_force(reach):
         raise ConfigError(f"в [station] reach_force — число {MIN_REACH_FORCE}…{MAX_REACH_FORCE}")
+    hold = station.get("circle_hold_s", DEFAULT_CIRCLE_HOLD_S)
+    if not is_circle_hold(hold):
+        raise ConfigError(
+            f"в [station] circle_hold_s — число {MIN_CIRCLE_HOLD_S:g}…{MAX_CIRCLE_HOLD_S:g}"
+        )
+    expand = station.get("circle_expand_s", DEFAULT_CIRCLE_EXPAND_S)
+    if not is_circle_expand(expand):
+        raise ConfigError(
+            f"в [station] circle_expand_s — число {MIN_CIRCLE_EXPAND_S:g}…{MAX_CIRCLE_EXPAND_S:g}"
+        )
+    program = station.get("neuroplay_path", DEFAULT_EXE)
+    if not isinstance(program, str) or not program.strip():
+        raise ConfigError("в [station] neuroplay_path — путь к NeuroPlayPro.exe")
     return LauncherConfig(
         server_url=server_url,
         token_file=path_of(_string(data, "token_file")),
@@ -260,12 +227,10 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         ca_file=path_of(ca_file) if ca_file else None,
         allow_insecure_http=insecure,
         fallback_duration_s=fallback,
-        eeg_task=eeg_task,
-        replaced_eeg_task=replaced_task,
-        dot_speed=dot_speed,
-        replaced_dot_speed=replaced_speed,
         single_sensor=single,
         record_signals=record,
         reach_force=float(reach),
-        retired_eeg_method=retired,
+        circle_hold_s=float(hold),
+        circle_expand_s=float(expand),
+        neuroplay_path=program.strip(),
     )

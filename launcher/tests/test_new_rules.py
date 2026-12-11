@@ -67,7 +67,7 @@ from neurotlon_launcher.testing import (
 )
 
 CD = float(COUNTDOWN_S)
-FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks", "eeg_rounds")
+FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks", "eyes_closed")
 DARTS = {"eeg": "connected", "emg": "connected"}
 FOOTBALL = {"emg_left": "connected", "emg_right": "connected"}
 FOOTBALL_RULES: dict[str, Any] = {"goal_balls": 3, "element_limit_s": 90, "single_sensor": False}
@@ -83,7 +83,7 @@ def live(
     focused: tuple[str, ...] = (),
 ) -> FakeLink:
     link = FakeLink()
-    link.go_live(states, calibrated, "alpha", features, focused)
+    link.go_live(states, calibrated, features, focused)
     return link
 
 
@@ -106,7 +106,7 @@ class Driver:
             if isinstance(command, Reset):
                 self.link.reset()
             else:
-                self.link.calibrate(command.signal, command.step, command.task)
+                self.link.calibrate(command.signal, command.step)
         return list(commands)
 
     def start_step(self) -> list[object]:
@@ -203,7 +203,7 @@ def test_hello_focused_and_blocks_events_follow_the_protocol() -> None:
     try:
         view = apply(link, {**hello, "calibrated": ["eeg"], "focused": ["eeg"]})
         assert view.focused == {"eeg"}
-        link.calibrate("eeg", "blocks", "count")
+        link.calibrate("eeg", "blocks")
         assert link.view().calibrated == set() and link.view().focused == set()
         view = apply(link, calibration("blocks", "running"), calibration("blocks", "done"))
         assert view.calibrated == {"eeg"} and view.focused == {"eeg"}
@@ -301,15 +301,11 @@ def test_launch_json_with_signals_and_rules_passes_the_schema(
 def test_station_settings_in_toml(tmp_path: Path) -> None:
     base = {"server_url": "https://x", "token_file": "t", "game": {"command": ["g"]}}
     config = parse_config(base, tmp_path)
-    assert (config.eeg_task, config.single_sensor) == ("attention", False)
-    config = parse_config(
-        {**base, "settings_version": 2, "station": {"eeg_task": "count", "single_sensor": True}},
-        tmp_path,
-    )
-    assert (config.eeg_task, config.single_sensor) == ("count", True)
-    for broken in ({"eeg_task": "sleep"}, {"single_sensor": "yes"}):
-        with pytest.raises(ConfigError):
-            parse_config({**base, "station": broken}, tmp_path)
+    assert config.single_sensor is False
+    config = parse_config({**base, "station": {"single_sensor": True}}, tmp_path)
+    assert config.single_sensor is True
+    with pytest.raises(ConfigError):
+        parse_config({**base, "station": {"single_sensor": "yes"}}, tmp_path)
 
 
 def test_config_cache_keeps_rules_for_offline_start(tmp_path: Path) -> None:
@@ -385,14 +381,14 @@ class Rig:
 
 
 def test_game_starts_only_after_the_blocks_and_gets_signals_and_rules() -> None:
-    rig = Rig("darts", DisciplineConfig("darts", "bci", 120, 6, {"throws": 3}), eeg_task="count")
+    rig = Rig("darts", DisciplineConfig("darts", "bci", 120, 6, {"throws": 3}))
     rig.to_calibration()
-    rig.link.go_live(DARTS, (), "alpha", FEATURES)
+    rig.link.go_live(DARTS, (), FEATURES)
     rig.pass_step("emg", "cycle")
     rig.machine.calibration_continue()
     assert isinstance(rig.machine.state, Calibrating)
     view = snapshot(rig.machine, StationStatus())["state"]
-    assert (view["eeg_task"], view["stage"]) == ("count", "intro")
+    assert view["stage"] == "intro"
     rig.machine.calibration_begin()
     rig.link.finish("eeg", "blocks")
     rig.machine.tick()
@@ -401,7 +397,7 @@ def test_game_starts_only_after_the_blocks_and_gets_signals_and_rules() -> None:
     request = rig.runner.requests[0]
     assert (request.signals, request.rules, request.max_points) == (
         ("eeg", "emg"),
-        {"throws": 3, "reach_force": 0.6},
+        {"throws": 3, "reach_force": 0.6, "circle_hold_s": 1.0, "circle_expand_s": 3.0},
         6,
     )
 

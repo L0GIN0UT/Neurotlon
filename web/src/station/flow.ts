@@ -19,7 +19,7 @@ export function commandForKey(state: StateView, key: string): Command | null {
       if (enter) return { action: 'confirm' }
       return key === 'Escape' ? { action: 'cancel' } : null
     case 'calibrating':
-      if (enter && (state.stage === 'intro' || state.stage === 'pause')) return { action: 'calibration_begin' }
+      if (enter && state.stage === 'intro') return { action: 'calibration_begin' }
       if (enter) return (state.stage ? state.stage === 'review' : state.ready) ? { action: 'calibration_continue' } : null
       return key === 'Escape' ? { action: 'back' } : null
     case 'problem':
@@ -30,4 +30,10 @@ export function commandForKey(state: StateView, key: string): Command | null {
     default:
       return null
   }
+}
+
+/** Окно стенда во весь экран: чтобы увидеть программу, оно должно посторониться. */
+export function openNeuroPlay(send: (command: Command) => void): void {
+  void window.stationShell?.stepAside?.()
+  send({ action: 'neuroplay_open' })
 }

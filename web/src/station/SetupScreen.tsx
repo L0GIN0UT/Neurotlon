@@ -16,7 +16,11 @@ type SetupState = Extract<StateView, { kind: 'setup' }>
 declare global {
   interface Window {
     /** Диалоги выбора файла: даёт окно Electron (preload). */
-    stationShell?: { pickFile: (kind: 'game' | 'cert') => Promise<string | null> }
+    stationShell?: {
+      pickFile: (kind: 'game' | 'cert') => Promise<string | null>
+      /** Уступить экран другой программе (NeuroPlayPro). */
+      stepAside?: () => Promise<void>
+    }
   }
 }
 
@@ -165,7 +169,15 @@ export function SetupScreen({
   }, [state.phase, state.error])
   // Токен, адрес или сертификат изменились: ядро само (с задержкой) проверит токен и узнает роли.
   // «Один датчик» меняет роли датчиков: ядру нужна свежая форма и в этом случае.
-  const formKey = [fields.server_url, fields.token, fields.ca_file, fields.single_sensor].join('\n')
+  const formKey = [
+    fields.server_url,
+    fields.token,
+    fields.ca_file,
+    fields.single_sensor,
+    // от них зависит, нужна ли программа повязки и где она
+    fields.sensors,
+    fields.neuroplay_path,
+  ].join('\n')
   const lastForm = useRef(formKey)
   const latest = useRef({ fields, send })
   useEffect(() => {
@@ -303,9 +315,10 @@ function same(a: SetupFields, b: SetupFields): boolean {
     a.game_path === b.game_path &&
     a.ca_file === b.ca_file &&
     a.camera === b.camera &&
+    a.circle_hold_s === b.circle_hold_s &&
+    a.circle_expand_s === b.circle_expand_s &&
+    a.neuroplay_path === b.neuroplay_path &&
     a.sensors === b.sensors &&
-    a.eeg_task === b.eeg_task &&
-    a.dot_speed === b.dot_speed &&
     a.single_sensor === b.single_sensor &&
     a.record_signals === b.record_signals &&
     a.reach_force === b.reach_force

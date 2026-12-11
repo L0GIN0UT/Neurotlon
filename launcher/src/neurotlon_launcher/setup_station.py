@@ -20,12 +20,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from . import texts
-from .config import DEFAULT_DOT_SPEED, DEFAULT_EEG_TASK, ConfigError
-from .disciplines import DEFAULT_REACH_FORCE
+from .config import ConfigError
+from .disciplines import DEFAULT_CIRCLE_EXPAND_S, DEFAULT_CIRCLE_HOLD_S, DEFAULT_REACH_FORCE
 from .game import bridge_listening
+from .neuroplay import DEFAULT_EXE, NEUROPLAY_OPEN, NeuroPlayControl, NeuroPlayFactory
 from .sensor_session import MAX_ID, SensorSession
 from .sensors import SCAN_SECONDS, SensorDevice, roles_for
 from .setup import OFFLINE, CheckResult, SetupForm, SetupService
@@ -51,28 +53,36 @@ def form_from(value: Any) -> SetupForm | None:
     if not isinstance(value, dict):
         return None
     fields: dict[str, Any] = {}
-    for key in ("server_url", "token", "game_path", "ca_file", "camera", "sensors"):
+    for key in (
+        "server_url",
+        "token",
+        "game_path",
+        "ca_file",
+        "camera",
+        "sensors",
+        "neuroplay_path",
+    ):
         item = value.get(key, "")
         if not isinstance(item, str) or len(item) > 4096:
             return None
         fields[key] = item
-    task = value.get("eeg_task", DEFAULT_EEG_TASK)
     single = value.get("single_sensor", False)
     record = value.get("record_signals", False)
-    if not isinstance(task, str) or len(task) > 64 or not isinstance(single, bool):
+    if not isinstance(single, bool) or not isinstance(record, bool):
         return None
-    if not isinstance(record, bool):
-        return None
-    fields["eeg_task"], fields["single_sensor"] = task, single
-    speed = value.get("dot_speed", DEFAULT_DOT_SPEED)
-    if not isinstance(speed, str) or len(speed) > 64:
-        return None
-    fields["dot_speed"] = speed  # значение проверяет `SetupService`
-    fields["record_signals"] = record
+    fields["single_sensor"], fields["record_signals"] = single, record
     reach = value.get("reach_force", DEFAULT_REACH_FORCE)
     if not isinstance(reach, int | float) or isinstance(reach, bool):
         return None
     fields["reach_force"] = float(reach)  # границы проверяет `SetupService`
+    for key, default in (
+        ("circle_hold_s", DEFAULT_CIRCLE_HOLD_S),
+        ("circle_expand_s", DEFAULT_CIRCLE_EXPAND_S),
+    ):
+        number = value.get(key, default)
+        if not isinstance(number, int | float) or isinstance(number, bool):
+            return None
+        fields[key] = float(number)  # границы проверяет `SetupService`
     return SetupForm(**fields)
 
 
@@ -108,8 +118,11 @@ class SetupStation(LiveState):
         *,
         session: SensorSession | None = None,
         clock: Callable[[], float] = time.monotonic,
+        neuroplay: NeuroPlayFactory | None = None,
     ) -> None:
         super().__init__()
+        self._neuroplay_factory = neuroplay
+        self._neuroplay: NeuroPlayControl | None = None
         self._service = service
         self._clock = clock
         self._lock = threading.Lock()
@@ -130,6 +143,9 @@ class SetupStation(LiveState):
         self._probe_error = False  # `error` пришла из автопроверки: при правке формы уходит
         self._defaults = service.defaults()
         self._recordings_dir = service.recordings_dir()
+        # что выбрано в окне: от этого зависит, нужна ли программа повязки
+        self._program_path = str(self._defaults["neuroplay_path"])
+        self._mode = str(self._defaults["sensors"])
         self._single = bool(self._defaults["single_sensor"])  # режим одного датчика из формы
         saved_devices = service.sensors.saved_devices()
         self._old_football_roles = bool({"eeg", "emg"} & set(saved_devices))
@@ -188,8 +204,9 @@ class SetupStation(LiveState):
                             "camera",
                             "sensors",
                             "devices",
-                            "eeg_task",
-                            "dot_speed",
+                            "circle_hold_s",
+                            "circle_expand_s",
+                            "neuroplay_path",
                             "single_sensor",
                             "record_signals",
                             "reach_force",
@@ -204,6 +221,7 @@ class SetupStation(LiveState):
                     "roles_hint": self._roles_hint(),
                     "roles_known": self._discipline is not None,
                     "sensors": self._frozen_sensors or self._session.view(),
+                    "neuroplay": self._neuroplay.view() if self._neuroplay else None,
                     "scan": {
                         "seconds": SCAN_SECONDS,
                         "phase": self._scan_phase,
@@ -238,6 +256,7 @@ class SetupStation(LiveState):
         if self._ticker is not None:
             self._ticker.join(timeout=2)
         self._session.close()  # датчики отпускаются при выходе без сохранения
+        self._drop_neuroplay()
 
     def _run(self) -> None:
         while not self._stop.wait(TICK_S):
@@ -249,6 +268,7 @@ class SetupStation(LiveState):
     def tick(self) -> None:
         """Шаг фоновой работы: поиск датчиков, автопроверка токена, свежий снимок."""
         self._session.tick()
+        self._follow_neuroplay()
         form: SetupForm | None = None
         with self._lock:
             due = self._probe_due
@@ -265,11 +285,43 @@ class SetupStation(LiveState):
                 target=self._probe, args=(form,), name="setup-probe", daemon=True
             ).start()
 
+    def _follow_neuroplay(self) -> None:
+        """Станция дартса с настоящими датчиками: NeuroPlayPro запускается уже на настройке."""
+        factory = self._neuroplay_factory
+        if factory is None:
+            return
+        with self._lock:
+            wanted = self._discipline == "darts" and self._mode == "hardware"
+            path = Path(self._program_path)
+        if not wanted:
+            self._drop_neuroplay()
+        elif self._neuroplay is None or self._neuroplay.exe != path:
+            self._drop_neuroplay()
+            control = factory(path)
+            control.start()
+            self._neuroplay = control
+
+    def _drop_neuroplay(self) -> None:
+        control, self._neuroplay = self._neuroplay, None
+        if control is not None:
+            control.stop()  # программа остаётся работать
+
+    def _remember_program(self, form: SetupForm) -> None:
+        """Под замком."""
+        self._mode = form.sensors
+        self._program_path = form.neuroplay_path.strip().strip('"') or DEFAULT_EXE
+
     # --- команды --------------------------------------------------------------------------
 
     def command(self, action: str, value: Any) -> bool:
         if action in SENSOR_ACTIONS:
             return self._sensor_command(action, value)
+        if action == NEUROPLAY_OPEN:
+            control = self._neuroplay
+            if control is None:
+                return False
+            control.open()
+            return True
         if action not in SETUP_ACTIONS:
             return False
         if action == "sensors_scan":
@@ -281,6 +333,7 @@ class SetupStation(LiveState):
             with self._lock:
                 if self._phase in {"checking", "saved"}:
                     return True  # поздняя форма из окна: тихо игнорируем
+                self._remember_program(form)
                 if form.single_sensor != self._single and self._phase == "ok":
                     self._phase, self._checked = "form", None
                 self._plan_probe(form)
@@ -290,6 +343,7 @@ class SetupStation(LiveState):
             if self._phase in {"checking", "saved"}:
                 return False
             self._single = form.single_sensor
+            self._remember_program(form)
             self._show_roles()
             version = self._session.version  # раньше назначения: гонка даст лишнюю проверку
             form = dataclasses.replace(form, devices=self._session.all_assigned())

@@ -1,18 +1,10 @@
 import { DEFAULT_REACH_FORCE, REACH_PERCENTS } from './calibration.ts'
-import { DOT_SPEEDS, dotMotion } from './eegDot.ts'
 import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
 import * as t from './texts.ts'
 import type { SetupFields, StateView } from './types.ts'
 
 type SetupState = Extract<StateView, { kind: 'setup' }>
-
-const EEG_TASKS = [
-  { value: 'attention', label: t.SETUP.eegTaskAttention },
-  { value: 'count', label: t.SETUP.eegTaskCount },
-]
-
-const DOT_OPTIONS = DOT_SPEEDS.map((value) => ({ value, label: t.SETUP.dotSpeeds[value] }))
 
 type OptionProps = {
   state: SetupState
@@ -68,53 +60,69 @@ export function ReachOption({ state, fields, setFields }: OptionProps) {
   )
 }
 
-/** Задача калибровки ЭЭГ. */
-function EegOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
+const HOLD_SECONDS = [0, 0.5, 1, 1.5, 2, 3, 4, 5]
+const EXPAND_SECONDS = [1, 2, 3, 4, 5, 7, 10]
+
+function SecondsOption({
+  id,
+  label,
+  hint,
+  value,
+  list,
+  onChange,
+}: {
+  id: string
+  label: string
+  hint: string
+  value: number
+  list: readonly number[]
+  onChange: (value: number) => void
+}) {
+  // вписанное в файл вручную значение не из списка тоже показывается
+  const values = [...new Set([...list, value])].sort((a, b) => a - b)
   return (
-    <div className="setup-field" data-testid="eeg-task">
-      <span className="setup-label" id="setup-eeg-task-label">
-        {t.SETUP.eegTask}
+    <div className="setup-field" data-testid={id}>
+      <span className="setup-label" id={`setup-${id}-label`}>
+        {label}
       </span>
       <Select
-        labelId="setup-eeg-task-label"
-        value={fields.eeg_task}
-        options={EEG_TASKS}
-        onChange={(eeg_task) => setFields((f) => ({ ...f, eeg_task }))}
+        labelId={`setup-${id}-label`}
+        value={String(value)}
+        options={values.map((v) => ({ value: String(v), label: String(v).replace('.', ',') }))}
+        onChange={(next) => onChange(Number(next))}
       />
-      <span className="setup-hint">{t.SETUP.eegTaskHint[fields.eeg_task] ?? ''}</span>
+      <span className="setup-hint">{hint}</span>
     </div>
   )
 }
 
-/** Скорость точки: только там, где участник за ней следит. */
-function DotSpeedOption({ fields, setFields }: Omit<OptionProps, 'state'>) {
-  if (fields.eeg_task !== 'attention') return null
+/** Дартс: круг прицела после открытия глаз. */
+function CircleOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
   return (
-    <div className="setup-field" data-testid="dot-speed">
-      <span className="setup-label" id="setup-dot-speed-label">
-        {t.SETUP.dotSpeed}
-      </span>
-      <Select
-        labelId="setup-dot-speed-label"
-        value={dotMotion(fields.dot_speed)}
-        options={DOT_OPTIONS}
-        onChange={(dot_speed) => setFields((f) => ({ ...f, dot_speed }))}
+    <>
+      <SecondsOption
+        id="circle-hold"
+        label={t.SETUP.circleHold}
+        hint={t.SETUP.circleHoldHint}
+        value={fields.circle_hold_s ?? 1}
+        list={HOLD_SECONDS}
+        onChange={(circle_hold_s) => setFields((f) => ({ ...f, circle_hold_s }))}
       />
-      <span className="setup-hint">{t.SETUP.dotSpeedHint}</span>
-    </div>
+      <SecondsOption
+        id="circle-expand"
+        label={t.SETUP.circleExpand}
+        hint={t.SETUP.circleExpandHint}
+        value={fields.circle_expand_s ?? 3}
+        list={EXPAND_SECONDS}
+        onChange={(circle_expand_s) => setFields((f) => ({ ...f, circle_expand_s }))}
+      />
+    </>
   )
 }
 
-/** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
+/** Настройки правил на стенде: круг прицела (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
 export function StationOptions({ state, fields, setFields }: OptionProps) {
-  if (state.discipline === 'darts') {
-    return (
-      <>
-        <EegOptions fields={fields} setFields={setFields} />
-        <DotSpeedOption fields={fields} setFields={setFields} />
-      </>
-    )
-  }
+  if (state.discipline === 'darts') return <CircleOptions fields={fields} setFields={setFields} />
   if (state.discipline !== 'football') return null
   return (
     <div className="setup-field" data-testid="single-sensor">

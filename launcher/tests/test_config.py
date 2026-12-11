@@ -29,17 +29,6 @@ def test_parse_defaults_and_relative_paths(tmp_path: Path) -> None:
     assert (config.bridge_host, config.bridge_port, config.camera_index) == ("127.0.0.1", 8765, 0)
 
 
-def test_a_saved_emotions_method_is_replaced_with_alpha_and_reported(tmp_path: Path) -> None:
-    for bridge in ({}, {"eeg_method": "alpha"}):
-        assert not parse_config({**VALID, "bridge": bridge}, tmp_path).retired_eeg_method
-    config = parse_config({**VALID, "bridge": {"eeg_method": "emotions"}}, tmp_path)
-    assert config.retired_eeg_method  # в журнал пишет тот, кто его уже настроил
-    assert not hasattr(config, "eeg_method")  # выбора больше нет
-    for bad in ("fft", "", 3):
-        with pytest.raises(ConfigError, match="eeg_method"):
-            parse_config({**VALID, "bridge": {"eeg_method": bad}}, tmp_path)
-
-
 def test_load_from_toml_and_read_token(tmp_path: Path) -> None:
     (tmp_path / "station.token").write_text("  secret-token\n", encoding="utf-8")
     (tmp_path / "launcher.toml").write_text(

@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .codes import normalize_code
 from .machine import StationMachine
+from .neuroplay import NEUROPLAY_OPEN, NeuroPlayControl
 from .photo_cache import PhotoCache
 from .sensors import BridgeStatus
 from .signal_stream import SignalCursor, next_frame
@@ -121,8 +122,10 @@ class Station(LiveState):
         status: Callable[[], StationStatus],
         camera: str | None = None,
         sensors: Callable[[], BridgeStatus | None] | None = None,
+        neuroplay: NeuroPlayControl | None = None,
     ) -> None:
         super().__init__()
+        self._neuroplay = neuroplay
         self._sensors = sensors or (lambda: None)
         self._machine = machine
         self._status = status
@@ -135,7 +138,10 @@ class Station(LiveState):
     def _refresh(self) -> None:
         # Ушёл с экрана, сменился игрок, сброс: его фото больше не хранится.
         self._photos.keep(self._machine.photo_codes())
-        self.publish(snapshot(self._machine, self._status(), self._camera, self._sensors()))
+        program = self._neuroplay.view() if self._neuroplay else None
+        self.publish(
+            snapshot(self._machine, self._status(), self._camera, self._sensors(), program)
+        )
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="station-tick", daemon=True)
@@ -184,6 +190,11 @@ class Station(LiveState):
 
     def command(self, action: str, value: Any) -> bool:
         """Выполнить команду из белого списка; `False` — команда неизвестна или без аргумента."""
+        if action == NEUROPLAY_OPEN:
+            if self._neuroplay is None:
+                return False
+            self._neuroplay.open()  # без замка станции: запуск программы не мгновенный
+            return True
         with self._lock:
             if action in PLAIN_ACTIONS:
                 getattr(self._machine, action)()

@@ -2705,6 +2705,16 @@ body:has(.station) {
   padding: 1.2rem 1.4rem;
 }
 
+.eeg-contact {
+  flex-direction: column;
+  align-items: center;
+}
+
+.eeg-contact .contact {
+  flex: 1;
+  min-height: 0;
+}
+
 .eeg-contact .contact-head {
   flex: 1 1 0;
   min-height: 0;
@@ -2732,38 +2742,12 @@ body:has(.station) {
   color: var(--warn);
 }
 
-/* посадка в настройке стенда: маленькая схема и строка рядом */
-.contact-compact {
-  flex: 1 0 100%;
-  display: flex;
-  align-items: center;
-  gap: 1.6rem;
-}
-
-.contact-compact .contact-head {
-  flex: none;
-  width: 17rem;
-}
-
-.contact-compact .electrode text {
-  font-size: 32px;
-  font-weight: 700;
-}
-
-.contact-line {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: 1.5rem;
-  line-height: 1.35;
-}
-
-/* полная схема посадки электродов: перед калибровкой */
+/* голова с электродами: крупная перед калибровкой и компактная в настройке стенда */
 .contact {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.6rem;
   width: 100%;
 }
 
@@ -2780,17 +2764,44 @@ body:has(.station) {
   height: auto;
 }
 
-.contact-head .head-shape,
-.contact-head .head-line {
-  fill: none;
+.contact-line {
+  margin: 0;
+  text-align: center;
+  font-size: 1.6rem;
+  line-height: 1.35;
+}
+
+.contact-compact {
+  flex: 1 0 100%;
+  flex-direction: row;
+  gap: 1.6rem;
+}
+
+.contact-compact .contact-head {
+  flex: none;
+  width: 17rem;
+}
+
+.contact-compact .contact-line {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 1.5rem;
+}
+
+/* как в NeuroPlayPro: чёрный обод, светлая голова */
+.contact-head .head-skin {
+  fill: #d2f1fa;
+}
+
+.contact-head .head-band {
+  fill: #000;
   stroke: var(--border);
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 1.5;
 }
 
 .electrode {
-  --tone: #7d89a8;
+  --tone: #8d96ad;
 }
 
 .electrode-good {
@@ -2805,78 +2816,54 @@ body:has(.station) {
   --tone: var(--bad);
 }
 
-.electrode circle {
+.electrode-dot {
   fill: var(--tone);
+}
+
+.electrode text {
+  fill: #0b0f1a;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.electrode-badge {
+  fill: var(--tone);
+  stroke: #fff;
+  stroke-width: 2;
 }
 
 .electrode path {
   fill: none;
   stroke: #0b0f1a;
-  stroke-width: 5;
+  stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-.electrode text {
-  fill: var(--text);
-  font-size: 20px;
+.eeg-intro-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
 }
 
-.electrode .electrode-name {
-  font-weight: 700;
+.eeg-open-eyes {
+  margin: 0;
+  color: var(--accent);
+  font-size: 3rem;
+  font-weight: 900;
 }
 
-.electrode .electrode-state {
-  fill: var(--tone);
-  font-weight: 700;
-}
-
-.electrode-bad .electrode-state {
-  fill: #ff8b88;
-}
-
-.electrode-forehead circle {
-  opacity: 0.6;
-}
-
-.electrode-forehead text {
-  fill: var(--muted);
-  font-size: 16px;
-}
-
-.contact-hint {
-  min-height: 4.4rem;
-  text-align: center;
-  font-size: 1.6rem;
-  line-height: 1.35;
-}
-
-.contact-hint p {
-  margin: 0 0 0.3rem;
-}
-
-/* три строки с равными краями: центр точки стоит на одном месте на отсчёте, покое и задаче.
-   Середина вмещает наибольший круг движения (`MAX_AREA_RADIUS`, 0,18 высоты окна) и саму точку (0,07) */
+/* три строки с равными краями: центр точки стоит на одном месте на отсчёте и в блоке */
 .phase-calm {
   --phase: var(--accent);
-  --dot: 7vh;
+  --dot: 9vh;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) calc(36vh + var(--dot)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 24vh minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 0;
   padding: 0.6rem 0;
   transition: none;
-}
-
-.eeg-intro .eeg-round {
-  margin: 0;
-  font-weight: 800;
-  color: var(--accent);
-}
-
-.eeg-intro .eeg-rest {
-  color: var(--muted);
 }
 
 .calm-above,
@@ -2899,16 +2886,30 @@ body:has(.station) {
 
 .calm-word {
   margin: 0;
-  font-size: 3.2rem;
+  font-size: 3.6rem;
   font-weight: 900;
   line-height: 1.15;
   text-wrap: balance;
   font-variant-numeric: lining-nums tabular-nums;
 }
 
-/* число, от которого считают: внутри строки, цветом дисциплины */
-.calm-number {
+/* команда волонтёру читается с расстояния */
+.calm-say {
+  font-size: 4.6rem;
   color: var(--accent);
+}
+
+.calm-count {
+  font-size: 10rem;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.calm-next {
+  margin: 0;
+  font-size: 2rem;
+  color: var(--muted);
 }
 
 .calm-area {

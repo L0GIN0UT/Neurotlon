@@ -105,7 +105,7 @@ class Rig:
 
 
 def calibrate_darts(rig: Rig) -> None:
-    rig.link.go_live(DARTS_STATES, eeg_method="alpha")
+    rig.link.go_live(DARTS_STATES)
     rig.tick()
     rig.tick(COUNTDOWN_S)
     rig.link.finish("emg", "cycle")
@@ -148,7 +148,7 @@ def test_full_darts_flow_resets_calibrates_and_launches_after_closing_the_link()
     rig.to_calibrating()
     rig.tick()  # связи нет: ничего не отправляется
     assert rig.link.calls == []
-    rig.link.go_live(DARTS_STATES, calibrated=("emg",), eeg_method="alpha")  # остатки прошлого
+    rig.link.go_live(DARTS_STATES, calibrated=("emg",))  # остатки прошлого
     rig.tick()
     assert rig.link.calls == [("reset",)]  # подключение пройдено, идёт отсчёт «Приготовьтесь»
     rig.tick(COUNTDOWN_S - 1)
@@ -206,7 +206,7 @@ def test_retry_after_technical_problem_keeps_calibration_and_sends_no_reset() ->
     rig.machine.tick()
     assert isinstance(rig.state, Calibrating) and not rig.state.fresh
     assert len(rig.links) == 2
-    rig.link.go_live(DARTS_STATES, calibrated=("emg", "eeg"), eeg_method="alpha", focused=("eeg",))
+    rig.link.go_live(DARTS_STATES, calibrated=("emg", "eeg"), focused=("eeg",))
     rig.tick()
     assert rig.link.calls == []  # ни reset, ни повторной калибровки
     rig.machine.calibration_continue()

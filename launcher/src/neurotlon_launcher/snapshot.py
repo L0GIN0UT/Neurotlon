@@ -78,13 +78,6 @@ def _step_view(step: StepView) -> dict[str, Any]:
         "stage": step.stage,
         "countdown_s": step.countdown_s,
         "prep_left_s": None if step.prep_left_s is None else round(step.prep_left_s, 1),
-        "count_start": step.count_start,
-        "round": step.round,
-        "rounds_total": step.rounds_total,
-        "pause": step.pause,
-        "pause_reason": step.pause_reason,
-        "dot_speed": step.dot_speed,
-        "exhausted": step.exhausted,
         "step": step.step,
         "signals": list(step.signals),
         "status": step.status,
@@ -124,8 +117,6 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
             "connect_error": None,
             "sensors": [],
             "electrodes": None,
-            "eeg_task": machine.eeg_task,
-            "dot_speed": machine.dot_speed,
             "reach_force": machine.reach_force,
             "steps": [],
             "current": None,
@@ -141,8 +132,6 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
         "connect_error": screen.run.connect_error,
         "sensors": [_sensor_view(s) for s in screen.run.sensors],
         "electrodes": electrodes_view(link),
-        "eeg_task": machine.eeg_task,
-        "dot_speed": machine.dot_speed,
         "reach_force": machine.reach_force,
         "steps": [_step_view(step) for step in screen.run.steps],
         "current": screen.run.current,
@@ -214,8 +203,10 @@ def snapshot(
     status: StationStatus,
     camera: str | None = None,
     sensors: BridgeStatus | None = None,
+    neuroplay: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
+        "neuroplay": neuroplay,
         "camera": camera,
         "sensors": (
             {"mode": sensors.mode, "ok": sensors.ok, "error": sensors.error} if sensors else None

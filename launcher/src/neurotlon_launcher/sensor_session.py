@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -61,7 +62,7 @@ class _Link:
     error: str | None
     quality: str | None = None  # замечание к потоку Callibri: poor | bad | flat
     delivery: float | None = None
-    electrodes: tuple[Electrode, ...] | None = None  # только BrainBit
+    electrodes: tuple[Electrode, ...] | None = None  # только поток ЭЭГ
 
 
 class _Listener:
@@ -84,7 +85,10 @@ class SensorSession:
         factory: ClientFactory | None,
         clock: Callable[[], float] = time.monotonic,
         bridge_busy: Callable[[], bool] = lambda: False,
+        hostname: str = "",
     ) -> None:
+        self._hostname = hostname or socket.gethostname()
+        self._unpicked = False  # поток ЭЭГ отключили руками: сами не назначаем до нового поиска
         self._factory = factory
         self._clock = clock
         self._bridge_busy = bridge_busy
@@ -180,6 +184,8 @@ class SensorSession:
         with self._lock:
             self._touch()
             previous = self._assigned.pop(role, None)
+            if role == "eeg":
+                self._unpicked = True
             if previous is not None:
                 self.version += 1
             stale = self._stale_address(previous)
@@ -236,6 +242,7 @@ class SensorSession:
                 log.info("поиск не принял команду остановки, продолжаем")
             with self._lock:
                 self._tried.clear()
+                self._unpicked = False
                 self._set_phase("scanning")
                 self._deadline = self._clock() + SCAN_AUTO_STOP_S
             if not client.send({"cmd": "scan", "on": True}):
@@ -253,7 +260,9 @@ class SensorSession:
         return True
 
     def tick(self) -> None:
-        """Остановить поиск, если на экране давно не нажимали."""
+        """Взять поток ЭЭГ, если роли узнались позже списка; остановить поиск, если на экране
+        давно не нажимали."""
+        self._take_stream()
         with self._lock:
             expired = (
                 self._phase == "scanning"
@@ -262,6 +271,18 @@ class SensorSession:
             )
         if expired:
             self.scan_stop()
+
+    def _take_stream(self) -> None:
+        with self._lock:
+            before = self.version
+            self._pick_stream()
+            if self.version == before:
+                return
+            connects = self._reconnect_plan()
+            client = self._client
+        for address, kind in connects:
+            if client is not None:
+                self._connect(client, address, kind)
 
     def close(self) -> None:
         """Отпустить датчики и закрыть процесс поиска насовсем (при сохранении и выходе)."""
@@ -369,6 +390,7 @@ class SensorSession:
     def _on_devices(self, message: Mapping[str, Any]) -> None:
         now = self._clock()
         self._devices = {str(i["id"]): _Found(i, now, self._idle_total) for i in message["items"]}
+        self._pick_stream()
         for role, ref in list(self._assigned.items()):
             found = self._match(ref)
             if found is not None and (ref.address != found.id or (found.serial and not ref.serial)):
@@ -378,6 +400,30 @@ class SensorSession:
                     serial=ref.serial or found.serial,
                     name=ref.name or str(found.item["name"]),
                 )
+
+    def _pick_stream(self) -> None:
+        """Роль ЭЭГ свободна, а подходящий поток LSL один: он и берётся. Под замком."""
+        if self._unpicked or self._shown is None or "eeg" not in self._shown:
+            return
+        if "eeg" in self._assigned:
+            return
+        fit = [f for f in self._devices.values() if self._fits(f.item)]
+        if len(fit) != 1:
+            return
+        found = fit[0]
+        self._assigned["eeg"] = DeviceRef(
+            address=found.id, serial=found.serial, name=str(found.item["name"]), kind="lsl"
+        )
+        self.version += 1
+
+    def _fits(self, item: Mapping[str, Any]) -> bool:
+        """Поток LSL этого компьютера, в эфире (чужие видны по сети зала и не берутся сами)."""
+        host = str(item.get("host") or "")
+        return (
+            item["kind"] == "lsl"
+            and int(item["age_ms"]) < STALE_S * 1000
+            and (not host or _same(host, self._hostname))
+        )
 
     def _reconnect_plan(self) -> list[tuple[str, str]]:
         """Назначенные (в том числе из файла), которые нашлись: подключаемся один раз сами."""
@@ -423,6 +469,9 @@ class SensorSession:
             found = next((f for f in self._devices.values() if _same(f.id, ref.address)), None)
             if found is not None:
                 return found
+        if ref.kind == "lsl" and not ref.serial and ref.name:
+            named = [f for f in self._devices.values() if _same(str(f.item["name"]), ref.name)]
+            return next((f for f in named if self._fits(f.item)), named[0] if named else None)
         if ref.serial:
             for found in self._devices.values():
                 link = self._links.get(found.id)
@@ -471,7 +520,9 @@ class SensorSession:
         noted: dict[str, Any] = {}
         if link is not None and link.quality is not None:
             noted = {"quality": link.quality, "delivery": link.delivery}
+        stream = {k: item[k] for k in ("host", "channels", "rate_hz") if k in item}
         return {
+            **stream,
             **noted,
             "id": found.id,
             "name": str(item["name"]),
@@ -509,7 +560,7 @@ def _missing_row(role: str, ref: DeviceRef) -> dict[str, Any]:
     """Назначен, но в эфире не найден (например, прочитан из `bridge.toml`)."""
     return {
         "id": f"saved:{role}",
-        "name": ref.name or ROLE_KIND[role].capitalize(),
+        "name": ref.name or ("Поток LSL" if role == "eeg" else ROLE_KIND[role].capitalize()),
         "kind": ref.kind or ROLE_KIND[role],
         "serial": ref.serial,
         "address": ref.address,

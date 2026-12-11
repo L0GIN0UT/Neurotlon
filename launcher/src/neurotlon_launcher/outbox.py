@@ -45,7 +45,6 @@ class ActiveSession:
     players: tuple[tuple[str, str | None], ...]  # (код, имя для табло)
     max_points: int | None = None
     eeg_scale: str | None = None  # игра идёт по упрощённой шкале ЭЭГ
-    eeg_speed: float | None = None  # скорость точки принятой калибровки: по ней скорость прицела
 
 
 @dataclass(frozen=True)
@@ -150,7 +149,6 @@ class Outbox:
                 "players": [list(p) for p in active.players],
                 "max_points": active.max_points,
                 "eeg_scale": active.eeg_scale,
-                "eeg_speed": active.eeg_speed,
             },
             ensure_ascii=False,
         )
@@ -172,7 +170,6 @@ class Outbox:
             tuple((p[0], p[1]) for p in data["players"]),
             data.get("max_points"),
             data.get("eeg_scale"),
-            data.get("eeg_speed"),
         )
 
     def clear_active(self) -> None:

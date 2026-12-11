@@ -64,7 +64,7 @@ def test_devices_keep_the_bridge_order_and_carry_all_fields() -> None:
     started(
         session,
         spawner,
-        item(BB, "brainbit", "BrainBit", "BB-1", -50),
+        item(BB, "lsl", "BrainBit", "BB-1", -50),
         item(CA1, rssi=-70),
         item(CA2, rssi=None),
     )
@@ -72,7 +72,7 @@ def test_devices_keep_the_bridge_order_and_carry_all_fields() -> None:
     assert rows(session)[BB] == {
         "id": BB,
         "name": "BrainBit",
-        "kind": "brainbit",
+        "kind": "lsl",
         "serial": "BB-1",
         "address": BB,
         "rssi": -50,
@@ -88,7 +88,7 @@ def test_devices_keep_the_bridge_order_and_carry_all_fields() -> None:
         "electrodes": None,
     }
     assert rows(session)[CA2]["rssi"] is None
-    spawner.last.feed(devices(item(CA1), item(BB, "brainbit", "BrainBit", "BB-1")))
+    spawner.last.feed(devices(item(CA1), item(BB, "lsl", "BrainBit", "BB-1")))
     wait_until(lambda: len(rows(session)) == 2)
     assert list(rows(session)) == [CA1, BB]  # порядок задаёт мост
 
@@ -108,7 +108,7 @@ def test_age_counts_up_only_for_devices_that_left_the_air() -> None:
 
 def test_assign_connects_and_the_link_updates_the_view() -> None:
     session, spawner, _ = make()
-    started(session, spawner, item(BB, "brainbit", "BB-1"), item(CA1))
+    started(session, spawner, item(BB, "lsl", "BB-1"), item(CA1))
     version = session.version
     assert session.assign("emg", CA1)
     assert session.version == version + 1
@@ -137,10 +137,10 @@ def test_assigned_devices_go_first_in_role_order_even_when_not_found() -> None:
     session.load_assigned(
         {
             "emg": DeviceRef(serial="CA-OLD"),  # из bridge.toml старого вида; в эфире нет
-            "eeg": DeviceRef(address=BB, name="BrainBit", kind="brainbit"),
+            "eeg": DeviceRef(address=BB, name="BrainBit", kind="lsl"),
         }
     )
-    started(session, spawner, item(CA1), item(BB, "brainbit", "BrainBit"))
+    started(session, spawner, item(CA1), item(BB, "lsl", "BrainBit"))
     view = session.view()["devices"]
     assert [d["role"] for d in view] == ["eeg", "emg", None]
     assert [d["id"] for d in view] == [BB, "saved:emg", CA1]
@@ -171,7 +171,7 @@ def test_saved_assignment_is_connected_once_when_the_device_shows_up() -> None:
 
 def test_assign_rejects_unknown_devices_roles_and_the_wrong_kind() -> None:
     session, spawner, _ = make()
-    started(session, spawner, item(BB, "brainbit", "BrainBit"), item(CA1))
+    started(session, spawner, item(BB, "lsl", "BrainBit"), item(CA1))
     assert not session.assign("emg", "nothing")
     assert not session.assign("emg", BB)  # BrainBit для ЭМГ не годится
     assert not session.assign("eeg", CA1)
@@ -345,7 +345,7 @@ def test_messages_from_a_replaced_process_are_ignored() -> None:
     wait_until(lambda: session.view()["phase"] == "error")
     session.scan_start()
     first.feed(devices(item(CA2)))  # позднее сообщение прежнего процесса
-    spawner.last.feed(devices(item(BB, "brainbit", "BrainBit")))
+    spawner.last.feed(devices(item(BB, "lsl", "BrainBit")))
     wait_until(lambda: BB in rows(session))
     assert CA2 not in rows(session) and CA1 not in rows(session)
 

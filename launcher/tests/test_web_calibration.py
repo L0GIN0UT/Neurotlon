@@ -140,9 +140,9 @@ def test_snapshot_of_the_calibrating_screen() -> None:
     ]
     assert [s["id"] for s in view["steps"]] == ["emg", "eeg"]
     assert [s["title"] for s in view["steps"]] == ["Калибровка ЭМГ", "Калибровка ЭЭГ"]
-    assert view["eeg_task"] == "attention"
+    assert "eeg_task" not in view
     assert (view["current"], view["ready"]) == ("emg", False)
-    rig.link.go_live({**DARTS_STATES, "eeg": "connecting"}, eeg_method="alpha")
+    rig.link.go_live({**DARTS_STATES, "eeg": "connecting"})
     rig.link.batteries["emg"] = 64
     rig.machine.tick()
     view = snapshot(rig.machine, StationStatus())["state"]
@@ -176,7 +176,6 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         "stage": "running",
         "countdown_s": None,
         "prep_left_s": None,
-        "count_start": None,
         "step": "cycle",
         "signals": ["emg"],
         "status": "running",
@@ -188,8 +187,6 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         "reason_text": None,
         "parts": [{"signal": "emg", "status": "running", "progress": 0.312, "reason_text": None}],
         # круги калибровки только у шага ЭЭГ
-        **dict.fromkeys(("round", "rounds_total", "pause", "pause_reason", "dot_speed")),
-        "exhausted": False,
     }
     assert view["steps"][1]["status"] == "pending"
     assert view["players"][0]["code"] == "NT07"
@@ -290,7 +287,7 @@ def test_frame_never_exceeds_the_per_frame_limit() -> None:
 def test_calibration_commands_drive_the_machine(rig: tuple[Rig, BridgeServer]) -> None:
     r, server = rig
     r.to_calibrating()
-    r.link.go_live(DARTS_STATES, features=("calibration_state", "eeg_blocks", "eeg_rounds"))
+    r.link.go_live(DARTS_STATES, features=("calibration_state", "eeg_blocks", "eyes_closed"))
     r.machine.tick()
     assert command(server, "calibration_restart") == 204
     assert r.link.calls[-1] == ("reset",)

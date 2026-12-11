@@ -155,10 +155,8 @@ describe('signal model', () => {
     expect(countdownTitle(left())).toBe('Датчик 1 (влево)')
     const pong = calibrating({ steps: [step({ signals: ['emg_left', 'emg_right'] })] })
     expect(checkTips('pong', pong)).toEqual(['Напрягите мышцу с датчиком: линия растёт. Расслабьте: падает'])
-    const counting = calibrating({ eeg_task: 'count', steps: [step(), eegStep()] })
-    expect(checkTips('darts', counting)[1]).toBe('Снова молча считайте: линия ЭЭГ растёт')
-    const skipped = calibrating({ eeg_task: 'count', steps: [step(), eegStep({ status: 'skipped' })] })
-    expect(checkTips('darts', skipped)[1]).toBe('Сосредоточьтесь: линия ЭЭГ растёт')
+    const darts = calibrating({ steps: [step(), eegStep()] })
+    expect(checkTips('darts', darts)[1]).toBe('Закройте глаза: линия ЭЭГ растёт. Откройте: падает')
   })
 })
 
@@ -246,7 +244,9 @@ describe('station settings on the setup screen', () => {
       ca_file: '',
       camera: '',
       sensors: 'hardware',
-      eeg_task: 'count',
+      circle_hold_s: 1,
+      circle_expand_s: 3,
+      neuroplay_path: 'x.exe',
       single_sensor: false,
       record_signals: false,
       reach_force: 0.6,
@@ -291,33 +291,31 @@ describe('station settings on the setup screen', () => {
     expect(sent().at(-1)).toMatchObject({ action: 'setup_form', value: { single_sensor: false } })
   })
 
-  const darts = (eeg_task: string) => {
+  const darts = () => {
     const base = setup({ discipline: 'darts', roles: ['eeg', 'emg'] })
-    return { ...base, form: { ...base.form, eeg_task } }
+    return { ...base, form: { ...base.form, circle_hold_s: 1, circle_expand_s: 3 } }
   }
   const choose = (field: string, option: string) => {
     fireEvent.click(screen.getByRole('combobox', { name: field }))
     fireEvent.click(screen.getByRole('option', { name: option }))
   }
 
-  it('offers attention to the moving dot by default, without a choice of the dot', async () => {
-    await show(darts('attention'), '')
-    expect((await screen.findByRole('combobox', { name: 'Задача ЭЭГ' })).textContent).toContain(
-      'Внимание к точке (по умолчанию)',
-    )
-    expect(screen.queryByRole('combobox', { name: 'Точка на экране' })).toBeNull()
-    expect(screen.getByTestId('eeg-task').textContent).toContain('Участник следит глазами за движущейся точкой.')
+  it('sets the aim circle of darts and has no EEG task or dot speed', async () => {
+    await show(darts(), '')
+    await screen.findByRole('combobox', { name: 'Круг держится после открытия глаз, с' })
+    expect(screen.queryByRole('combobox', { name: 'Задача ЭЭГ' })).toBeNull()
+    choose('Круг держится после открытия глаз, с', '2')
+    choose('Круг расходится, с', '5')
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
-    expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { eeg_task: 'attention' } })
+    expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { circle_hold_s: 2, circle_expand_s: 5 } })
     expect(screen.queryByTestId('single-sensor')).toBeNull()
   })
 
-  it('switches to counting, with no trace of the old gaze task', async () => {
-    await show(darts('attention'), '')
-    await screen.findByRole('combobox', { name: 'Задача ЭЭГ' })
-    choose('Задача ЭЭГ', 'Счёт в уме')
-    expect(document.body.textContent).not.toMatch(/взгляд|мишен|100 −/i)
-    fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
-    expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { eeg_task: 'count' } })
+  it('shows NeuroPlayPro and the missing stream on a darts stand with real sensors', async () => {
+    const state = { ...darts(), neuroplay: { phase: 'manual', can_open: true } }
+    await show(state, '')
+    expect((await screen.findByTestId('neuroplay')).textContent).toContain('Поток не найден')
+    expect(screen.getByRole('button', { name: 'Открыть NeuroPlayPro' })).toBeTruthy()
   })
+
 })

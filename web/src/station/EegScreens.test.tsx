@@ -1,241 +1,107 @@
-// Экраны калибровки ЭЭГ блоками: объяснение, отсчёты, покой, задачи и спокойный центр.
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+// Экраны калибровки ЭЭГ по глазам: объяснение, что сказать участнику, точка, повтор и итог.
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CalibrationScreen } from './CalibrationScreen.tsx'
 import type { CalibratingState } from './calibration.ts'
 import { calibrating, eegStep, step } from './calibrationFixtures.ts'
-import { commandForKey } from './flow.ts'
-import type { CalibrationStepView, Command } from './types.ts'
+import { commandForKey, openNeuroPlay } from './flow.ts'
+import type { CalibrationStepView, Command, NeuroPlayView } from './types.ts'
 
 const done = { status: 'done' as const }
-type Task = { eeg_task?: string }
-const MOVING: Task = { eeg_task: 'attention' }
-const COUNT: Task = { eeg_task: 'count' }
-
-const intro = (task: Task) =>
-  calibrating({ ...task, stage: 'intro', current: 'eeg', steps: [step(done), eegStep({ stage: 'intro' })] })
-
-const running = (task: Task, over: Partial<CalibrationStepView>) =>
+const intro = calibrating({ stage: 'intro', current: 'eeg', steps: [step(done), eegStep({ stage: 'intro' })] })
+const running = (over: Partial<CalibrationStepView>) =>
   calibrating({
-    ...task,
     stage: 'running',
     current: 'eeg',
-    steps: [step(done), eegStep({ status: 'running', stage: 'running', phase_left_s: 15, ...over })],
+    steps: [step(done), eegStep({ status: 'running', stage: 'running', phase_left_s: 9, ...over })],
   })
 
-const prep = (task: Task, segment: number, left: number, count_start: number | null = null) =>
-  running(task, { segment, phase: segment % 2 === 1 ? 'rest' : 'task', prep_left_s: left, count_start })
-const rest = (task: Task, over: Partial<CalibrationStepView> = {}) =>
-  running(task, { segment: 1, phase: 'rest', ...over })
-const work = (task: Task, over: Partial<CalibrationStepView> = {}) =>
-  running(task, { segment: 2, phase: 'task', ...over })
-
 const send = vi.fn<(command: Command) => void>()
-const view = (state: CalibratingState) => (
-  <CalibrationScreen state={state} discipline="darts" config={{ url: 'http://127.0.0.1:1', token: 'abcdefgh' }} send={send} />
+const view = (state: CalibratingState, neuroplay: NeuroPlayView | null = null) => (
+  <CalibrationScreen
+    state={state}
+    discipline="darts"
+    config={{ url: 'http://127.0.0.1:1', token: 'abcdefgh' }}
+    send={send}
+    neuroplay={neuroplay}
+  />
 )
 
 const centre = () => document.querySelector('.calib-main') as HTMLElement
 const list = () => document.querySelector('.calib-steps') as HTMLElement
-const dot = () => screen.getByTestId('calm-dot')
 const text = () => centre().textContent ?? ''
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('EventSource', class {
+    close() {}
+  })
 })
 afterEach(() => {
   send.mockClear()
-  vi.useRealTimers()
+  delete window.stationShell
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
-const COMMON_END = 'Голову держите ровно, лицо расслаблено. Моргать можно.'
-
-describe('the explanation before the EEG step', () => {
-  it.each([
-    [
-      'moving dot',
-      MOVING,
-      'Будет несколько кругов по четыре коротких шага: круг идёт около минуты, всё вместе не дольше пяти минут. Когда точка стоит — отдыхайте и спокойно смотрите на неё. Когда точка движется — следите за ней глазами, не отрываясь. ' +
-        COMMON_END,
-    ],
-    [
-      'counting',
-      COUNT,
-      'Будет несколько кругов по четыре коротких шага: круг идёт около минуты, всё вместе не дольше пяти минут. Когда на экране только точка — отдыхайте и смотрите на неё. Когда появится задание с числом — считайте в уме: отнимайте от него по 3, снова и снова. Например: 100, 97, 94, 91… Считайте молча, губы не двигаются. Сбились — начните снова с числа на экране.',
-    ],
-  ])('tells what will happen (%s)', (_name, task, expected) => {
-    render(view(intro(task)))
-    expect(screen.getByTestId('eeg-intro-text').textContent).toBe(expected)
-    expect(screen.queryByTestId('eeg-timer')).toBeNull()
-    expect(screen.queryByTestId('big-digit')).toBeNull()
-    expect(document.body.textContent).not.toMatch(/мозг|рук|альфа/i)
-  })
-
-  it('starts only by the button, which is focused and answers Enter', () => {
-    render(view(intro(MOVING)))
-    const button = screen.getByRole('button', { name: 'Начать' })
-    expect(document.activeElement).toBe(button)
-    expect(send).not.toHaveBeenCalled()
-    fireEvent.click(button)
+describe('the explanation', () => {
+  it('says what the volunteer will say, without jargon, and starts by the button or Enter', () => {
+    render(view(intro))
+    expect(text()).toContain('«Откройте глаза» и «Закройте глаза»')
+    expect(text()).toContain('смотрит на точку')
+    expect(text()).not.toMatch(/мозг|рук|альфа|круг|счит/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Начать' }))
     expect(send).toHaveBeenCalledWith({ action: 'calibration_begin' })
-    expect(commandForKey(intro(MOVING), 'Enter')).toEqual({ action: 'calibration_begin' })
-    expect(commandForKey(intro(MOVING), 'Escape')).toEqual({ action: 'back' })
-    expect(commandForKey(rest(MOVING), 'Enter')).toBeNull()
+    expect(commandForKey(intro, 'Enter')).toEqual({ action: 'calibration_begin' })
   })
 })
 
-describe('the countdown of a block', () => {
+describe('the blocks', () => {
   it.each([
-    ['rest', prep(MOVING, 1, 2.4), 'Сейчас: отдых · 3'],
-    ['moving task', prep(MOVING, 2, 3), 'Сейчас: следите за точкой · 3'],
-    ['second moving task', prep(MOVING, 4, 1.2), 'Сейчас: следите за точкой · 2'],
-    ['counting task', prep(COUNT, 2, 3, 100), 'Сейчас: считайте от 100 · 3'],
-    ['second counting task', prep(COUNT, 4, 0.2, 92), 'Сейчас: считайте от 92 · 1'],
-    ['rest before the second task', prep(COUNT, 3, 3, 92), 'Сейчас: отдых · 3'],
-  ])('says what comes next (%s)', (_name, state, expected) => {
-    render(view(state))
-    expect(screen.getByTestId('eeg-prep').textContent).toBe(expected)
-    expect(screen.getByTestId('eeg-prep').closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite')
-    expect(screen.queryByTestId('count-start')).toBeNull()
-    expect(screen.queryByTestId('countdown')).toBeNull()
+    [2, 'closed', 'Скажите: закройте глаза'],
+    [3, 'open', 'Скажите: откройте глаза'],
+  ] as const)('before block %i says it big with a countdown', (segment, phase, command) => {
+    render(view(running({ segment, phase, prep_left_s: 2.4 })))
+    expect(screen.getByTestId('eeg-word').textContent).toBe(command)
+    expect(text()).toContain('Запись начнётся через 3')
+    if (phase === 'closed') expect(screen.getByTestId('eeg-prep').textContent).toBe('3')
   })
 
-  it('numbers the block in the step list only', () => {
-    render(view(prep(MOVING, 3, 2)))
-    expect(screen.getByTestId('step-number').textContent).toBe('Шаг 3 из 4')
-    expect(list().contains(screen.getByTestId('step-number'))).toBe(true)
-    expect(text()).not.toMatch(/Шаг/)
+  it('shows a still dot while the eyes are open and names the next command', () => {
+    render(view(running({ segment: 1, phase: 'open' })))
+    expect(screen.getByTestId('calm-dot').getAttribute('style')).toBeNull()
+    expect(screen.getByTestId('eeg-word').textContent).toBe('Глаза открыты')
+    expect(text()).toContain('Дальше скажете: «Закройте глаза»')
   })
 
-  it('waits quietly until the bridge says which block is running', () => {
-    render(view(running(MOVING, { segment: null, phase: null, phase_left_s: null })))
-    expect(text()).toContain('Приготовьтесь')
-    expect(screen.queryByTestId('step-number')).toBeNull()
-  })
-})
-
-describe('rest and task', () => {
-  it.each([MOVING, COUNT])('rests with the dot (%o)', (task) => {
-    render(view(rest(task)))
-    expect(text()).toContain('Отдыхайте и смотрите на точку')
-    expect(text()).toContain('Лицо расслаблено')
-    expect(dot().className).toBe('calm-dot')
+  it('has no dot while the eyes are closed and says when it is the last block', () => {
+    render(view(running({ segment: 4, phase: 'closed' })))
+    expect(screen.queryByTestId('calm-dot')).toBeNull()
+    expect(screen.getByTestId('eeg-word').textContent).toBe('Глаза закрыты')
+    expect(text()).toContain('Это последний блок')
   })
 
-  it.each([
-    [MOVING, 'Следите за точкой глазами', 'Голова неподвижна'],
-    [COUNT, 'Считайте в уме от 100, отнимая по 3', 'Молча, губы не двигаются'],
-  ])('names the task (%o)', (task, word, hint) => {
-    render(view(work(task, { count_start: task === COUNT ? 100 : null })))
-    expect(text()).toContain(word)
-    expect(text()).toContain(hint)
-  })
-
-  it('puts the number to count from into the one line above the dot, only in the counting task', () => {
-    const { rerender } = render(view(work(COUNT, { count_start: 92 })))
-    const number = screen.getByTestId('count-start')
-    expect(number.textContent).toBe('92')
-    expect(number.parentElement?.textContent).toBe('Считайте в уме от 92, отнимая по 3')
-    expect(document.querySelectorAll('.calm-above p')).toHaveLength(1)
-    expect(number.compareDocumentPosition(dot()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    rerender(view(rest(COUNT, { count_start: 92 })))
-    expect(screen.queryByTestId('count-start')).toBeNull()
-    rerender(view(work(MOVING)))
-    expect(screen.queryByTestId('count-start')).toBeNull()
-  })
-
-  it('names the counting task without a number if the bridge gave none', () => {
-    render(view(work(COUNT)))
-    expect(text()).toContain('Считайте в уме, отнимая по 3')
-    expect(screen.queryByTestId('count-start')).toBeNull()
-  })
-
-  it('shows the seconds left in the step list', () => {
-    render(view(work(MOVING, { phase_left_s: 7.2 })))
-    expect(list().contains(screen.getByTestId('countdown'))).toBe(true)
-    expect(screen.getByTestId('countdown').textContent).toBe('8с')
-    expect(centre().querySelector('.phase-count, .segments, .ring, .big-digit')).toBeNull()
-  })
-
-  it.each([
-    ['rest', rest(MOVING, { phase_left_s: 14 }), rest(MOVING, { phase_left_s: 2, progress: 0.4 })],
-    ['moving task', work(MOVING, { phase_left_s: 14 }), work(MOVING, { phase_left_s: 3, progress: 0.9 })],
-    ['counting task', work(COUNT, { phase_left_s: 14, count_start: 100 }), work(COUNT, { phase_left_s: 1, count_start: 100 })],
-  ])('redraws nothing in the centre while the block goes (%s)', async (_name, before, after) => {
-    const { rerender } = render(view(before))
-    const html = centre().innerHTML
-    const mutations: MutationRecord[] = []
-    const observer = new MutationObserver((records) => mutations.push(...records))
-    observer.observe(centre(), { subtree: true, childList: true, attributes: true, characterData: true })
-    rerender(view(after))
-    await Promise.resolve()
-    mutations.push(...observer.takeRecords())
-    observer.disconnect()
-    expect(mutations).toHaveLength(0)
-    expect(centre().innerHTML).toBe(html)
-  })
-})
-
-describe('the dot itself', () => {
-  const frames = (seconds: number) => act(() => void vi.advanceTimersByTime(seconds * 1000))
-  const animate = () => {
-    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] })
-  }
-
-  it('moves in the moving task and returns to the centre for the rest', () => {
-    animate()
-    const { rerender } = render(view(work(MOVING)))
-    expect(dot().style.transform).toBe('')
-    frames(5)
-    const first = dot().style.transform
-    expect(first).toMatch(/^translate\(-?[\d.]+vh, -?[\d.]+vh\)$/)
-    frames(1)
-    expect(dot().style.transform).not.toBe(first)
-    rerender(view(rest(MOVING, { segment: 3 })))
-    expect(dot().style.transform).not.toBe('') // не прыгает: едет в центр
-    frames(1)
-    expect(dot().style.transform).toBe('')
-    frames(4)
-    expect(dot().style.transform).toBe('')
-  })
-
-  it.each([
-    ['rest', rest(MOVING)],
-    ['countdown', prep(MOVING, 2, 2)],
-    ['counting', work(COUNT, { count_start: 100 })],
-  ])('never moves outside the attention task (%s)', (_name, state) => {
-    animate()
-    render(view(state))
-    for (let second = 0; second < 15; second += 0.25) {
-      frames(0.25)
-      expect(dot().className).toBe('calm-dot')
-      expect(dot().style.transform).toBe('')
-    }
-  })
-
-  it('keeps moving when the system asks for less motion: it is the task', () => {
-    animate()
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
-    render(view(work(MOVING)))
-    frames(5)
-    expect(dot().style.transform).not.toBe('')
-    vi.unstubAllGlobals()
+  it('keeps the block number and the seconds left in the step list', () => {
+    render(view(running({ segment: 2, phase: 'closed', phase_left_s: 9 })))
+    expect(within(list()).getByTestId('step-number').textContent).toBe('Блок 2 из 4')
+    expect(within(list()).getByText('До смены')).toBeTruthy()
+    expect(within(list()).getByTestId('countdown').textContent).toContain('9')
+    expect(within(centre()).queryByTestId('countdown')).toBeNull()
   })
 })
 
 describe('after the blocks', () => {
   const failed = (over: Partial<CalibratingState> = {}) =>
     calibrating({
-      ...MOVING,
       current: 'eeg',
-      steps: [step(done), eegStep({ status: 'failed', reason_text: 'нет разницы между покоем и задачей' })],
+      steps: [step(done), eegStep({ status: 'failed', reason_text: 'мало чистого сигнала' })],
       ...over,
     })
 
-  it('shows the reason and repeats all blocks', () => {
+  it('asks to open the eyes, shows the reason and repeats all blocks', () => {
     render(view(failed()))
-    expect(screen.getByRole('alert').textContent).toContain('нет разницы между покоем и задачей')
+    expect(screen.getByRole('alert').textContent).toContain('Скажите: откройте глаза')
+    expect(screen.getByRole('alert').textContent).toContain('мало чистого сигнала')
     expect(screen.queryByRole('button', { name: 'Играть по упрощённой шкале' })).toBeNull()
     fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Повторить' }))
     expect(send).toHaveBeenCalledWith({ action: 'calibration_retry', value: 'eeg' })
@@ -248,17 +114,51 @@ describe('after the blocks', () => {
     expect(send).toHaveBeenCalledWith({ action: 'calibration_simplified' })
   })
 
-  it.each([
-    [MOVING, 'Сосредоточьтесь: линия ЭЭГ растёт'],
-    [COUNT, 'Снова молча считайте: линия ЭЭГ растёт'],
-  ])('checks the signal and redoes the EEG as one step (%o)', (task, tip) => {
-    vi.stubGlobal('EventSource', class {
-      close() {}
-    })
-    render(view(calibrating({ ...task, ready: true, current: null, steps: [step(done), eegStep(done)] })))
-    expect(screen.getByText(tip)).toBeTruthy()
+  it('checks the signal, asks to open the eyes and redoes the EEG as one step', () => {
+    render(view(calibrating({ ready: true, current: null, steps: [step(done), eegStep(done)] })))
+    expect(screen.getByTestId('open-eyes').textContent).toBe('Скажите: откройте глаза')
+    expect(screen.getByText('Закройте глаза: линия ЭЭГ растёт. Откройте: падает')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭЭГ' }))
     expect(send).toHaveBeenCalledWith({ action: 'calibration_retry', value: 'eeg' })
-    vi.unstubAllGlobals()
+  })
+})
+
+describe('NeuroPlayPro while the sensors connect', () => {
+  const connecting = calibrating({
+    stage: 'connecting',
+    current: 'emg',
+    sensors: [{ signal: 'eeg', title: 'ЭЭГ', status: 'connecting', state: 'connecting', battery: null }],
+  })
+
+  it('says what to do and opens the program, stepping aside', () => {
+    const stepAside = vi.fn(async () => {})
+    window.stationShell = { pickFile: async () => null, stepAside }
+    render(view(connecting, { phase: 'manual', can_open: true }))
+    expect(screen.getByTestId('neuroplay').textContent).toContain('включите передачу LSL')
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть NeuroPlayPro' }))
+    expect(stepAside).toHaveBeenCalled()
+    expect(send).toHaveBeenCalledWith({ action: 'neuroplay_open' })
+  })
+
+  it('says it is starting and nothing more', () => {
+    render(view(connecting, { phase: 'starting', can_open: true }))
+    expect(screen.getByTestId('neuroplay').textContent).toContain('Запускаем NeuroPlayPro')
+    expect(screen.getByTestId('neuroplay').textContent).not.toContain('Поток не найден')
+  })
+
+  it('has no button when the program is not installed', () => {
+    render(view(connecting, { phase: 'not_installed', can_open: false }))
+    expect(screen.getByTestId('neuroplay').textContent).toContain('не установлена')
+    expect(screen.queryByRole('button', { name: 'Открыть NeuroPlayPro' })).toBeNull()
+  })
+
+  it('asks to switch the LSL filtering off when the launcher could not', () => {
+    render(view(connecting, { phase: 'connected', can_open: true, filtered: true }))
+    expect(screen.getByTestId('neuroplay').textContent).toContain('выключите фильтрацию данных в LSL')
+  })
+
+  it('works without the shell', () => {
+    openNeuroPlay(send)
+    expect(send).toHaveBeenCalledWith({ action: 'neuroplay_open' })
   })
 })

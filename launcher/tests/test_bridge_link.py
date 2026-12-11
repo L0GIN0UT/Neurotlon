@@ -45,7 +45,6 @@ HELLO = line(
     protocol=1,
     signals=[{"name": "eeg", "state": "connected"}, {"name": "emg", "state": "connected"}],
     features=["burst", "calibration_state"],
-    eeg_method="alpha",
     calibrated=["emg"],
 )
 
@@ -149,7 +148,7 @@ def test_parse_hello_tolerates_old_and_odd_bridges() -> None:
     assert parse_hello({"signals": [{"name": "emg", "state": "emulated"}]}).calibrated == ()
     hello = parse_hello(json.loads(HELLO))
     assert hello.signals == (("eeg", "connected"), ("emg", "connected"))
-    assert (hello.eeg_method, hello.calibrated) == ("alpha", ("emg",))
+    assert hello.calibrated == ("emg",)
     assert parse_hello(
         {"signals": "x", "calibrated": "emg", "features": [1, "burst"]}
     ).features == ("burst",)
@@ -214,7 +213,7 @@ def test_link_goes_live_on_hello_and_reads_state(
     assert view.link == "live" and view.generation == 1
     assert view.states == {"eeg": "connected", "emg": "connected"}
     assert view.calibrated == frozenset({"emg"})
-    assert view.hello is not None and view.hello.eeg_method == "alpha"
+    assert view.hello is not None
 
 
 def test_calibration_messages_track_progress_and_the_calibrated_set(
@@ -338,7 +337,7 @@ def test_names_used_by_the_launcher_exist_in_the_bridge_schema() -> None:
     assert {step.kind for step in plan} <= set(defs["CalibrationStep"]["enum"])
     assert {s for step in plan for s in step.signals} <= set(defs["SignalName"]["enum"])
     assert "calibration_state" in defs["Feature"]["enum"]
-    assert set(defs["Hello"]["properties"]) >= {"calibrated", "features", "eeg_method"}
+    assert set(defs["Hello"]["properties"]) >= {"calibrated", "features"}
     assert {"running", "done", "failed"} == set(defs["Calibration"]["properties"]["status"]["enum"])
     assert set(defs["Calibrate"]["properties"]) >= {"signal", "step"}
 
@@ -376,7 +375,7 @@ def test_link_runs_calibration_against_the_real_bridge(real_bridge: BridgeServer
                     connection.reset()
                 else:
                     assert isinstance(command, Calibrate)
-                    connection.calibrate(command.signal, command.step, command.task)
+                    connection.calibrate(command.signal, command.step)
             time.sleep(0.01)
         assert run.view(connection.view()).ready
         assert connection.view().calibrated == frozenset({"emg", "eeg"})

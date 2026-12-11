@@ -17,4 +17,5 @@ if (/^\d{2,5}$/.test(port) && token) {
 
 contextBridge.exposeInMainWorld('stationShell', {
   pickFile: (kind) => ipcRenderer.invoke('pick-file', kind),
+  stepAside: () => ipcRenderer.invoke('step-aside'),
 })

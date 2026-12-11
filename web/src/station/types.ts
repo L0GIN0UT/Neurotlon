@@ -31,10 +31,12 @@ export interface SetupFormView {
   sensors: string
   /** Старые ядра ещё присылают; веб его не читает и не отправляет. */
   devices?: Record<string, string>
-  /** Задача калибровки ЭЭГ в дартсе: `attention` или `count`. */
-  eeg_task: string
-  /** Дартс, задача на внимание: `calm`, `fast` или `very_fast`; у старого ядра нет. */
-  dot_speed?: string
+  /** Дартс: сколько секунд круг прицела держит размер после открытия глаз. */
+  circle_hold_s: number
+  /** Дартс: за сколько секунд круг расходится. */
+  circle_expand_s: number
+  /** Дартс: путь к NeuroPlayPro.exe. */
+  neuroplay_path: string
   /** Футбол: запасной режим с одним датчиком; назначается только здесь, на стенде. */
   single_sensor: boolean
   /** Отладка: мост пишет сигналы датчиков на диск; по умолчанию выключено. */
@@ -43,14 +45,14 @@ export interface SetupFormView {
   reach_force: number
 }
 
-export type ElectrodeName = 'O1' | 'O2' | 'T3' | 'T4'
+export type ElectrodeName = 'Fp1' | 'Fp2' | 'T3' | 'T4' | 'O1' | 'O2'
 export type ElectrodeQuality = 'good' | 'unstable' | 'bad' | 'none'
 
 /** Посадка одного электрода повязки (оценивает мост); `reason` у `unstable` и `bad`. */
 export interface ElectrodeView {
   name: ElectrodeName
   quality: ElectrodeQuality
-  reason?: 'flat' | 'rail' | 'offset' | 'mains' | 'noise'
+  reason?: 'flat' | 'mains' | 'noise'
 }
 
 export type SensorLinkState = 'connecting' | 'connected' | 'failed' | 'lost'
@@ -59,7 +61,11 @@ export type SensorLinkState = 'connecting' | 'connected' | 'failed' | 'lost'
 export interface SensorEntry {
   id: string
   name: string
-  kind: 'brainbit' | 'callibri'
+  kind: 'lsl' | 'callibri'
+  /** Только поток LSL: компьютер, число каналов и частота. */
+  host?: string
+  channels?: number
+  rate_hz?: number
   serial: string | null
   address: string
   rssi: number | null
@@ -102,7 +108,7 @@ export type SetupFields = Omit<SetupFormView, 'devices'> & {
 /** `skipped`: задачу ЭЭГ пропустили с разрешения волонтёра. */
 export type CalibrationStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 /** `tense`/`relax` у идущего шага ЭМГ; `countdown`/`waiting` ядро ставит до старта: читать только при `running`. */
-export type CalibrationPhase = 'tense' | 'relax' | 'rest' | 'task' | 'countdown' | 'waiting' | 'intro'
+export type CalibrationPhase = 'tense' | 'relax' | 'open' | 'closed' | 'countdown' | 'waiting' | 'intro'
 
 export interface SensorView {
   signal: string
@@ -127,10 +133,7 @@ export interface CalibrationPartView {
   reason_text: string | null
 }
 
-export type CalibrationStage = 'connecting' | 'intro' | 'pause' | 'countdown' | 'running' | 'review'
-
-/** Что сказать между кругами калибровки ЭЭГ. */
-export type RoundPause = 'verify' | 'faster' | 'again' | 'disturbed'
+export type CalibrationStage = 'connecting' | 'intro' | 'countdown' | 'running' | 'review'
 
 export interface CalibrationStepView {
   /** `emg` | `eeg`; старое ядро присылает `muscle` | `brain` (понимаются как алиасы). */
@@ -144,19 +147,6 @@ export interface CalibrationStepView {
   step: 'cycle' | 'blocks'
   /** ЭЭГ: сколько секунд отсчёта моста перед блоком; вне отсчёта null. */
   prep_left_s?: number | null
-  /** Счёт в уме: число, от которого считают в этой половине шага. */
-  count_start?: number | null
-  /** ЭЭГ: номер идущего или следующего круга и сколько их всего. */
-  round?: number | null
-  rounds_total?: number | null
-  /** ЭЭГ: пауза между кругами; вне паузы null. */
-  pause?: RoundPause | null
-  /** Пауза `disturbed`: причина моста. */
-  pause_reason?: string | null
-  /** ЭЭГ: предел скорости точки этого круга, высот окна в секунду. */
-  dot_speed?: number | null
-  /** ЭЭГ: круги кончились без подтверждения. */
-  exhausted?: boolean
   signals: string[]
   status: CalibrationStatus
   progress: number
@@ -187,10 +177,6 @@ export type StateView =
       sensors: SensorView[]
       /** Посадка электродов ЭЭГ вживую; null или нет поля: мост не оценивает. */
       electrodes?: ElectrodeView[] | null
-      /** Настройка стенда: задача ЭЭГ, `attention` или `count`. */
-      eeg_task?: string
-      /** Настройка стенда: скорость точки; у старого ядра нет. */
-      dot_speed?: string
       /** Настройка стенда: порог долёта; у старого ядра нет. */
       reach_force?: number
       steps: CalibrationStepView[]
@@ -237,6 +223,8 @@ export type StateView =
       roles_hint?: string | null
       /** Живой поиск датчиков; у старого ядра поля нет. */
       sensors?: SensorsView
+      /** NeuroPlayPro на стенде дартса; `null`: программа не нужна. */
+      neuroplay?: NeuroPlayView | null
       scan: {
         seconds: number
         phase: 'idle' | 'scanning' | 'done'
@@ -253,7 +241,16 @@ export interface StatusView {
   warnings?: string[]
 }
 
+export interface NeuroPlayView {
+  phase: string
+  can_open: boolean
+  /** Выключить фильтрацию данных в LSL лаунчеру не удалось. */
+  filtered?: boolean
+}
+
 export interface Snapshot {
+  /** Рабочий режим стенда дартса; `null`: программа повязки не нужна. */
+  neuroplay?: NeuroPlayView | null
   camera?: string | null
   sensors?: { mode: string; ok: boolean; error: string | null } | null
   discipline: string
@@ -263,6 +260,7 @@ export interface Snapshot {
 }
 
 export type Command =
+  | { action: 'neuroplay_open' }
   | { action: 'type_char' | 'enter_code' | 'calibration_retry'; value: string }
   | { action: 'setup_check' | 'setup_save' | 'setup_form'; value: SetupFields }
   | { action: 'sensors_scan_start' | 'sensors_scan_stop'; value?: undefined }
