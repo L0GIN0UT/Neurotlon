@@ -107,7 +107,8 @@ class WindowsProgram:
         user32 = ctypes.windll.user32
         found: list[int] = []
 
-        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        callback = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
         def visit(handle: int, _: int) -> bool:
             title = ctypes.create_unicode_buffer(128)
             user32.GetWindowTextW(ctypes.c_void_p(handle), title, len(title))
@@ -116,7 +117,7 @@ class WindowsProgram:
                 return False
             return True
 
-        user32.EnumWindows(visit, None)
+        user32.EnumWindows(callback(visit), None)
         if found:
             user32.ShowWindow(ctypes.c_void_p(found[0]), 9)  # SW_RESTORE
             user32.SetForegroundWindow(ctypes.c_void_p(found[0]))
