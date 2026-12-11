@@ -19,7 +19,7 @@ import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Literal, cast
+from typing import Literal
 
 from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, FEATURE_EYES_CLOSED, PREP_S
 

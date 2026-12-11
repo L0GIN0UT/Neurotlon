@@ -10,7 +10,7 @@ from typing import Any
 
 SINGLE_SENSOR_RULE = "single_sensor"
 REACH_FORCE_RULE = "reach_force"
-# дартс: сколько круг держит размер после открытия глаз и за сколько расширяется (shared/game-launch)
+# дартс: круг прицела после открытия глаз (shared/game-launch)
 CIRCLE_HOLD_RULE = "circle_hold_s"
 CIRCLE_EXPAND_RULE = "circle_expand_s"
 DEFAULT_CIRCLE_HOLD_S, MIN_CIRCLE_HOLD_S, MAX_CIRCLE_HOLD_S = 1.0, 0.0, 5.0

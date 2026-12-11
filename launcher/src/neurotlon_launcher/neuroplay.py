@@ -72,7 +72,7 @@ class WindowsProgram:
     def running(self) -> bool:
         if sys.platform != "win32":
             return False
-        tasklist = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tasklist.exe"
+        tasklist = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "tasklist.exe"
         try:
             done = subprocess.run(
                 [str(tasklist), "/FI", f"IMAGENAME eq {IMAGE_NAME}", "/NH", "/FO", "CSV"],

@@ -199,7 +199,12 @@ def test_link_follows_the_blocks_scales(
 def test_the_command_carries_only_the_signal_and_the_step() -> None:
     link = SocketBridgeLink("127.0.0.1", 1)
     sent: list[dict[str, Any]] = []
-    link._send = lambda message: sent.append(message) or True  # type: ignore[method-assign]
+
+    def send(message: dict[str, Any]) -> bool:
+        sent.append(message)
+        return True
+
+    link._send = send  # type: ignore[method-assign]
     try:
         assert link.calibrate("eeg", "blocks")
         assert sent == [{"type": "calibrate", "signal": "eeg", "step": "blocks"}]

@@ -11,7 +11,6 @@ from neurotlon_launcher.calibration import (
 from neurotlon_launcher.snapshot import _sensor_view
 from neurotlon_launcher.testing import FakeLink
 
-
 STEP = PlanStep("eeg", "blocks", ("eeg",), 72.0)
 
 

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
 
-
 from . import texts
 from .api import (
     ApiProblem,
@@ -43,9 +42,9 @@ from .calibration import (
 from .calibration import Reset as ResetCommand
 from .codes import normalize_code
 from .disciplines import (
-    DEFAULT_DURATION_S,
     DEFAULT_CIRCLE_EXPAND_S,
     DEFAULT_CIRCLE_HOLD_S,
+    DEFAULT_DURATION_S,
     DEFAULT_REACH_FORCE,
     launch_rules,
     session_duration,

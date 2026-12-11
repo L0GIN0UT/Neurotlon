@@ -24,8 +24,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .codes import normalize_code
-from .neuroplay import NEUROPLAY_OPEN, NeuroPlayControl
 from .machine import StationMachine
+from .neuroplay import NEUROPLAY_OPEN, NeuroPlayControl
 from .photo_cache import PhotoCache
 from .sensors import BridgeStatus
 from .signal_stream import SignalCursor, next_frame

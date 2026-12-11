@@ -14,9 +14,9 @@ import pytest
 from neurotlon_contracts.sensor_devices import DeviceRef
 from neurotlon_launcher import setup, setup_station, texts
 from neurotlon_launcher.api import DisciplineConfig, Offline, Unauthorized
+from neurotlon_launcher.neuroplay import DEFAULT_EXE
 from neurotlon_launcher.sensor_session import SCAN_AUTO_STOP_S, SensorSession
 from neurotlon_launcher.sensors import SCAN_JSON_MARK, SensorService
-from neurotlon_launcher.neuroplay import DEFAULT_EXE
 from neurotlon_launcher.setup import SENSORS_DUPLICATE, SetupService
 from neurotlon_launcher.setup_station import SetupStation
 from neurotlon_launcher.testing_discovery import (

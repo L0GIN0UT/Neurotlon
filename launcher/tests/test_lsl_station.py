@@ -133,7 +133,10 @@ def test_station_snapshot_carries_neuroplay_and_the_open_command(tmp_path: Path)
     rig = MachineRig("darts")
     program = FakeProgram(running=True)
     control = NeuroPlayControl(tmp_path / "NeuroPlayPro.exe", FakeApi(), program)
-    status = lambda: StationStatus(0, 0, True, ())  # noqa: E731
+
+    def status() -> StationStatus:
+        return StationStatus(0, 0, True, ())
+
     station = Station(rig.machine, status, neuroplay=control)
     assert station.command("neuroplay_open", None) and program.raised == 1
     assert snapshot(rig.machine, status(), neuroplay=control.view())["neuroplay"]["phase"]
