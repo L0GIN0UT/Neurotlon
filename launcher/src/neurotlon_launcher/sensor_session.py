@@ -260,7 +260,9 @@ class SensorSession:
         return True
 
     def tick(self) -> None:
-        """Остановить поиск, если на экране давно не нажимали."""
+        """Взять поток ЭЭГ, если роли узнались позже списка; остановить поиск, если на экране
+        давно не нажимали."""
+        self._take_stream()
         with self._lock:
             expired = (
                 self._phase == "scanning"
@@ -269,6 +271,18 @@ class SensorSession:
             )
         if expired:
             self.scan_stop()
+
+    def _take_stream(self) -> None:
+        with self._lock:
+            before = self.version
+            self._pick_stream()
+            if self.version == before:
+                return
+            connects = self._reconnect_plan()
+            client = self._client
+        for address, kind in connects:
+            if client is not None:
+                self._connect(client, address, kind)
 
     def close(self) -> None:
         """Отпустить датчики и закрыть процесс поиска насовсем (при сохранении и выходе)."""

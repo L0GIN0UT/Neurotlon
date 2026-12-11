@@ -106,7 +106,7 @@ export const SETUP = {
   sensorsEmulate: 'Эмуляция (без датчиков)',
   sensorsExternal: 'Мост запущен отдельно',
   sensorsModeHint: {
-    hardware: 'BrainBit и Callibri по Bluetooth: на этом ПК Bluetooth должен быть включён, датчики включены.',
+    hardware: 'Callibri по Bluetooth, ЭЭГ потоком LSL из NeuroPlayPro: включите Bluetooth и датчики.',
     emulate: 'Сигналы подаются сами, игра проходит всё по сценарию. Для проверки установки и игр без датчиков.',
     '': 'Для разработчика: мост датчиков запускается вручную.',
   } as Record<string, string>,

@@ -141,3 +141,15 @@ def test_station_snapshot_carries_neuroplay_and_the_open_command(tmp_path: Path)
     assert station.command("neuroplay_open", None) and program.raised == 1
     assert snapshot(rig.machine, status(), neuroplay=control.view())["neuroplay"]["phase"]
     assert not Station(rig.machine, status).command("neuroplay_open", None)
+
+
+def test_a_stream_seen_before_the_station_roles_are_known_is_picked_on_the_next_tick() -> None:
+    spawner = Spawner()
+    made = SensorSession(spawner, Clock(), hostname=OWN)
+    made.scan_start()
+    feed(made, spawner, stream())
+    assert made.all_assigned() == {}
+    made.show_roles(("eeg", "emg"))
+    made.tick()  # новых сообщений моста может долго не быть
+    assert made.assigned()["eeg"].address == STREAM
+    wait_until(lambda: bool(spawner.last.sent("connect")))
