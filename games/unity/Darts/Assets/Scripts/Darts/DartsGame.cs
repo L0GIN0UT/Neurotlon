@@ -120,8 +120,8 @@ namespace Neurotlon.Games.Darts
         {
             return new[]
             {
-                "Закройте глаза и дождитесь команды",
-                "Откройте глаза и бросьте, пока круг узкий. " + (Bridge.BurstSupported
+                "Закройте глаза и откройте, когда почувствуете, что пора",
+                "Закройте глаза, откройте по ощущению и бросьте, пока круг узкий. " + (Bridge.BurstSupported
                     ? NeurotlonTexts.TenseSharply
                     : NeurotlonTexts.TenseSharply + " выше линии, затем расслабьте"),
                 "Теперь резко и сильно: слабый бросок не долетает до мишени",
