@@ -1,9 +1,9 @@
 """Качество потока датчика: потери пакетов по их номерам и по часам, доля доставки, плоский сигнал.
 
-Чистый код: без SDK и потоков; часы передаёт вызывающий. Номер пакета растёт на единицу и
-начинается с нуля после круга, длина которого зависит от датчика (`PACKET_MODULUS`). Callibri шлёт
-пакеты по 9 отсчётов, BrainBit (`EegLink`) по 2; потери BrainBit видны и по номерам, и по тому,
-сколько отсчётов пришло за время: частота прихода считается по часам, а не по числу отсчётов.
+Чистый код: без SDK и потоков; часы передаёт вызывающий. Номер пакета Callibri растёт на единицу и
+начинается с нуля после круга (`PACKET_MODULUS`), пакеты по 9 отсчётов. Поток ЭЭГ по LSL
+(`EegLink`) номеров не шлёт: потери видны по меткам времени и по тому, сколько отсчётов пришло за
+время по часам.
 """
 
 from __future__ import annotations
@@ -393,55 +393,46 @@ class RateMeter:
         return min(1.0, self._count / (fs * span))
 
 
-DUPLICATE_LIMIT = 20  # столько повторных номеров подряд: номерам не верим, только часам
+STAMP_GAP_S = 0.1
+"""Метки времени соседних отсчётов LSL расходятся больше чем на столько: это потеря."""
 
 
 class EegLink:
-    """Связь BrainBit: разбирает пачки (n, 4) по номерам отсчётов и по часам.
+    """Связь с потоком ЭЭГ (LSL): разбирает пачки (n, каналы) по меткам времени и по часам.
 
-    Ход отсчётов привязан к часам: пачка, перед которой не хватает отсчётов больше чем на
-    `time_gap_s`, получает перед собой `Gap`; так же `catch_up` во время тишины. Обработка
-    видит разрыв как пустые отсчёты, и шаги по расписанию идут по реальному времени, а не
-    растягиваются при потерях. Доля доставки - по номерам пакетов и по часам, берётся худшая.
+    Разрыв между метками отправителя получает перед собой `Gap`. Ход отсчётов ещё и привязан к
+    часам моста: пачка, перед которой не хватает отсчётов больше чем на `time_gap_s`, тоже
+    получает `Gap`; так же `catch_up` во время тишины. Обработка видит разрыв как пустые отсчёты,
+    и шаги по расписанию идут по реальному времени. Доля доставки - по меткам, без них по
+    часам.
     """
 
     def __init__(self, cfg: LinkConfig, clock: Clock, fs: float) -> None:
         self.cfg = cfg
         self.fs = float(fs)
         self._clock = clock
-        self.tracker = PacketTracker(PACKET_MODULUS["brainbit"])
-        self.monitor = LinkMonitor(cfg, clock)
+        self.monitor = LinkMonitor(cfg, clock)  # «пакеты» здесь - отсчёты
         self.rate = RateMeter(cfg, clock)
-        self.numbered = True  # номерам можно верить
         self.level: LinkQuality = "ok"
-        self.filled = 0  # отсчётов вставлено вместо потерянных (интерполяция и разрывы)
-        self._duplicates = 0
-        self._t0: float | None = None  # момент отсчёта номер 0 потока
-        self._have = 0  # отсчётов потока, считая вставленные
-        self._caught = 0  # вставлено в тишине: потеря по номерам после неё уже учтена
-        self._last: Floats | None = None
+        self.filled = 0  # отсчётов вставлено вместо пропавших
+        self.reset()
 
     def reset(self) -> None:
         """Переподключение или перезапуск потока: всё считается заново."""
-        self.tracker.reset()
         self.monitor.reset()
         self.rate.reset()
         self.level = "ok"
-        self._t0 = None
-        self._have = 0
-        self._caught = 0
-        self._last = None
+        self._stamp: float | None = None  # метка последнего отсчёта
+        self._t0: float | None = None  # момент отсчёта номер 0 потока
+        self._have = 0  # отсчётов потока, считая вставленные
+        self._caught = 0  # вставлено в тишине: потеря по меткам после неё уже учтена
 
-    def ingest(self, volts: Floats, marks: PacketMarks | None, t: float) -> list[Piece]:
-        """Пачка (n, 4), пришедшая в момент `t` (последний отсчёт)."""
-        if volts.ndim != 2 or len(volts) == 0:
+    def ingest(self, data: Floats, stamps: Floats | None, t: float) -> list[Piece]:
+        """Пачка (n, каналы), пришедшая в момент `t` (последний отсчёт)."""
+        if data.ndim != 2 or len(data) == 0:
             return []
-        self.rate.add(len(volts))
-        usable = self.numbered and marks is not None and sum(c for _, c in marks) == len(volts)
-        pieces: list[Piece] = (
-            self._by_numbers(volts, marks, t) if usable and marks else [Samples(volts)]
-        )
-        pieces = self._minus_caught(pieces)
+        self.rate.add(len(data))
+        pieces = self._minus_caught(self._by_stamps(data, stamps))
         span = sum(p.data.shape[0] if isinstance(p, Samples) else p.samples for p in pieces)
         if self._t0 is None:
             self._t0 = t - span / self.fs
@@ -451,7 +442,6 @@ class EegLink:
             pieces.insert(0, Gap(gap))
             self.filled += gap
             span += gap
-            self._last = None
         self._have += span
         if missing < -self.cfg.ahead_s * self.fs or missing > self.cfg.max_gap_s * self.fs:
             self._t0 = t - self._have / self.fs
@@ -471,13 +461,12 @@ class EegLink:
         self._have += gap
         self.filled += gap
         self._caught += gap
-        self._last = None
         if missing > gap:
             self._t0 = now - self._have / self.fs
         return gap
 
     def _minus_caught(self, pieces: list[Piece]) -> list[Piece]:
-        """Разрыв по номерам после тишины: часть, уже вставленная `catch_up`, не повторяется."""
+        """Разрыв по меткам после тишины: часть, уже вставленная `catch_up`, не повторяется."""
         caught, self._caught = self._caught, 0
         out: list[Piece] = []
         for piece in pieces:
@@ -491,48 +480,36 @@ class EegLink:
             out.append(piece)
         return out
 
-    def _by_numbers(self, volts: Floats, marks: PacketMarks, t: float) -> list[Piece]:
+    def _by_stamps(self, data: Floats, stamps: Floats | None) -> list[Piece]:
+        if stamps is None or len(stamps) != len(data):
+            self._stamp = None
+            return [Samples(data)]
+        previous = stamps[0] if self._stamp is None else self._stamp
+        steps = np.diff(stamps, prepend=previous)
+        self._stamp = float(stamps[-1])
+        threshold = max(STAMP_GAP_S, 1.5 / self.fs)
         pieces: list[Piece] = []
-        run: list[Floats] = []
-        received = lost = start = 0
-        for number, count in marks:
-            chunk = volts[start : start + count]
-            start += count
-            if count <= 0:
-                continue
-            found = self.tracker.push(number, t, count / self.fs)
-            if found.kind == "duplicate":
-                self._duplicates += 1
-                if self._duplicates >= DUPLICATE_LIMIT:
-                    self.numbered = False  # номер не растёт: SDK его не заполняет
-                run.append(chunk)  # отсчёт настоящий, только номер повторился
-                continue
-            self._duplicates = 0
-            if found.lost:
-                hole = found.lost * count
-                if found.lost <= self.cfg.max_fill_packets and self._last is not None:
-                    line = np.linspace(self._last, chunk[0], hole + 2)[1:-1]
-                    run.append(np.asarray(line, dtype=float))
-                else:
-                    _flush(pieces, run)
-                    pieces.append(Gap(hole))
-                self.filled += hole
-            run.append(chunk)
-            self._last = np.asarray(chunk[-1], dtype=float)
-            received += 1
-            lost += found.lost
-        _flush(pieces, run)
-        if received:
-            self.monitor.add(received, lost)
+        start = lost = 0
+        for index in np.flatnonzero(steps > threshold):
+            hole = min(
+                round(float(steps[index]) * self.fs) - 1, round(self.cfg.max_gap_s * self.fs)
+            )
+            if index > start:
+                pieces.append(Samples(data[start:index]))
+            pieces.append(Gap(hole))
+            lost += hole
+            self.filled += hole
+            start = int(index)
+        pieces.append(Samples(data[start:]))
+        self.monitor.add(len(data), lost)
         return pieces
 
     def delivery(self) -> float | None:
-        """Доля по номерам пакетов; без номеров - по часам. None - пока неизвестна.
+        """Доля по меткам времени; без меток - по часам. None - пока неизвестна.
 
-        Тишину (датчик не шлёт ничего) номера не видят: её видит самовосстановление по
-        `silent_for`, а в расписании она становится разрывом. По часам при номерах доля не
-        судится: короткая пауза потока не должна обрывать калибровку."""
-        share = self.monitor.share if self.numbered else None
+        Тишину (поток не шлёт ничего) метки видят только после возвращения: пока она идёт, её
+        видит самовосстановление по `silent_for`, а в расписании она становится разрывом."""
+        share = self.monitor.share if self._stamp is not None else None
         return share if share is not None else self.rate.share(self.fs)
 
     def _update_level(self) -> None:

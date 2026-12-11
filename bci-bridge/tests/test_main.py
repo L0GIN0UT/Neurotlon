@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from neurotlon_bridge import hardware_source
-from neurotlon_bridge.__main__ import build_parser, main
+from neurotlon_bridge.__main__ import main
 from neurotlon_bridge.devices.base import (
     BluetoothUnavailableError,
     DeviceBackend,
@@ -59,12 +59,12 @@ def test_unknown_profile_rejected() -> None:
 
 
 def test_scan_lists_devices(capsys: pytest.CaptureFixture[str]) -> None:
-    backend = FakeBackend([FakeRawSensor("brainbit", "BB-777"), FakeRawSensor("callibri", "CA-1")])
+    backend = FakeBackend([FakeRawSensor("lsl", "BB-777"), FakeRawSensor("callibri", "CA-1")])
     assert main(["--scan"], backend_factory=factory_for(backend)) == 0
     out = capsys.readouterr().out
     assert "BB-777" in out
     assert "CA-1" in out
-    assert "BrainBit" in out
+    assert "ЭЭГ (LSL)" in out
     assert "Callibri" in out
     assert backend.closed
 
@@ -109,7 +109,7 @@ def test_hardware_without_bluetooth_exits_3(
 
 
 def test_scan_json_is_machine_readable(capsys: pytest.CaptureFixture[str]) -> None:
-    backend = FakeBackend([FakeRawSensor("brainbit", "BB-777"), FakeRawSensor("callibri", "CA-1")])
+    backend = FakeBackend([FakeRawSensor("lsl", "BB-777"), FakeRawSensor("callibri", "CA-1")])
     assert main(["--scan", "--json"], backend_factory=factory_for(backend)) == 0
     from neurotlon_bridge.__main__ import SCAN_JSON_MARK
 
@@ -117,7 +117,7 @@ def test_scan_json_is_machine_readable(capsys: pytest.CaptureFixture[str]) -> No
     line = next(line for line in out.splitlines() if line.startswith(SCAN_JSON_MARK))
     data = json.loads(line[len(SCAN_JSON_MARK) :])
     assert {item["serial"] for item in data} == {"BB-777", "CA-1"}
-    assert {item["kind"] for item in data} == {"brainbit", "callibri"}
+    assert {item["kind"] for item in data} == {"lsl", "callibri"}
     assert all(set(item) == {"kind", "name", "serial", "address"} for item in data)
 
 
@@ -141,53 +141,6 @@ def recording_server(monkeypatch: pytest.MonkeyPatch) -> list[_RecordingServer]:
     return _RecordingServer.instances
 
 
-def test_eeg_method_defaults_to_alpha_and_rejects_unknown() -> None:
-    assert build_parser().parse_args([]).eeg_method == "alpha"
-    assert build_parser().parse_args(["--eeg-method", "emotions"]).eeg_method == "emotions"
-    with pytest.raises(SystemExit):
-        main(["--emulate", "--eeg-method", "fft"])
-
-
-@pytest.mark.parametrize("method", ["alpha", "emotions"])
-def test_emulator_announces_eeg_method(
-    recording_server: list[_RecordingServer], method: str
-) -> None:
-    assert main(["--emulate", "--headless", "--eeg-method", method]) == 0
-    assert recording_server[0].kwargs["eeg_method"] == method
-
-
-def test_emulator_default_method_is_alpha(recording_server: list[_RecordingServer]) -> None:
-    assert main(["--emulate", "--headless"]) == 0
-    assert recording_server[0].kwargs["eeg_method"] == "alpha"
-
-
-@pytest.mark.parametrize("method", ["alpha", "emotions"])
-def test_hardware_passes_method_to_source_and_server(
-    recording_server: list[_RecordingServer],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    method: str,
-) -> None:
-    seen: list[object] = []
-    real = hardware_source.HardwareSource
-
-    class Recording(real):  # type: ignore[valid-type, misc]
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            seen.append(kwargs.get("eeg_method"))
-            super().__init__(*args, **kwargs)
-
-    monkeypatch.setattr(hardware_source, "HardwareSource", Recording)
-    config = write_config(tmp_path, '[devices]\neeg = "BB1"\nemg = "C1"\n')
-    backend = FakeBackend([FakeRawSensor("brainbit", "BB1"), FakeRawSensor("callibri", "C1")])
-    code = main(
-        ["--headless", "--config", str(config), "--eeg-method", method],
-        backend_factory=factory_for(backend),
-    )
-    assert code == 0
-    assert seen == [method]
-    assert recording_server[0].kwargs["eeg_method"] == method
-
-
 def test_hardware_bridge_releases_the_sensors_when_its_stdin_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -201,7 +154,7 @@ def test_hardware_bridge_releases_the_sensors_when_its_stdin_ends(
 
     monkeypatch.setattr(hardware_source, "HardwareSource", Recording)
     config = write_config(tmp_path, '[devices]\neeg = "BB1"\nemg = "C1"\n')
-    backend = FakeBackend([FakeRawSensor("brainbit", "BB1"), FakeRawSensor("callibri", "C1")])
+    backend = FakeBackend([FakeRawSensor("lsl", "BB1"), FakeRawSensor("callibri", "C1")])
     code = main(
         ["--headless", "--port", "0", "--config", str(config), "--stop-on-stdin-eof"],
         backend_factory=factory_for(backend),

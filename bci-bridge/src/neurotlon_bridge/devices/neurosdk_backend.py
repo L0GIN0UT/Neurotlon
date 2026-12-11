@@ -1,4 +1,4 @@
-"""Настоящий NeuroSDK (pyneurosdk2 1.0.15). Импортируется только лениво, из `NeuroSdkBackend`.
+"""Callibri через настоящий NeuroSDK (pyneurosdk2 1.0.15), импортируется лениво.
 
 Не проверялся без железа: обход особенностей SDK взят из neuro-biathlon.
 - Callibri: первым выставляется тип сигнала EMG (он может сбросить остальное), затем частота
@@ -35,7 +35,6 @@ from .base import (
 log = logging.getLogger(__name__)
 
 CALLIBRI_HZ = 1000
-BRAINBIT_HZ = 250
 DEFAULT_SCAN_S = 10.0
 POLL_S = 0.5
 
@@ -76,7 +75,6 @@ class NeuroSdkBackend:
             from neurosdk.cmn_types import SensorFamily
 
             self._families = {
-                SensorFamily.LEBrainBit: "brainbit",
                 SensorFamily.LECallibri: "callibri",
                 SensorFamily.LEKolibri: "callibri",
             }
@@ -149,7 +147,12 @@ class NeuroSdkBackend:
 
     # --- DeviceBackend: рабочий режим ---
     def open_sensor(
-        self, serial: str, kind: DeviceKind, handlers: SensorHandlers, address: str = ""
+        self,
+        serial: str,
+        kind: DeviceKind,
+        handlers: SensorHandlers,
+        address: str = "",
+        name: str = "",
     ) -> RawSensor:
         self._refuse_when_closing()
         wanted = serial.strip().lower()
@@ -176,6 +179,9 @@ class NeuroSdkBackend:
                 else f"{kind} с адресом {address} не найден"
             )
         return sensor
+
+    def take_errors(self) -> list[str]:
+        return []
 
     def begin_close(self) -> None:
         self._closing.set()
@@ -331,21 +337,6 @@ def _rssi(sdk_info: Any) -> int | None:
     return value if -127 <= value < 0 else None
 
 
-def _brainbit_marks(packets: Sequence[Any]) -> list[tuple[int, int]] | None:
-    """BrainBit: `PackNum` у каждого отсчёта; соседние с одним номером - один пакет."""
-    marks: list[tuple[int, int]] = []
-    try:
-        for p in packets:
-            number = int(p.PackNum)
-            if marks and marks[-1][0] == number:
-                marks[-1] = (number, marks[-1][1] + 1)
-            else:
-                marks.append((number, 1))
-    except (AttributeError, TypeError, ValueError):
-        return None  # без номеров потери видны только по часам
-    return marks
-
-
 def _release(sdk_sensor: Any) -> None:
     for attr in (
         "signalDataReceived",
@@ -377,20 +368,23 @@ class _SdkRawSensor:
         self._sensor = sensor
         self._handlers = handlers
         self.notes: list[str] = []
-        self._hz = BRAINBIT_HZ
+        self._hz = CALLIBRI_HZ
         sensor.sensorStateChanged = self._on_state
         try:
             self.battery_value: int | None = int(sensor.batt_power)
             sensor.batteryChanged = self._on_battery
         except Exception:
             self.battery_value = None
-        if kind == "callibri":
-            self._configure_callibri()
-            sensor.electrodeStateChanged = self._on_electrode
+        self._configure_callibri()
+        sensor.electrodeStateChanged = self._on_electrode
 
     @property
     def sampling_hz(self) -> int:
         return self._hz
+
+    @property
+    def channel_labels(self) -> tuple[str, ...]:
+        return ()
 
     def _configure_callibri(self) -> None:
         from neurosdk.cmn_types import (
@@ -458,11 +452,6 @@ class _SdkRawSensor:
     # --- колбэки SDK ---
     def _on_signal(self, _sensor: Any, packets: Sequence[Any]) -> None:
         with contextlib.suppress(Exception):
-            rows: list[tuple[float, ...]]
-            if self._kind == "brainbit":
-                rows = [(float(p.O1), float(p.O2), float(p.T3), float(p.T4)) for p in packets]
-                self._handlers.on_samples(rows, _brainbit_marks(packets))
-                return
             rows = [(float(v),) for p in packets for v in p.Samples]
             marks: list[tuple[int, int]] | None
             try:

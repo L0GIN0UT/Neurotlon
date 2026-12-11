@@ -1,4 +1,4 @@
-"""Клиент моста: features, eeg_method, очередь burst, поля хода калибровки."""
+"""Клиент моста: features, очередь burst, поля хода калибровки."""
 
 import socket
 import threading
@@ -81,17 +81,13 @@ def client(server: OneShotServer) -> Iterator[BridgeClient]:
 HELLO = protocol.Hello(
     (("eeg", "connected"), ("emg", "emulated")),
     features=("burst", "emg_cycle"),
-    eeg_method="alpha",
 )
 
 
-def test_features_and_eeg_method_come_from_hello(
-    server: OneShotServer, client: BridgeClient
-) -> None:
+def test_features_come_from_hello(server: OneShotServer, client: BridgeClient) -> None:
     assert not client.features
-    assert client.eeg_method is None
     server.send(HELLO)
-    assert wait_for(lambda: client.eeg_method == "alpha")
+    assert wait_for(lambda: client.features != ())
     assert client.features == ("burst", "emg_cycle")
 
 
@@ -101,7 +97,6 @@ def test_old_bridge_hello_leaves_features_empty(
     server.send(protocol.Hello((("emg", "emulated"),)))
     assert wait_for(lambda: client.sensor_state("emg") == "emulated")
     assert client.features == ()
-    assert client.eeg_method is None
 
 
 def test_bursts_are_accumulated_in_order_and_drained(
@@ -162,22 +157,21 @@ def test_new_connection_does_not_see_old_bursts(server: OneShotServer) -> None:
         server.drop()
         assert wait_for(lambda: not c.connected)
         assert c.features == ()
-        assert c.eeg_method is None
         assert c.bursts() == []
     finally:
         c.close()
 
 
-def test_calibrate_sends_segments_and_duration(server: OneShotServer, client: BridgeClient) -> None:
+def test_calibrate_sends_segments(server: OneShotServer, client: BridgeClient) -> None:
     server.send(HELLO)
     assert wait_for(lambda: client.connected)
     segments = (Segment("tense", 4), Segment("relax", 3))
     assert client.calibrate("emg", "cycle", segments=segments)
-    assert client.calibrate("eeg", "baseline", duration_s=15)
+    assert client.calibrate("eeg", "blocks")
     assert wait_for(lambda: server.received.count(b"\n") >= 2)
     first, second = (protocol.decode(line) for line in server.received.splitlines())
     assert first == protocol.Calibrate("emg", "cycle", segments=segments)
-    assert second == protocol.Calibrate("eeg", "baseline", duration_s=15)
+    assert second == protocol.Calibrate("eeg", "blocks")
 
 
 def test_client_queues_strikes_separately_from_bursts() -> None:

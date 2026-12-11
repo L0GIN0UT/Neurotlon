@@ -1,4 +1,4 @@
-"""Сервер: параметры шага калибровки (`segments`, `duration_s`) и ответ на недопустимые значения."""
+"""Сервер: параметры шага калибровки (`segments`, шаг `blocks`) и ответ на недопустимые значения."""
 
 import asyncio
 import json
@@ -19,17 +19,16 @@ RELAX = {"phase": "relax", "s": 3}
 class Recording(EmulatedSource):
     def __init__(self, profile: str = "darts", speed: float = 1.0) -> None:
         super().__init__(profile, time.monotonic, speed)
-        self.calls: list[tuple[str, CalibrationStep, tuple[Segment, ...] | None, float | None]] = []
+        self.calls: list[tuple[str, CalibrationStep, tuple[Segment, ...] | None]] = []
 
     def start_calibration(
         self,
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
     ) -> None:
-        self.calls.append((signal, step, segments, duration_s))
-        super().start_calibration(signal, step, segments, duration_s)
+        self.calls.append((signal, step, segments))
+        super().start_calibration(signal, step, segments)
 
 
 class Conn:
@@ -82,7 +81,7 @@ def test_cycle_segments_reach_the_source_and_progress_has_phases() -> None:
         assert 0.0 < running["phase_left_s"] <= 4.0
 
     source = scenario(body)
-    assert source.calls == [("emg", "cycle", (Segment("tense", 4.0), Segment("relax", 3.0)), None)]
+    assert source.calls == [("emg", "cycle", (Segment("tense", 4.0), Segment("relax", 3.0)))]
 
 
 def test_cycle_without_segments_uses_the_default_rhythm() -> None:
@@ -92,17 +91,17 @@ def test_cycle_without_segments_uses_the_default_rhythm() -> None:
         assert running["status"] == "running"
         assert running["phase"] == "relax"
 
-    assert scenario(body).calls == [("emg", "cycle", None, None)]
+    assert scenario(body).calls == [("emg", "cycle", None)]
 
 
-def test_baseline_duration_is_passed_and_drives_the_step() -> None:
+def test_blocks_step_is_passed_and_runs() -> None:
     async def body(source: Recording, conn: Conn) -> None:
-        await conn.send(type="calibrate", signal="eeg", step="baseline", duration_s=10)
+        await conn.send(type="calibrate", signal="eeg", step="blocks")
         done = await conn.until(lambda m: m["type"] == "calibration" and m.get("status") == "done")
-        assert done["step"] == "baseline"
+        assert done["step"] == "blocks"
 
-    source = scenario(body, speed=20.0)
-    assert source.calls == [("eeg", "baseline", None, 10.0)]
+    source = scenario(body, speed=100.0)
+    assert source.calls == [("eeg", "blocks", None)]
 
 
 def test_unrelated_fields_are_not_forwarded() -> None:
@@ -116,7 +115,7 @@ def test_unrelated_fields_are_not_forwarded() -> None:
         )
         await conn.until(lambda m: m["type"] == "calibration")
 
-    assert scenario(body).calls == [("emg", "rest", None, None)]
+    assert scenario(body).calls == [("emg", "rest", None)]
 
 
 BAD_SEGMENTS: list[list[dict[str, Any]]] = [
@@ -141,19 +140,6 @@ def test_bad_segments_get_failed_answer_and_never_reach_the_source(
         )
         assert (failed["signal"], failed["step"]) == ("emg", "cycle")
         assert failed["reason"]
-
-    assert scenario(body).calls == []
-
-
-@pytest.mark.parametrize("duration", [4.9, 30.1, 1, 100])
-def test_bad_baseline_duration_gets_failed_answer(duration: float) -> None:
-    async def body(source: Recording, conn: Conn) -> None:
-        await conn.send(type="calibrate", signal="eeg", step="baseline", duration_s=duration)
-        failed = await conn.until(
-            lambda m: m["type"] == "calibration" and m.get("status") == "failed"
-        )
-        assert failed["step"] == "baseline"
-        assert "duration_s" in failed["reason"]
 
     assert scenario(body).calls == []
 
@@ -190,9 +176,9 @@ def test_cycle_for_eeg_is_answered_with_failed_and_not_started() -> None:
     assert scenario(body).calls == []
 
 
-def test_baseline_for_emg_and_unknown_signal_are_rejected() -> None:
+def test_blocks_for_emg_and_unknown_signal_are_rejected() -> None:
     async def body(source: Recording, conn: Conn) -> None:
-        await conn.send(type="calibrate", signal="emg", step="baseline")
+        await conn.send(type="calibrate", signal="emg", step="blocks")
         await conn.until(lambda m: m.get("status") == "failed")
         await conn.send(type="calibrate", signal="emg_left", step="rest")
         failed = await conn.until(lambda m: m.get("status") == "failed")
@@ -213,13 +199,3 @@ def test_rejected_request_does_not_stop_a_running_calibration() -> None:
         assert source.calibration_status("emg").status == "running"  # type: ignore[union-attr]
 
     assert len(scenario(body).calls) == 1
-
-
-def test_server_refuses_focus_for_emg_without_starting_it() -> None:
-    async def body(_source: Recording, conn: Conn) -> None:
-        await conn.send(type="calibrate", signal="emg", step="focus")
-        reply: dict[str, Any] = await conn.until(lambda m: m["type"] == "calibration")
-        assert (reply["step"], reply["status"]) == ("focus", "failed")
-        assert reply["reason"] == "шаг focus не подходит для emg"
-
-    assert scenario(body).calls == []

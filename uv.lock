@@ -534,8 +534,8 @@ source = { editable = "bci-bridge" }
 dependencies = [
     { name = "neurotlon-contracts" },
     { name = "numpy" },
-    { name = "pyem-st-artifacts" },
     { name = "pygame-ce" },
+    { name = "pylsl" },
     { name = "pyneurosdk2" },
     { name = "scipy" },
 ]
@@ -544,8 +544,8 @@ dependencies = [
 requires-dist = [
     { name = "neurotlon-contracts", editable = "shared/python" },
     { name = "numpy", specifier = ">=2.5.5" },
-    { name = "pyem-st-artifacts", specifier = "==1.0.5" },
     { name = "pygame-ce", specifier = ">=2.5.8" },
+    { name = "pylsl", specifier = ">=1.18.2" },
     { name = "pyneurosdk2", specifier = "==1.0.15" },
     { name = "scipy", specifier = ">=1.18.1" },
 ]
@@ -868,12 +868,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyem-st-artifacts"
-version = "1.0.5"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/4c/bd/421e696f04daf487549617ddcfc536c57239a361309a50420fe73ee465f7/pyem_st_artifacts-1.0.5.tar.gz", hash = "sha256:a990452cab1e52fc3fa58fbdd2a1b80a880316fc984d74d4394932701b65548a", size = 622396, upload-time = "2024-11-13T09:46:54.751Z" }
-
-[[package]]
 name = "pygame-ce"
 version = "2.5.8"
 source = { registry = "https://pypi.org/simple" }
@@ -895,6 +889,22 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/49/2e/ced460408999b33da6b31b0021b0f37d329e202d4169aeb164493778f25b/pygments-2.21.0.tar.gz", hash = "sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c", size = 5005329, upload-time = "2026-08-17T08:02:48.824Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl", hash = "sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9", size = 1250147, upload-time = "2026-08-17T08:02:44.912Z" },
+]
+
+[[package]]
+name = "pylsl"
+version = "1.20.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7a/68/3470e7e65cb4b4d0c01ffddf77be82c574cc96f42af07c0bb59e50ff5607/pylsl-1.20.1.tar.gz", hash = "sha256:ab73a9ca7d2fd87a7b24c70dc90f952a0d6a76076929c8441bf09d4b81c5d604", size = 49429, upload-time = "2026-12-06T21:50:03.732Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/68/24/9e7e602d847bb70d9709f23822a31cf4ea1df7eaa357dc21d9c6c7121351/pylsl-1.20.1-py3-none-any.whl", hash = "sha256:b287e64e63521f6e2d416e9cea31352a69bf8e6b4b70a8e6de7232ab33a451cd", size = 52736, upload-time = "2026-12-06T21:49:58.658Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/f6/00cd836cdffb1b83edb3772c9d5652210d28a1f82dba4ee00ec5fb0e93ba/pylsl-1.20.1-py3-none-macosx_11_0_universal2.whl", hash = "sha256:7ba8843d04346dbce628ada464a9255bf0d1b581c264be941128a9c418000005", size = 799841, upload-time = "2026-12-06T21:49:59.5Z" },
+    { url = "https://files.pythonhosted.org/packages/42/0e/440830fb01a85bc78953d2fd3d1690a5d379c84df77d56964d889a90514b/pylsl-1.20.1-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:7e7a8c0b4afe8b747910da17c759f5087953db188447930dfb44ddece5282951", size = 1390221, upload-time = "2026-12-06T21:50:00.614Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/e4/89845a48fa9b9c8a9d914a536fb805c136d767781b5ad4a199a7b2feefa2/pylsl-1.20.1-py3-none-win32.whl", hash = "sha256:107a3c5d8636e92f10b1f9321cac0f1b3968bd6c48f953b67e200934dd6e3423", size = 318024, upload-time = "2026-12-06T21:50:01.884Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/a1/4798a49b623cb269f745749d5ff12d014d7754437fba3894971d76ed9e74/pylsl-1.20.1-py3-none-win_amd64.whl", hash = "sha256:47208fb4202c5e505e6c0d2c9106f3f8699b3db83311afc4e0db9f8be72a7e49", size = 352556, upload-time = "2026-12-06T21:50:02.804Z" },
 ]
 
 [[package]]

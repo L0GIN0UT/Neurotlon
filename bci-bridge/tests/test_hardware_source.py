@@ -18,12 +18,12 @@ from neurotlon_bridge.calibration_store import (
 from neurotlon_bridge.config import BridgeConfig, CalibrationConfig, ConfigError
 from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor
 from neurotlon_bridge.emulator import EmulatedSource
-from neurotlon_bridge.hardware_source import HardwareSource, make_engine_factory
-from neurotlon_bridge.processing.alpha import AlphaEngine
-from neurotlon_bridge.processing.eeg import EegCalibration, EegResult
+from neurotlon_bridge.hardware_source import HardwareSource
+from neurotlon_bridge.lsl_emulator import HeadbandSignal
 from neurotlon_bridge.processing.emg import EmgConfig
 from neurotlon_bridge.server import BridgeServer
-from neurotlon_bridge.source import EegMethod, Segment
+from neurotlon_bridge.source import Segment
+from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S
 from neurotlon_contracts.sensor_devices import DeviceRef
 
 FAST_EMG = EmgConfig(
@@ -37,44 +37,7 @@ REST = 3.0
 BURST = 100.0
 
 
-class FakeEngine:
-    def __init__(self) -> None:
-        self.started = False
-        self.percent = 0
-        self.fail: str | None = None
-        self.duration_s: float | None = None
-        self.closed = False
-        self.res = EegResult(0.6, True, False)
-
-    @property
-    def calibrated(self) -> bool:
-        return self.started and self.percent >= 100
-
-    @property
-    def progress(self) -> float:
-        return self.percent / 100.0
-
-    @property
-    def failure(self) -> str | None:
-        return self.fail
-
-    def start_calibration(self, duration_s: float) -> None:
-        self.started = True
-        self.duration_s = duration_s
-
-    def push(self, volts: np.ndarray) -> None:
-        self.percent = min(100, self.percent + 50)  # два пакета — и калибровка готова
-
-    def result(self) -> EegResult:
-        return self.res
-
-    def close(self) -> None:
-        self.closed = True
-
-
 class Rig:
-    engine_cls: type[FakeEngine] = FakeEngine
-
     def __init__(
         self,
         profile: str,
@@ -82,17 +45,17 @@ class Rig:
         *,
         store: CalibrationStore | None = None,
         wall_clock: Callable[[], float] = time.time,
-        eeg_method: EegMethod = "alpha",
         calibration: CalibrationConfig | None = None,
     ) -> None:
-        kinds = {"eeg": "brainbit"}
+        kinds = {"eeg": "lsl"}
         self.raws = {
             sig: FakeRawSensor(kinds.get(sig, "callibri"), sn)  # type: ignore[arg-type]
             for sig, sn in serials.items()
         }
         self.backend = FakeBackend(list(self.raws.values()))
         self.clock = FakeClock(10.0)
-        self.engines: list[FakeEngine] = []
+        self.head = HeadbandSignal()
+        self.ticks = 0
         config = BridgeConfig(
             devices=refs(serials), emg=FAST_EMG, calibration=calibration or CalibrationConfig()
         )
@@ -102,8 +65,6 @@ class Rig:
             self.backend,
             self.clock,
             threaded=False,
-            engine_factory=self._engine,
-            eeg_method=eeg_method,
             store=store,
             wall_clock=wall_clock,
         )
@@ -115,21 +76,30 @@ class Rig:
         ):
             time.sleep(0.01)
 
-    def _engine(self) -> FakeEngine:
-        self.engines.append(self.engine_cls())
-        return self.engines[-1]
-
     def run(self, seconds: float, sigmas: dict[str, float]) -> None:
         """Каждый указанный датчик шлёт шум своей амплитуды (мкВ), остальные молчат."""
         for _ in range(round(seconds / 0.02)):
+            self.ticks += 1
             for sig, sigma in sigmas.items():
                 raw = self.raws[sig]
-                if raw.kind == "brainbit":
-                    raw.emit_samples(self.rng.normal(0, 1e-5, (6, 4)).tolist())
+                if raw.kind == "lsl":
+                    if self.ticks % 2 == 0:  # 5 отсчётов за 40 мс
+                        raw.emit_samples((self.head.next_chunk(0.04) * 1e-6).tolist())
                 else:
                     raw.emit_samples((self.rng.normal(0, sigma, (20, 1)) * 1e-6).tolist())
             self.clock.advance(0.02)
             self.src.step()
+
+    def calibrate_eeg(self) -> None:
+        """Четыре блока: открыты, закрыты, открыты, закрыты."""
+        self.src.start_calibration("eeg", "blocks")
+        for phase in BLOCKS:
+            self.head.closed = phase == "closed"
+            for _ in range(round((PREP_S + BLOCK_S) / 0.2)):
+                self.clock.advance(0.2)
+                self.raws["eeg"].emit_samples((self.head.next_chunk(0.2) * 1e-6).tolist())
+                self.src.step()
+        self.head.closed = False
 
     def calibrate_emg(self, signal: str) -> None:
         self.src.start_calibration(signal, "rest")
@@ -200,7 +170,7 @@ def test_unknown_signal_and_wrong_step() -> None:
     with pytest.raises(ValueError):
         rig.src.state("emg_left")
     with pytest.raises(ValueError):
-        rig.src.start_calibration("emg", "baseline")
+        rig.src.start_calibration("emg", "blocks")
     with pytest.raises(ValueError):
         rig.src.start_calibration("eeg", "rest")
     rig.src.close()
@@ -339,20 +309,18 @@ def test_darts_eeg_calibration_and_calm() -> None:
     assert rig.src.read(0)["eeg"].reason == "stale"
     rig.run(0.1, {"eeg": 0})
     assert rig.src.read(0)["eeg"].reason == "not_calibrated"
-    rig.src.start_calibration("eeg", "baseline")
-    rig.run(0.1, {"eeg": 0})
+    rig.calibrate_eeg()
     status = rig.src.calibration_status("eeg")
     assert status is not None
-    assert (status.step, status.status) == ("baseline", "done")
-    rig.run(0.1, {"eeg": 0})
+    assert (status.step, status.status) == ("blocks", "done")
+    rig.run(2.0, {"eeg": 0})
     reading = rig.src.read(0)["eeg"]
-    assert reading.valid
-    assert reading.value == pytest.approx(0.6)
-    rig.engines[0].res = EegResult(0.6, True, True)
-    rig.run(0.1, {"eeg": 0})
-    assert rig.src.read(0)["eeg"].reason == "artifact"
+    assert reading.valid and reading.value < 0.3 and reading.eyes_closed is False
+    rig.head.closed = True
+    rig.run(2.0, {"eeg": 0})
+    closed = rig.src.read(0)["eeg"]
+    assert closed.valid and closed.value > 0.7 and closed.eyes_closed is True
     rig.src.reset()
-    assert rig.engines[0].closed
     assert rig.src.read(0)["eeg"].reason == "not_calibrated"
     rig.src.close()
 
@@ -372,14 +340,13 @@ def test_close_releases_sensors_and_backend() -> None:
     rig.src.close()
     assert all(raw.closed for raw in rig.raws.values())
     assert rig.backend.closed
-    assert rig.engines == []
 
 
 def test_threaded_source_produces_readings() -> None:
     raw = FakeRawSensor("callibri", "T-1")
     config = BridgeConfig(devices=refs({"emg": "T-1", "eeg": "B-1"}), emg=FAST_EMG)
-    bb = FakeRawSensor("brainbit", "B-1")
-    src = HardwareSource("darts", config, FakeBackend([raw, bb]), engine_factory=FakeEngine)
+    bb = FakeRawSensor("lsl", "B-1")
+    src = HardwareSource("darts", config, FakeBackend([raw, bb]))
     src.start()
     try:
         deadline = time.monotonic() + 5
@@ -568,106 +535,7 @@ def test_cycle_is_not_for_eeg() -> None:
     rig.src.close()
 
 
-def test_baseline_duration_goes_to_the_engine() -> None:
-    rig = Rig("darts", DARTS)
-    rig.src.start_calibration("eeg", "baseline", duration_s=15.0)
-    assert rig.engines[-1].duration_s == 15.0
-    rig.src.start_calibration("eeg", "baseline")
-    assert rig.engines[-1].duration_s == 20.0  # без запроса: из настроек, по умолчанию 20 с
-    rig.src.close()
-
-
-def test_segments_and_duration_do_not_leak_into_other_channel_kinds() -> None:
-    rig = Rig("darts", DARTS)
-    rig.src.start_calibration("emg", "rest", segments=(Segment("tense", 2.0),), duration_s=7.0)
-    status = rig.src.calibration_status("emg")
-    assert status is not None and status.step == "rest"
-    rig.src.close()
-
-
-def test_factory_builds_alpha_engine() -> None:
-    engine = make_engine_factory("alpha", BridgeConfig(), time.monotonic)()
-    assert isinstance(engine, AlphaEngine)
-
-
-def test_factory_builds_emotions_engine(monkeypatch: pytest.MonkeyPatch) -> None:
-    built: list[object] = []
-
-    class FakePyem(FakeEngine):
-        def __init__(self, cfg: object) -> None:
-            super().__init__()
-            built.append(cfg)
-
-    monkeypatch.setattr("neurotlon_bridge.processing.emotions.Pyem", FakePyem)
-    config = BridgeConfig()
-    engine = make_engine_factory("emotions", config, time.monotonic)()
-    assert isinstance(engine, FakePyem)
-    assert built == [config.eeg]
-
-
-@pytest.mark.parametrize("method", ["alpha", "emotions"])
-def test_source_uses_selected_method(monkeypatch: pytest.MonkeyPatch, method: EegMethod) -> None:
-    monkeypatch.setattr("neurotlon_bridge.processing.emotions.Pyem", lambda cfg: FakeEngine())
-    raw = FakeRawSensor("brainbit", "B-1")
-    config = BridgeConfig(devices=refs({"eeg": "B-1", "emg": "C-1"}), emg=FAST_EMG)
-    backend = FakeBackend([raw, FakeRawSensor("callibri", "C-1")])
-    src = HardwareSource(
-        "darts", config, backend, FakeClock(10.0), threaded=False, eeg_method=method
-    )
-    src.start()
-    deadline = time.monotonic() + 3
-    while src.state("eeg") != "connected" and time.monotonic() < deadline:
-        time.sleep(0.01)
-    src.start_calibration("eeg", "baseline")
-    raw.emit_samples(np.zeros((25, 4)).tolist())
-    src.step()
-    status = src.calibration_status("eeg")
-    assert status is not None and status.status == "running"
-    # FakeEngine набирает 50% с каждой пачки; AlphaEngine считает отсчёты (25 из 20 с * 250 Гц)
-    expected = 0.5 if method == "emotions" else 25 / (20 * 250)
-    assert status.progress == pytest.approx(expected, abs=0.01)
-    # длительность из calibrate: у альфы это число отсчётов, у Emotions - секунды в библиотеку
-    src.start_calibration("eeg", "baseline", duration_s=5.0)
-    raw.emit_samples(np.zeros((25, 4)).tolist())
-    src.step()
-    status = src.calibration_status("eeg")
-    assert status is not None
-    expected = 0.5 if method == "emotions" else 25 / (5 * 250)
-    assert status.progress == pytest.approx(expected, abs=0.01)
-    src.close()
-
-
 # --- калибровка: hello.calibrated и сохранение на диск ---
-
-
-def eeg_values(m_rest: float, sd_rest: float = 0.2) -> EegCalibration:
-    return EegCalibration("attention", -1, m_rest, sd_rest, -0.5, 0.1, 2.0, 2.0, "task", 0.9)
-
-
-class PersistentFakeEngine(FakeEngine):
-    """Движок, умеющий выгружать и принимать границы (как `AlphaEngine`)."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.bounds: EegCalibration | None = None
-
-    @property
-    def calibrated(self) -> bool:
-        return self.bounds is not None or super().calibrated
-
-    def export_bounds(self) -> EegCalibration | None:
-        if self.bounds is None and super().calibrated:
-            self.bounds = eeg_values(0.1)
-        return self.bounds
-
-    def restore_bounds(self, bounds: EegCalibration) -> None:
-        if not bounds.sd_rest > 0:
-            raise ValueError("границы")
-        self.bounds = bounds
-
-
-class PersistentRig(Rig):
-    engine_cls = PersistentFakeEngine
 
 
 class WallClock:
@@ -676,11 +544,6 @@ class WallClock:
 
     def __call__(self) -> float:
         return self.now
-
-
-def calibrate_eeg(rig: Rig) -> None:
-    rig.src.start_calibration("eeg", "baseline")
-    rig.run(0.1, {"eeg": 0})
 
 
 def stored(tmp_path: Path) -> dict[str, Any]:
@@ -724,10 +587,10 @@ def test_is_calibrated_follows_steps() -> None:
     rig.run(0.2, {"emg": REST})
     assert rig.src.is_calibrated("emg")
     assert not rig.src.is_calibrated("eeg")
-    rig.src.start_calibration("eeg", "baseline")
+    rig.src.start_calibration("eeg", "blocks")
     assert not rig.src.is_calibrated("eeg")  # идёт
-    rig.run(0.1, {"eeg": 0})
-    assert rig.src.is_calibrated("eeg")
+    rig.calibrate_eeg()
+    assert rig.src.is_calibrated("eeg") and rig.src.is_focused("eeg")
     rig.src.reset()
     assert not rig.src.is_calibrated("emg")
     assert not rig.src.is_calibrated("eeg")
@@ -765,7 +628,7 @@ def test_no_store_means_nothing_is_written(tmp_path: Path) -> None:
 
 def test_successful_steps_are_saved(tmp_path: Path) -> None:
     clock = WallClock()
-    rig = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path), wall_clock=clock)
+    rig = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path), wall_clock=clock)
     assert not (tmp_path / FILE_NAME).exists()
     rig.calibrate_emg("emg")
     data = stored(tmp_path)
@@ -773,11 +636,9 @@ def test_successful_steps_are_saved(tmp_path: Path) -> None:
     emg = data["signals"]["emg"]
     assert 0 <= emg["rest"] < emg["peak"]
     assert emg["calibrated_at"] == clock.now
-    assert data["eeg_method"] == "alpha"
-    calibrate_eeg(rig)
+    rig.calibrate_eeg()
     eeg = stored(tmp_path)["signals"]["eeg"]
-    assert (eeg["metric"], eeg["m_rest"]) == ("log_alpha", 0.1)
-    assert eeg["fs"] == 250.0
+    assert eeg["accepted"] is True and eeg["low"] < eeg["high"]
     rig.src.close()
 
 
@@ -799,9 +660,9 @@ def test_file_is_not_rewritten_without_changes() -> None:
 
 
 def test_new_step_failed_step_and_reset_erase(tmp_path: Path) -> None:
-    rig = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path))
+    rig = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path))
     rig.calibrate_emg("emg")
-    calibrate_eeg(rig)
+    rig.calibrate_eeg()
     assert set(stored(tmp_path)["signals"]) == {"emg", "eeg"}
     # новый шаг ЭМГ делает прежнюю шкалу недействительной, ЭЭГ остаётся
     rig.src.start_calibration("emg", "cycle", (Segment("relax", 2.0), Segment("tense", 2.0)))
@@ -830,24 +691,23 @@ def test_failed_contract_erases_the_signal(tmp_path: Path) -> None:
 
 def test_calibration_survives_process_restart(tmp_path: Path) -> None:
     clock = WallClock()
-    first = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path), wall_clock=clock)
+    first = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path), wall_clock=clock)
     first.calibrate_emg("emg")
-    calibrate_eeg(first)
+    first.calibrate_eeg()
     first.src.close()
     saved_at = clock.now
     clock.now += 600  # мост перезапускался десять минут
-    second = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path), wall_clock=clock)
+    second = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path), wall_clock=clock)
     assert second.src.is_calibrated("emg")
     assert second.src.is_calibrated("eeg")
     # шкала применяется: покой даёт около нуля, сокращение около единицы
-    second.run(1.0, {"emg": REST, "eeg": 0})
+    second.run(1.5, {"emg": REST, "eeg": 0})
     rest = second.src.read(0)["emg"]
     assert rest.valid and rest.value < 0.15
     second.run(1.0, {"emg": BURST, "eeg": 0})
     assert second.src.read(0)["emg"].value > 0.5
-    engine = second.engines[0]
-    assert isinstance(engine, PersistentFakeEngine)
-    assert engine.bounds == eeg_values(0.1)
+    reading = second.src.read(0)["eeg"]
+    assert reading.valid and reading.eyes_closed is False
     # восстановленная калибровка остаётся в файле, время калибровки прежнее
     assert stored(tmp_path)["signals"]["emg"]["calibrated_at"] == saved_at
     second.src.close()
@@ -914,25 +774,11 @@ def test_corrupt_file_is_ignored_and_erased(tmp_path: Path) -> None:
     rig.src.close()
 
 
-def test_other_eeg_method_is_ignored_and_erased(tmp_path: Path) -> None:
-    first = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path))
-    first.calibrate_emg("emg")
-    calibrate_eeg(first)
-    first.src.close()
-    second = PersistentRig(
-        "darts", DARTS, store=FileCalibrationStore(tmp_path), eeg_method="emotions"
-    )
-    assert not second.src.is_calibrated("emg")
-    assert not second.src.is_calibrated("eeg")
-    assert not (tmp_path / FILE_NAME).exists()
-    second.src.close()
-
-
 def test_file_with_a_foreign_signal_is_ignored(tmp_path: Path) -> None:
     first = Rig("pong", PONG, store=FileCalibrationStore(tmp_path))
     first.calibrate_emg("emg_left")
     first.src.close()
-    second = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path))
+    second = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path))
     assert not second.src.is_calibrated("emg")
     assert not (tmp_path / FILE_NAME).exists()
     second.src.close()
@@ -944,30 +790,16 @@ def test_file_with_a_foreign_signal_is_ignored(tmp_path: Path) -> None:
         {"kind": "emg", "rest": 9.0, "peak": 3.0, "fs": 1000.0, "calibrated_at": 999_999.0},
         {"kind": "emg", "rest": 3.0, "peak": 3.0, "fs": 1000.0, "calibrated_at": 999_999.0},
         {"kind": "emg", "rest": 1.0, "peak": 1e999, "fs": 1000.0, "calibrated_at": 999_999.0},
-        {"kind": "eeg", "low": 0.1, "high": 0.4, "fs": 250.0, "calibrated_at": 999_999.0},
+        {"kind": "eeg", "low": 0.1, "high": 0.4, "accepted": True, "calibrated_at": 999_999.0},
     ],
 )
 def test_file_with_wrong_values_is_ignored(tmp_path: Path, scale: dict[str, Any]) -> None:
-    payload = {"schema_version": 4, "eeg_method": None, "signals": {"emg_left": scale}}
+    payload = {"schema_version": 5, "signals": {"emg_left": scale}}
     (tmp_path / FILE_NAME).write_text(json.dumps(payload), encoding="utf-8")
     rig = Rig("pong", PONG, store=FileCalibrationStore(tmp_path), wall_clock=WallClock())
     assert not rig.src.is_calibrated("emg_left")
     assert not (tmp_path / FILE_NAME).exists()
     rig.src.close()
-
-
-def test_engine_without_export_is_not_saved_nor_declared(tmp_path: Path) -> None:
-    """Движок без выгрузки параметров (как `Pyem`): ЭМГ сохраняется, ЭЭГ нет."""
-    first = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path), eeg_method="emotions")
-    first.calibrate_emg("emg")
-    calibrate_eeg(first)
-    assert first.src.is_calibrated("eeg")
-    assert set(stored(tmp_path)["signals"]) == {"emg"}
-    first.src.close()
-    second = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path), eeg_method="emotions")
-    assert second.src.is_calibrated("emg")
-    assert not second.src.is_calibrated("eeg")
-    second.src.close()
 
 
 def test_broken_disk_does_not_stop_the_bridge() -> None:
@@ -991,21 +823,23 @@ def test_broken_disk_does_not_stop_the_bridge() -> None:
 
 def test_threaded_steps_save_without_deadlock(tmp_path: Path) -> None:
     raw = FakeRawSensor("callibri", "T-1")
-    bb = FakeRawSensor("brainbit", "B-1")
-    config = BridgeConfig(devices=refs({"emg": "T-1", "eeg": "B-1"}), emg=FAST_EMG)
+    config = BridgeConfig(devices=refs({"emg_left": "T-1", "emg_right": "T-2"}), emg=FAST_EMG)
     store = FileCalibrationStore(tmp_path)
-    src = HardwareSource(
-        "darts", config, FakeBackend([raw, bb]), engine_factory=PersistentFakeEngine, store=store
-    )
+    right = FakeRawSensor("callibri", "T-2")
+    src = HardwareSource("pong", config, FakeBackend([raw, right]), store=store)
     src.start()
     try:
-        src.start_calibration("eeg", "baseline")
+        assert wait_until(lambda: src.state("emg_left") == "connected")
+        src.start_calibration("emg_left", "rest")
         deadline = time.monotonic() + 5
-        while not src.is_calibrated("eeg") and time.monotonic() < deadline:
-            bb.emit_samples([[1e-6] * 4] * 6)
+        while time.monotonic() < deadline:
+            status = src.calibration_status("emg_left")
+            assert status is not None
+            if status.status != "running":
+                break
+            raw.emit_samples([[1e-6 * (i % 3)] for i in range(20)])
             time.sleep(0.02)
-        assert src.is_calibrated("eeg")
-        assert wait_until(lambda: (tmp_path / FILE_NAME).exists())
+        assert src.calibration_status("emg_left").status != "running"  # type: ignore[union-attr]
     finally:
         src.close()
 
@@ -1028,15 +862,15 @@ async def _hello(port: int) -> dict[str, Any]:
 
 
 def test_hello_lists_calibrated_signals_for_each_new_client(tmp_path: Path) -> None:
-    rig = PersistentRig("darts", DARTS, store=FileCalibrationStore(tmp_path))
+    rig = Rig("darts", DARTS, store=FileCalibrationStore(tmp_path))
     rig.calibrate_emg("emg")
 
     async def scenario() -> list[dict[str, Any]]:
-        server = BridgeServer(rig.src, port=0, eeg_method="alpha")
+        server = BridgeServer(rig.src, port=0)
         await server.start()
         try:
             first = await _hello(server.port)  # клиент отключился...
-            calibrate_eeg(rig)  # ...калибровка продолжилась без него
+            rig.calibrate_eeg()  # ...калибровка продолжилась без него
             second = await _hello(server.port)  # ...новый клиент её видит
             return [first, second]
         finally:

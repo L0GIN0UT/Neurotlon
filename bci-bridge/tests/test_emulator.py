@@ -29,18 +29,29 @@ def test_unknown_profile() -> None:
         EmulatedSource("chess", FakeClock())
 
 
-def test_eeg_ramps_and_clamps() -> None:
+def test_eyes_key_toggles_and_the_value_follows() -> None:
     src, _ = make()
-    src.set_keys({"eeg_up"})
-    src.tick(0.2)
-    assert src.read(0)["eeg"].value == pytest.approx(0.6)
-    src.tick(10)
-    assert src.read(0)["eeg"].value == 1.0
-    src.set_keys({"eeg_down"})
-    src.tick(1.0)
-    assert src.read(0)["eeg"].value == pytest.approx(0.5)
-    src.tick(10)
-    assert src.read(0)["eeg"].value == 0.0
+    opened = src.read(0)["eeg"]
+    assert opened.value < 0.1 and opened.eyes_closed is False
+    src.set_keys({"eeg_closed"})
+    src.set_keys({"eeg_closed"})  # удержание не переключает обратно
+    src.tick(1.5)
+    closed = src.read(0)["eeg"]
+    assert closed.value > 0.9 and closed.eyes_closed is True
+    src.set_keys(set())
+    src.set_keys({"eeg_closed"})
+    src.tick(1.5)
+    assert src.read(0)["eeg"].eyes_closed is False
+
+
+def test_scenario_holds_the_eyes_closed() -> None:
+    src, _ = make()
+    src.set_keys({"eeg_hold_closed"})
+    src.tick(1.5)
+    assert src.read(0)["eeg"].eyes_closed is True
+    src.set_keys(set())
+    src.tick(1.5)
+    assert src.read(0)["eeg"].eyes_closed is False
 
 
 def test_eeg_artifact_invalid_only_while_held() -> None:
@@ -110,19 +121,19 @@ def test_calibration_progress_then_done() -> None:
 
 def test_calibration_durations_and_speed() -> None:
     src, clock = make(speed=2.0)
-    src.start_calibration("eeg", "baseline")
-    clock.now = 10.0  # 20 секунд (длительность по умолчанию) на скорости 2
+    src.start_calibration("eeg", "blocks")
+    clock.now = 36.0  # 72 секунды четырёх блоков на скорости 2
     status = src.calibration_status("eeg")
     assert status is not None and status.status == "done"
     src.start_calibration("emg", "contract")
-    clock.now = 13.0  # 3 секунды после старта на скорости 2: 6 из 12 с шага
+    clock.now = 39.0  # 3 секунды после старта на скорости 2: 6 из 12 с шага
     status = src.calibration_status("emg")
     assert status is not None and status.progress == pytest.approx(0.5)
 
 
 def test_calibration_wrong_step_fails() -> None:
     src, _ = make()
-    src.start_calibration("emg", "baseline")
+    src.start_calibration("emg", "blocks")
     status = src.calibration_status("emg")
     assert status is not None and status.status == "failed" and status.reason
 
@@ -140,7 +151,7 @@ def test_keymap_covers_all_profile_keys() -> None:
         for signal in signals:
             assert signal in logical or signal == "eeg"
     assert logical_keys("pong", {"left shift", "p", "z"}) == {"emg_left", "emg_right"}
-    assert logical_keys("darts", {"w", "space", "a"}) == {"eeg_up", "emg", "eeg_artifact"}
+    assert logical_keys("darts", {"k", "space", "a"}) == {"eeg_closed", "emg", "eeg_artifact"}
     assert logical_keys("pong", {"q"}) == {"emg_left"}
     assert logical_keys("darts", set()) == set()
 

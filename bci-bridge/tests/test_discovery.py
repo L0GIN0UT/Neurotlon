@@ -27,8 +27,8 @@ CA1 = "AA:00:00:00:00:02"
 CA2 = "AA:00:00:00:00:03"
 
 
-def brainbit(at: float = 0.0, vanish: float | None = None, rssi: int | None = -50) -> FakeDevice:
-    return FakeDevice(DeviceInfo("brainbit", "BrainBit", "BB-100", BB, rssi), at, vanish)
+def headband(at: float = 0.0, vanish: float | None = None, rssi: int | None = -50) -> FakeDevice:
+    return FakeDevice(DeviceInfo("lsl", "NeuroPlay", "BB-100", BB, rssi), at, vanish)
 
 
 def callibri(
@@ -79,14 +79,14 @@ def emit_signal(raw: FakeRawSensor, amplitude_v: float = 100e-6, rows: int = 250
 
 
 def test_nothing_is_sent_until_scan_starts_and_first_message_is_idle_list() -> None:
-    rig = Rig(brainbit())
+    rig = Rig(headband())
     assert rig.step() == [{"type": "devices", "scanning": False, "items": []}]
     assert rig.scanner.events == []
     assert rig.step(5) == []  # без изменений ничего не шлём
 
 
 def test_devices_appear_one_by_one_in_first_seen_order() -> None:
-    rig = Rig(callibri(CA1, at=3.0), brainbit(at=1.0), callibri(CA2, at=5.0))
+    rig = Rig(callibri(CA1, at=3.0), headband(at=1.0), callibri(CA2, at=5.0))
     rig.pull()
     rig.service.set_scan(True)
     rig.step()
@@ -113,7 +113,7 @@ def test_two_callibri_with_the_same_name_have_different_ids() -> None:
 
 
 def test_sensors_are_polled_twice_a_second_not_faster() -> None:
-    rig = Rig(brainbit())
+    rig = Rig(headband())
     rig.service.set_scan(True)
     for _ in range(10):
         rig.clock.advance(0.1)
@@ -122,7 +122,7 @@ def test_sensors_are_polled_twice_a_second_not_faster() -> None:
 
 
 def test_rssi_changes_below_five_db_are_not_news() -> None:
-    rig = Rig(brainbit(rssi=-60))
+    rig = Rig(headband(rssi=-60))
     rig.service.set_scan(True)
     rig.step()
     rig.scanner.rssi_override[BB] = -63
@@ -133,7 +133,7 @@ def test_rssi_changes_below_five_db_are_not_news() -> None:
 
 
 def test_devices_are_sent_at_most_twice_a_second() -> None:
-    rig = Rig(brainbit(at=0.0), callibri(CA1, at=0.6))
+    rig = Rig(headband(at=0.0), callibri(CA1, at=0.6))
     rig.service.set_scan(True)
     rig.step(0.5)  # BB найден: отправлено
     before = len(rig.of("devices"))
@@ -146,7 +146,7 @@ def test_devices_are_sent_at_most_twice_a_second() -> None:
 
 
 def test_device_goes_out_of_range_then_is_dropped() -> None:
-    rig = Rig(brainbit(vanish=2.0))
+    rig = Rig(headband(vanish=2.0))
     rig.service.set_scan(True)
     for _ in range(4):
         rig.step()
@@ -161,7 +161,7 @@ def test_device_goes_out_of_range_then_is_dropped() -> None:
 
 
 def test_list_does_not_age_while_the_search_is_off_or_paused() -> None:
-    rig = Rig(brainbit())
+    rig = Rig(headband())
     rig.service.set_scan(True)
     for _ in range(3):
         rig.step()
@@ -180,7 +180,7 @@ def test_list_does_not_age_while_the_search_is_off_or_paused() -> None:
 
 
 def test_stopping_the_scan_keeps_the_list_and_stops_polling() -> None:
-    rig = Rig(brainbit(), callibri())
+    rig = Rig(headband(), callibri())
     rig.service.set_scan(True)
     rig.step()
     calls = rig.scanner.sensors_calls
@@ -193,7 +193,7 @@ def test_stopping_the_scan_keeps_the_list_and_stops_polling() -> None:
 
 
 def test_bluetooth_off_is_an_error_and_scan_stays_off() -> None:
-    rig = Rig(brainbit())
+    rig = Rig(headband())
     rig.scanner.start_error = BluetoothUnavailableError("Bluetooth-адаптер не найден или выключен")
     rig.service.set_scan(True)
     sent = rig.step()
@@ -204,7 +204,7 @@ def test_bluetooth_off_is_an_error_and_scan_stays_off() -> None:
 
 
 def test_scanner_failure_while_polling_stops_the_scan() -> None:
-    rig = Rig(brainbit())
+    rig = Rig(headband())
     rig.service.set_scan(True)
     rig.step()
     rig.scanner.sensors_error = BluetoothUnavailableError("Bluetooth выключили")
@@ -306,9 +306,9 @@ def test_signal_goes_false_when_samples_stop() -> None:
     assert link["signal"] is False and link["level"] is None
 
 
-def test_brainbit_has_no_contact_and_no_level() -> None:
-    rig = connected_rig(brainbit())
-    connect(rig, BB, "brainbit")
+def test_eeg_stream_has_no_contact_and_no_level() -> None:
+    rig = connected_rig(headband())
+    connect(rig, BB, "lsl")
     link = rig.last("link")
     assert link["state"] == "connected" and link["signal"] is True
     assert link["contact"] is None and link["level"] is None
@@ -332,7 +332,7 @@ def test_connect_to_unknown_or_wrong_kind_fails_without_touching_the_scanner() -
     rig = connected_rig(callibri(CA1))
     events = list(rig.scanner.events)
     rig.service.connect("FF:FF", "callibri")
-    rig.service.connect(CA1, "brainbit")
+    rig.service.connect(CA1, "lsl")
     failed = [m for m in rig.pull() if m["type"] == "link"]
     assert [m["state"] for m in failed] == ["failed", "failed"]
     assert all(m["error"] for m in failed)
@@ -474,9 +474,9 @@ def test_hanging_connect_times_out_and_the_late_sensor_is_released() -> None:
 
 
 def test_close_releases_everything() -> None:
-    rig = connected_rig(callibri(CA1), brainbit())
+    rig = connected_rig(callibri(CA1), headband())
     connect(rig, CA1)
-    connect(rig, BB, "brainbit")
+    connect(rig, BB, "lsl")
     rig.service.close()
     assert rig.raw(CA1).closed and rig.raw(BB).closed
     assert rig.scanner.closed
@@ -502,16 +502,16 @@ def test_the_list_never_exceeds_the_schema_limits() -> None:
 
 
 def test_empty_names_fall_back_to_the_kind_and_age_is_capped() -> None:
-    rig = Rig(FakeDevice(DeviceInfo("brainbit", "\x7f", "", BB, None), 0.0))
+    rig = Rig(FakeDevice(DeviceInfo("lsl", "\x7f", "", BB, None), 0.0))
     rig.service.set_scan(True)
     rig.step()
-    assert rig.last("devices")["items"][0]["name"] == "brainbit"
+    assert rig.last("devices")["items"][0]["name"] == "lsl"
 
 
 def test_scan_error_text_is_never_empty_and_never_over_300() -> None:
     from neurotlon_bridge.devices.base import DeviceError
 
-    rig = Rig(brainbit())
+    rig = Rig(headband())
     rig.scanner.start_error = DeviceError("")
     rig.service.set_scan(True)
     rig.step()
@@ -619,3 +619,15 @@ def test_close_does_not_wait_for_a_hung_disconnect_longer_than_the_limit(
     assert time.monotonic() - started < 1.0
     assert "не завершилось" in caplog.text
     assert rig.scanner.closed
+
+
+def test_a_broken_part_of_the_search_is_reported_and_the_rest_goes_on() -> None:
+    rig = Rig(headband())
+    rig.scanner.errors = ["Bluetooth-адаптер не найден или выключен"]
+    rig.service.set_scan(True)
+    rig.clock.advance(1.0)
+    rig.service.poll()
+    sent = rig.service.drain()
+    assert {"type": "error", "message": "Bluetooth-адаптер не найден или выключен"} in sent
+    assert rig.service.scanning
+    rig.service.close()

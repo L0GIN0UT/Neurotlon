@@ -5,7 +5,7 @@ from __future__ import annotations
 from .base import DeviceBackend, DeviceInfo
 
 UNKNOWN_SERIAL = "(неизвестен до подключения)"
-KIND_TITLES = {"brainbit": "BrainBit", "callibri": "Callibri"}
+KIND_TITLES = {"lsl": "ЭЭГ (LSL)", "callibri": "Callibri"}
 
 
 def scan_devices(backend: DeviceBackend, seconds: float) -> list[DeviceInfo]:

@@ -15,17 +15,19 @@ from neurotlon_bridge.config import BridgeConfig, ConfigError, parse_config
 from neurotlon_bridge.devices.base import DeviceInfo
 from neurotlon_bridge.devices.discovery import DiscoveryService
 from neurotlon_bridge.devices.fakes import (
+    FAKE_EEG_LABELS,
     FakeBackend,
     FakeClock,
     FakeDevice,
     FakeRawSensor,
     FakeScanner,
-    brainbit_rows,
+    headband_rows,
 )
 from neurotlon_bridge.emulator import CONTACT_PRESETS, EmulatedSource
 from neurotlon_bridge.hardware_source import HardwareSource
 from neurotlon_bridge.keymap import key_map
 from neurotlon_bridge.processing.contact import ContactConfig, assess
+from neurotlon_bridge.processing.montage import pick
 from neurotlon_bridge.protocol import Electrodes, decode, encode
 from neurotlon_bridge.recording import FileRecorder
 from neurotlon_bridge.server import BridgeServer
@@ -38,7 +40,12 @@ BB = "AA:00:00:00:00:01"
 
 
 def rows(first: int, count: int, mains_o2_uv: float = 3.0) -> list[tuple[float, ...]]:
-    return brainbit_rows(first, count, mains_uv=(3.0, mains_o2_uv, 3.0, 3.0))
+    return headband_rows(first, count, mains_uv=(3.0, 3.0, 3.0, 3.0, 3.0, mains_o2_uv))
+
+
+def by_name(found: list[tuple[float, ...]]) -> np.ndarray:
+    """Столбцы потока (O1, T3, Fp1, Fp2, T4, O2) в порядке `ELECTRODES`."""
+    return pick(np.array(found), FAKE_EEG_LABELS, ELECTRODES)
 
 
 def graded(items: list[dict[str, str]]) -> dict[str, str]:
@@ -46,10 +53,10 @@ def graded(items: list[dict[str, str]]) -> dict[str, str]:
 
 
 def test_fake_rows_are_good_unless_mains_is_added() -> None:
-    clean = assess(np.array(rows(0, 500)), 250.0, ContactConfig())
-    noisy = assess(np.array(rows(0, 500, 300.0)), 250.0, ContactConfig())
-    assert [e.quality for e in clean] == ["good"] * 4
-    assert [e.quality for e in noisy] == ["good", "bad", "good", "good"]
+    clean = assess(by_name(rows(0, 250)), 125.0, ContactConfig())
+    noisy = assess(by_name(rows(0, 250, 300.0)), 125.0, ContactConfig())
+    assert [e.quality for e in clean] == ["good"] * 6
+    assert [e.quality for e in noisy] == ["good"] * 5 + ["bad"]
 
 
 # --- настройка стенда (`--discover`) ---
@@ -58,13 +65,13 @@ def test_fake_rows_are_good_unless_mains_is_added() -> None:
 class Discovery:
     def __init__(self) -> None:
         self.clock = FakeClock()
-        device = FakeDevice(DeviceInfo("brainbit", "BrainBit", "BB-100", BB, -50))
+        device = FakeDevice(DeviceInfo("lsl", "NeuroPlay", "BB-100", BB))
         self.scanner = FakeScanner([device], self.clock)
         self.service = DiscoveryService(self.scanner, self.clock, self.clock.advance)
         self.service.set_scan(True)
         self.clock.advance(0.5)
         self.service.poll()
-        self.service.connect(BB, "brainbit")
+        self.service.connect(BB, "lsl")
         self.count = 0
         self.links: list[dict[str, Any]] = []
         self._pull()
@@ -79,13 +86,13 @@ class Discovery:
         raw = self.scanner.raws[BB]
         for _ in range(round(seconds / 0.1)):
             self.clock.advance(0.1)
-            raw.emit_samples(rows(self.count, 25, mains_o2_uv))
-            self.count += 25
+            raw.emit_samples(rows(self.count, 13, mains_o2_uv))
+            self.count += 13
             self._pull()
         return self.links[-1]
 
 
-def test_discovery_link_of_brainbit_carries_live_electrode_quality() -> None:
+def test_discovery_link_of_eeg_carries_live_electrode_quality() -> None:
     rig = Discovery()
     assert graded(rig.run(0.5)["electrodes"]) == dict.fromkeys(ELECTRODES, "none")
     assert graded(rig.run(3.0)["electrodes"]) == dict.fromkeys(ELECTRODES, "good")
@@ -121,7 +128,7 @@ def test_discovery_callibri_link_has_no_electrodes() -> None:
 
 class Hardware:
     def __init__(self, recorder: FileRecorder | None = None, clock: FakeClock | None = None):
-        self.raw = FakeRawSensor("brainbit", "BB-1")
+        self.raw = FakeRawSensor("lsl", "BB-1")
         self.clock = clock or FakeClock(10.0)
         config = BridgeConfig(devices={"eeg": DeviceRef(serial="BB-1")})
         self.src = HardwareSource(
@@ -141,15 +148,15 @@ class Hardware:
     def run(self, seconds: float, mains_o2_uv: float = 3.0) -> dict[str, str]:
         for _ in range(round(seconds / 0.1)):
             self.clock.advance(0.1)
-            self.raw.emit_samples(rows(self.count, 25, mains_o2_uv))
-            self.count += 25
+            self.raw.emit_samples(rows(self.count, 13, mains_o2_uv))
+            self.count += 13
             self.src.step()
         found = self.src.electrodes()
         assert found is not None
         return {e.name: e.quality for e in found}
 
 
-def test_hardware_source_grades_the_brainbit_stream() -> None:
+def test_hardware_source_grades_the_eeg_stream() -> None:
     rig = Hardware()
     assert rig.src.electrodes() == NO_DATA
     assert rig.run(3.0) == dict.fromkeys(ELECTRODES, "good")
