@@ -180,11 +180,11 @@ class StationRuntime:
     ) -> None:
         if self.bridge:
             self.bridge.request_stop()  # датчики отпускаются, пока закрывается остальное
-        if self.neuroplay:
-            self.neuroplay.stop()  # сама программа остаётся работать
         self.machine.close()
         if self.bridge:
             self.bridge.stop()
+        if self.neuroplay:
+            self.neuroplay.stop()  # сама программа остаётся работать
         self.heartbeat.stop()
         sender_stopped = self.sender.stop()
         self.api.close()

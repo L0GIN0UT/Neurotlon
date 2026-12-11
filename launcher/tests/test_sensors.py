@@ -590,7 +590,7 @@ def test_leaving_the_runtime_asks_the_bridge_to_stop_before_anything_else() -> N
             return call
 
     runtime = StationRuntime.__new__(StationRuntime)
-    for name in ("machine", "bridge", "heartbeat", "sender", "api", "outbox"):
+    for name in ("machine", "bridge", "neuroplay", "heartbeat", "sender", "api", "outbox"):
         setattr(runtime, name, Spy(name))
     runtime.__exit__(None, None, None)
     assert calls[:3] == ["bridge.request_stop", "machine.close", "bridge.stop"]

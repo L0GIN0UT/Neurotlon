@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import time
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from neurotlon_bridge.emulator import EmulatedSource
+from neurotlon_bridge.server import BridgeServer, BridgeThread
 from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S
 from neurotlon_launcher.bridge_link import SignalQuality, SocketBridgeLink, parse_progress
 from neurotlon_launcher.calibration import (
@@ -413,3 +417,46 @@ def test_the_window_form_takes_the_circle_settings() -> None:
 def test_example_settings_load() -> None:
     config = load_config(Path(__file__).resolve().parents[1] / "launcher.example.toml")
     assert config.circle_expand_s == 3.0
+
+
+# --- эмулятор моста: весь сценарий дартса по сокету ---
+
+
+def wait_for(check: Callable[[], bool], tick: Callable[[], None], timeout: float = 30.0) -> None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        tick()
+        if check():
+            return
+        time.sleep(0.02)
+    raise AssertionError("не дождались")
+
+
+def test_emulator_bridge_walks_through_the_whole_darts_calibration() -> None:
+    source = EmulatedSource("darts", time.monotonic, speed=40.0)
+    server = BridgeServer(source, port=0)
+    thread = BridgeThread(server)
+    thread.start()
+    link = SocketBridgeLink("127.0.0.1", server.port)
+    run = CalibrationRun(default_plan("darts"), fresh=True)
+    phases: set[tuple[int, str, bool]] = set()
+
+    def tick() -> None:
+        for command in run.update(link.view(), time.monotonic()):
+            if isinstance(command, Reset):
+                link.reset()
+            else:
+                link.calibrate(command.signal, command.step)
+        progress = link.view().progress.get("eeg")
+        if progress is not None and progress.segment is not None and progress.phase:
+            phases.add((progress.segment, progress.phase, progress.prep_left_s is not None))
+
+    try:
+        wait_for(lambda: run.view(link.view()).stage == "intro", tick)
+        assert run.begin(link.view(), time.monotonic())
+        wait_for(lambda: run.view(link.view()).ready, tick, 60.0)
+        assert {(s, p) for s, p, _ in phases} == set(enumerate(BLOCKS, start=1))
+        assert any(prep for _, _, prep in phases)
+    finally:
+        link.close()
+        thread.stop()
