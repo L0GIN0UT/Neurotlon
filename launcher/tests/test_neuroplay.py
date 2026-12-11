@@ -21,6 +21,9 @@ class FakeApi:
     def __init__(self) -> None:
         self.up = True
         self.lsl = True
+        self.filtered = False
+        self.stuck = False  # настройка не меняется
+        self.accepts = True  # что отвечает setsettings
         self.connected = False
         self.devices: list[str] = []
         self.searching = False
@@ -32,10 +35,18 @@ class FakeApi:
             return None
         match command:
             case "getallsettings":
-                return {"result": True, "settings": [{"name": "UseLSL", "value": self.lsl}]}
+                values = {"UseLSL": self.lsl, "FilteredDataInLSL": self.filtered}
+                return {
+                    "result": True,
+                    "settings": [{"name": k, "value": v} for k, v in values.items()],
+                }
             case "setsettings":
-                self.lsl = True
-                return {"result": True}
+                if not self.stuck:
+                    if (params or {})["key"] == "UseLSL":
+                        self.lsl = True
+                    else:
+                        self.filtered = False
+                return {"result": self.accepts}
             case "currentdeviceinfo":
                 return {"result": self.connected, "searching": self.searching}
             case "listdevices":
@@ -226,3 +237,27 @@ def test_strange_answers_do_not_break(tmp_path: Path, answer: dict[str, Any]) ->
 )
 def test_the_program_window_is_found_by_its_title_with_a_version(title: str, ours: bool) -> None:
     assert is_program_window(title) is ours
+
+
+def test_raw_signal_is_asked_for_in_lsl(tmp_path: Path) -> None:
+    control, api, _, _ = make(tmp_path)
+    api.filtered = True
+    control.step()
+    assert api.sent("setsettings") == [{"key": "FilteredDataInLSL", "value": "false"}]
+    assert control.view()["filtered"] is False
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_filtering_that_cannot_be_switched_off_is_reported_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, answers: bool
+) -> None:
+    control, api, _, clock = make(tmp_path)
+    api.filtered, api.stuck, api.accepts = True, True, answers
+    control.step()
+    clock.now += COMMAND_REPEAT_S
+    control.step()
+    assert control.view()["filtered"] is True
+    assert caplog.text.count("фильтрацию данных в LSL") == 1
+    api.filtered = False  # выключили руками
+    control.step()
+    assert control.view()["filtered"] is False

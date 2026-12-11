@@ -244,6 +244,8 @@ export interface StatusView {
 export interface NeuroPlayView {
   phase: string
   can_open: boolean
+  /** Выключить фильтрацию данных в LSL лаунчеру не удалось. */
+  filtered?: boolean
 }
 
 export interface Snapshot {

@@ -152,6 +152,11 @@ describe('NeuroPlayPro while the sensors connect', () => {
     expect(screen.queryByRole('button', { name: 'Открыть NeuroPlayPro' })).toBeNull()
   })
 
+  it('asks to switch the LSL filtering off when the launcher could not', () => {
+    render(view(connecting, { phase: 'connected', can_open: true, filtered: true }))
+    expect(screen.getByTestId('neuroplay').textContent).toContain('выключите фильтрацию данных в LSL')
+  })
+
   it('works without the shell', () => {
     openNeuroPlay(send)
     expect(send).toHaveBeenCalledWith({ action: 'neuroplay_open' })

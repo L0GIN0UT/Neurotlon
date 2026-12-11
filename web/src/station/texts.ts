@@ -364,6 +364,7 @@ export const REASON_UNKNOWN = 'нет данных'
 export const NEUROPLAY = {
   title: 'NeuroPlayPro',
   open: 'Открыть NeuroPlayPro',
+  filtered: 'В NeuroPlayPro выключите фильтрацию данных в LSL',
   noStream: 'Поток не найден: в NeuroPlayPro подключите повязку и включите передачу LSL',
   phase: {
     not_installed:

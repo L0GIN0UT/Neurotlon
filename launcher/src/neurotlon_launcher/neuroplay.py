@@ -146,6 +146,7 @@ class NeuroPlayControl:
         self._lock = threading.Lock()
         self._phase = "starting"
         self._launched = False  # сами запускаем один раз
+        self._filtered = False  # фильтрацию в LSL выключить не удалось
         self._silent_since: float | None = None
         self._last: dict[str, float] = {}
         self._stop = threading.Event()
@@ -153,7 +154,11 @@ class NeuroPlayControl:
 
     def view(self) -> dict[str, Any]:
         with self._lock:
-            return {"phase": self._phase, "can_open": self._phase != "not_installed"}
+            return {
+                "phase": self._phase,
+                "can_open": self._phase != "not_installed",
+                "filtered": self._filtered,
+            }
 
     def open(self) -> None:
         """Кнопка «Открыть NeuroPlayPro»."""
@@ -184,7 +189,7 @@ class NeuroPlayControl:
         if version is None:
             return self._without_api()
         self._silent_since = None
-        self._enable_lsl()
+        self._set_up_lsl()
         info = self._api.get("currentdeviceinfo")
         if info is None:
             return "manual"
@@ -219,14 +224,38 @@ class NeuroPlayControl:
             self._silent_since = now
         return "starting" if now - self._silent_since < START_WAIT_S else "manual"
 
-    def _enable_lsl(self) -> None:
+    def _set_up_lsl(self) -> None:
+        """Передача LSL включена и идёт сырой сигнал: мост фильтрует сам, а сетевая помеха
+        нужна ему для оценки посадки электродов."""
+        settings = self._settings()
+        if settings.get("UseLSL") is False:
+            self._change("UseLSL", "true")
+        if settings.get("FilteredDataInLSL") is not True:
+            self._report_filtered(False)
+        elif self._change("FilteredDataInLSL", "false"):
+            self._report_filtered(self._settings().get("FilteredDataInLSL") is True)
+
+    def _settings(self) -> dict[str, Any]:
         answer = self._api.get("getallsettings") or {}
-        settings = answer.get("settings")
-        for item in settings if isinstance(settings, list) else []:
-            if isinstance(item, dict) and item.get("name") == "UseLSL":
-                if item.get("value") is False and self._due("setsettings"):
-                    self._api.get("setsettings", {"key": "UseLSL", "value": "true"})
-                return
+        items = answer.get("settings")
+        return {
+            str(item.get("name")): item.get("value")
+            for item in (items if isinstance(items, list) else [])
+            if isinstance(item, dict)
+        }
+
+    def _change(self, key: str, value: str) -> bool:
+        """`False`: команду недавно уже посылали."""
+        if not self._due(f"setsettings {key}"):
+            return False
+        self._api.get("setsettings", {"key": key, "value": value})
+        return True
+
+    def _report_filtered(self, filtered: bool) -> None:
+        with self._lock:
+            changed, self._filtered = filtered != self._filtered, filtered
+        if changed and filtered:
+            log.warning("NeuroPlayPro: не удалось выключить фильтрацию данных в LSL")
 
     def _due(self, command: str) -> bool:
         now = self._clock()
