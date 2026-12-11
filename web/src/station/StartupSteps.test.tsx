@@ -11,8 +11,8 @@ type SetupState = Extract<StateView, { kind: 'setup' }>
 
 const brainbit: SensorEntry = {
   id: 'AA:01',
-  name: 'BrainBit',
-  kind: 'brainbit',
+  name: 'NeuroPlay',
+  kind: 'lsl',
   serial: 'BB-1',
   address: 'AA:01',
   rssi: -50,
@@ -39,7 +39,7 @@ const setup = (over: Partial<SetupState> = {}): SetupState => ({
     ca_file: '',
     camera: '',
     sensors: 'hardware',
-    eeg_task: 'count',
+    circle_hold_s: 1, circle_expand_s: 3, neuroplay_path: 'x.exe',
     single_sensor: false,
     record_signals: false,
     reach_force: 0.6,
@@ -76,7 +76,7 @@ describe('setup screen while the station restarts', () => {
 
   it('keeps the last sensor list and does not claim that nothing was found', () => {
     render(<SetupScreen state={setup({ phase: 'saved' })} send={vi.fn()} />)
-    expect(screen.getByTestId('role-eeg').textContent).toContain('BrainBit')
+    expect(screen.getByTestId('role-eeg').textContent).toContain('NeuroPlay')
     expect(screen.queryByTestId('sensors-none')).toBeNull()
     expect(document.body.textContent).not.toContain('Датчики не найдены')
   })
@@ -96,11 +96,12 @@ describe('setup screen while the station restarts', () => {
     expect(screen.getByRole('button', { name: /Сохранить и запустить/ })).toBeTruthy()
   })
 
-  it('offers no EEG method choice, only the task', () => {
+  it('offers no EEG method or task choice', () => {
     render(<SetupScreen state={setup()} send={vi.fn()} />)
     expect(screen.queryByTestId('eeg-method')).toBeNull()
     expect(document.body.textContent).not.toMatch(/Метод ЭЭГ|Emotions/)
-    expect(screen.getByTestId('eeg-task')).toBeTruthy()
+    expect(screen.queryByTestId('eeg-task')).toBeNull()
+    expect(screen.getByTestId('circle-hold')).toBeTruthy()
   })
 
   it('sends the check without an EEG method', () => {

@@ -1,4 +1,4 @@
-; Extra step for the electron-builder NSIS installer.
+﻿; Extra step for the electron-builder NSIS installer.
 ;
 ; The launcher core, the sensor bridge and the games (all under resources\) keep running after
 ; the window is closed and lock their files, so an update hangs or fails. This macro replaces
@@ -28,4 +28,12 @@
     Pop $0
   ${endIf}
   Sleep 1500
+!macroend
+
+; EEG on the darts stand comes from NeuroPlayPro over LSL. It is installed by its own installer
+; (the build script puts it next to ours), so after the install we only say that it is missing.
+!macro customInstall
+  IfFileExists "$PROGRAMFILES64\Neurobotics\NeuroPlayPro\NeuroPlayPro.exe" nt_neuroplay_found
+    MessageBox MB_OK|MB_ICONINFORMATION "NeuroPlayPro не установлена. Для стенда дартса установите её (установщик NeuroPlayPro лежит рядом с установщиком стенда)." /SD IDOK
+  nt_neuroplay_found:
 !macroend

@@ -220,7 +220,7 @@ describe('calibration screen', () => {
     expect(screen.getByText('Проверка сигнала')).toBeTruthy()
     expect(screen.getByRole('img', { name: 'Проверка сигнала' }).tagName).toBe('CANVAS')
     expect(screen.getByText('Резко напрягите мышцу с датчиком: должна появиться отметка')).toBeTruthy()
-    expect(screen.getByText('Сосредоточьтесь: линия ЭЭГ растёт')).toBeTruthy()
+    expect(screen.getByText('Закройте глаза: линия ЭЭГ растёт. Откройте: падает')).toBeTruthy()
     const primary = screen.getByRole('button', { name: 'Дальше к игре' })
     expect(document.activeElement).toBe(primary)
 

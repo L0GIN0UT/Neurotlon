@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { CompactContactMap } from './ContactMap.tsx'
+import { ContactMap } from './ContactMap.tsx'
 import { Icon } from './Icon.tsx'
 import { Notice } from './Notice.tsx'
 import * as t from './texts.ts'
@@ -130,6 +130,8 @@ function RoleMenu({
 }
 
 function Serial({ d }: { d: SensorEntry }) {
+  // у потока LSL номер повторяет имя: полезнее компьютер, каналы и частота
+  if (d.kind === 'lsl') return <span>{t.SETUP.sensorsStream(d.host ?? '', d.channels, d.rate_hz)}</span>
   return d.serial ? (
     <span>
       {t.SETUP.sensorsSerialLabel} {d.serial}
@@ -163,7 +165,7 @@ function AssignedRow({
   const status = linkStatus(d)
   const muscle = d.kind === 'callibri' && d.link === 'connected'
   const streaming = d.link === 'connected'
-  const warning = streaming ? signalWarning(d.quality, d.delivery, d.kind === 'brainbit' ? 'ЭЭГ' : 'ЭМГ') : null
+  const warning = streaming ? signalWarning(d.quality, d.delivery, d.kind === 'lsl' ? 'ЭЭГ' : 'ЭМГ') : null
   const level = Math.min(1, Math.max(0, d.level ?? 0))
   return (
     <li className="sensor-row assigned" data-testid={`role-${role}`} data-role={role} tabIndex={-1}>
@@ -203,7 +205,7 @@ function AssignedRow({
       <button type="button" className="setup-action" onClick={() => send({ action: 'sensors_unassign', value: { role } })}>
         {t.SETUP.sensorsDisconnect}
       </button>
-      {d.kind === 'brainbit' && d.link === 'connected' && d.electrodes && <CompactContactMap electrodes={d.electrodes} />}
+      {d.kind === 'lsl' && d.link === 'connected' && d.electrodes && <ContactMap compact electrodes={d.electrodes} />}
     </li>
   )
 }
@@ -237,7 +239,7 @@ function FoundRow({
   return (
     <li className={`sensor-row found${d.in_range ? '' : ' stale'}`} data-testid="sensor-found">
       <span className="sensor-kind" title={t.SETUP.sensorsDeviceKind[d.kind] ?? d.kind}>
-        <Icon name={d.kind === 'brainbit' ? 'headband' : 'pulse'} />
+        <Icon name={d.kind === 'lsl' ? 'headband' : 'pulse'} />
       </span>
       <div className="sensor-main">
         <b>
@@ -247,10 +249,10 @@ function FoundRow({
           <Serial d={d} />
         </span>
         {d.link === 'failed' && d.error && <span className="sensor-error">{d.error}</span>}
-        <span className="sensor-addr">{d.address}</span>
+        {d.kind !== 'lsl' && <span className="sensor-addr">{d.address}</span>}
       </div>
       <div className="sensor-signal">
-        {d.in_range ? <RssiBars rssi={d.rssi} /> : <span className="setup-hint">{t.SETUP.sensorsOffline(Math.round(d.age_s))}</span>}
+        {d.in_range ? d.kind !== 'lsl' && <RssiBars rssi={d.rssi} /> : <span className="setup-hint">{t.SETUP.sensorsOffline(Math.round(d.age_s))}</span>}
       </div>
       <div className="sensor-action">
         {needCheck ? (

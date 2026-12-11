@@ -238,3 +238,34 @@ test('only a restart asked for by the launcher is quiet', () => {
 test('the window waits long enough for the sensors to be released', () => {
   assert.equal(lib.STOP_TIMEOUT_MS, 12000)
 })
+
+function fakeWindow() {
+  const calls = []
+  const handlers = {}
+  return {
+    calls,
+    handlers,
+    setKiosk: (v) => calls.push(['kiosk', v]),
+    setFullScreen: (v) => calls.push(['fullscreen', v]),
+    minimize: () => calls.push(['minimize']),
+    once: (name, fn) => (handlers[name] = fn),
+    removeListener: (name) => delete handlers[name],
+  }
+}
+
+test('stepAside leaves the kiosk for another program and returns to it', () => {
+  const window = fakeWindow()
+  lib.stepAside(window, { kiosk: true, fullscreen: true })
+  assert.deepEqual(window.calls, [['kiosk', false], ['fullscreen', false], ['minimize']])
+  window.calls.length = 0
+  window.handlers.restore()
+  assert.deepEqual(window.calls, [['fullscreen', true], ['kiosk', true]])
+  assert.deepEqual(window.handlers, {})
+})
+
+test('stepAside keeps a windowed station windowed', () => {
+  const window = fakeWindow()
+  lib.stepAside(window, { kiosk: false, fullscreen: false })
+  window.handlers.focus()
+  assert.deepEqual(window.calls, [['minimize']])
+})

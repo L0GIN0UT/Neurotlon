@@ -1,5 +1,4 @@
 // Модель экрана «Калибровка»: чистые функции и буфер сигналов. Без React и без DOM.
-import { BLOCKS_TOTAL } from './eegDot.ts'
 import * as t from './texts.ts'
 import type { CalibrationPartView, CalibrationStage, CalibrationStepView, SensorView, StateView } from './types.ts'
 
@@ -9,6 +8,8 @@ export type CalibratingState = Extract<StateView, { kind: 'calibrating' }>
 export const WINDOW_MS = 10_000
 /** Сколько мс после последнего кадра линия «едет» сама, пока не пришёл следующий (кадр раз в 100 мс). */
 export const EXTRAPOLATE_MS = 250
+/** Блоков в шаге ЭЭГ (`neurotlon_contracts.eeg_blocks.BLOCKS`, сверяется тестом лаунчера). */
+export const BLOCKS_TOTAL = 4
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
 /** Порог долёта по умолчанию: сила `strike`, с которой бросок или удар долетает. Настраивается
@@ -100,85 +101,47 @@ export function countdownTitle(step: CalibrationStepView): string {
   return head === t.CALIB.titleHead ? t.CALIB.countdownCalibration(rest.join(' ')) : title
 }
 
-export type EegTask = 'attention' | 'count'
-
-export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task === 'count' ? 'count' : 'attention')
-
-/** Объяснение перед шагом ЭЭГ. */
-export const eegIntro = (state: CalibratingState): string => t.CALIB.eeg.intro[eegTask(state)]
-
 export interface EegScene {
-  /** Идёт отсчёт перед блоком. */
-  prep: boolean
-  /** Текст над точкой и под ней. */
+  /** Фаза блока; пока мост её не назвал: `null`. */
+  phase: 'open' | 'closed' | null
+  /** Идёт отсчёт перед блоком: сколько секунд осталось, иначе `null`. */
+  prepLeft: number | null
+  /** Крупная строка волонтёру. */
   word: string
   hint: string
-  /** Число, от которого считают: в строке над точкой после `word`, за ним `tail`. */
-  countFrom: number | null
-  tail: string
-  /** Точка движется; иначе стоит в центре. */
-  moving: boolean
+  /** Что он скажет следом. */
+  next: string | null
+  /** Неподвижная точка: участник смотрит на неё с открытыми глазами. */
+  dot: boolean
 }
 
-/** Что в центре экрана прямо сейчас: по ходу шага от моста. */
-export function eegScene(state: CalibratingState, step: CalibrationStepView): EegScene {
-  const calm = { prep: false, countFrom: null, tail: '', moving: false }
-  if (step.status !== 'running' || (step.phase !== 'rest' && step.phase !== 'task')) {
-    return { ...calm, word: t.CALIB.getReady, hint: t.CALIB.readyHint }
+/** Что на экране прямо сейчас: по ходу шага от моста. */
+export function eegScene(step: CalibrationStepView): EegScene {
+  const phase = step.phase === 'open' || step.phase === 'closed' ? step.phase : null
+  if (step.status !== 'running' || phase === null) {
+    return { phase: null, prepLeft: null, word: t.CALIB.getReady, hint: t.CALIB.readyHint, next: null, dot: false }
   }
-  const kind = eegTask(state)
-  const task = step.phase === 'task'
-  const texts = task ? t.CALIB.eeg.task[kind] : t.CALIB.eeg.rest
-  const from = step.count_start ?? null
+  const { say, now, hint, next, startsIn, last } = t.CALIB.eeg
   const left = step.prep_left_s
   if (typeof left === 'number') {
-    const now = t.CALIB.eeg.nowTask
-    const what = !task ? t.CALIB.eeg.nowRest : kind === 'count' ? now.count(from) : now.attention
-    return { ...calm, prep: true, word: t.CALIB.eeg.now(what, Math.max(1, Math.ceil(left))), hint: texts.hint }
+    const seconds = Math.max(1, Math.ceil(left))
+    const dot = phase === 'open'
+    return { phase, prepLeft: seconds, word: say[phase], hint: startsIn(seconds), next: null, dot }
   }
-  if (task && kind === 'count' && from !== null) {
-    const { lead, tail } = t.CALIB.eeg.countFrom
-    return { ...calm, word: lead, countFrom: from, tail, hint: texts.hint }
-  }
-  return { ...calm, ...texts, moving: task && kind === 'attention' }
+  const other = phase === 'open' ? 'closed' : 'open'
+  const after = (step.segment ?? 0) >= BLOCKS_TOTAL ? last : next[other]
+  return { phase, prepLeft: null, word: now[phase], hint: hint[phase], next: after, dot: phase === 'open' }
 }
 
-/** «Круг 2 из 4» на ЭЭГ; у старого ядра номера круга нет. */
-export const roundNumber = (step: CalibrationStepView): string | null =>
-  step.round && step.rounds_total ? t.CALIB.round(step.round, step.rounds_total) : null
-
-/** «Круг 2 из 4 · Шаг 1 из 4» на ЭЭГ: круг и номер блока; пока мост блок не назвал — null. */
+/** «Блок 2 из 4»; пока мост блок не назвал: `null`. */
 export function blockNumber(step: CalibrationStepView): string | null {
   if (step.status !== 'running' || !step.segment) return null
-  const block = t.CALIB.blockNumber(step.segment, BLOCKS_TOTAL)
-  const round = roundNumber(step)
-  return round ? `${round} · ${block}` : block
+  return t.CALIB.blockNumber(step.segment, BLOCKS_TOTAL)
 }
 
-export interface PauseText {
-  title: string
-  lead: string
-}
-
-const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
-
-/** Что сказать на паузе между кругами. */
-export function pauseText(state: CalibratingState, step: CalibrationStepView): PauseText {
-  const task = eegTask(state)
-  const { pause } = t.CALIB
-  switch (step.pause) {
-    case 'verify':
-      return { title: pause.verify.title[task], lead: pause.verify.lead }
-    case 'faster':
-      return { title: pause.faster.title[task], lead: pause.faster.lead }
-    case 'disturbed': {
-      const reason = step.pause_reason?.trim()
-      return { title: pause.disturbed.title, lead: reason ? `${capital(reason)}.` : pause.disturbed.lead }
-    }
-    default:
-      return { title: pause.again.title[task], lead: pause.again.lead[task] }
-  }
-}
+/** Блоки уже шли или идут к концу: участник может сидеть с закрытыми глазами. */
+export const askToOpenEyes = (steps: readonly CalibrationStepView[]): boolean =>
+  steps.some((s) => s.step === 'blocks' && (s.status === 'done' || s.status === 'failed'))
 
 /** «Шаг 1 из 2 · ЭМГ»: где участник в калибровке. */
 export function stepNumber(state: CalibratingState, step: CalibrationStepView): string {
@@ -282,8 +245,7 @@ export function checkTips(discipline: string, state: CalibratingState): string[]
   else if (discipline === 'football' && tracks.length > 1) tips.push(t.CALIB.tipFootball)
   else if (tracks.some((s) => s.startsWith('emg'))) tips.push(t.CALIB.tipEmg)
   if (tracks.includes('eeg')) {
-    const passed = state.steps.some((s) => s.step === 'blocks' && s.status !== 'skipped')
-    tips.push(passed && eegTask(state) === 'count' ? t.CALIB.tipEegCount : t.CALIB.tipEeg)
+    tips.push(t.CALIB.tipEeg)
   }
   return tips
 }

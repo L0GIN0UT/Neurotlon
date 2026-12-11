@@ -67,7 +67,8 @@ function Body({
     case 'starting':
       return <BusyScreen title={t.STARTING} hint={t.STARTING_HINT} players={state.players} send={send} />
     case 'calibrating':
-      return <CalibrationScreen state={state} discipline={discipline} config={config} send={send} />
+      return <CalibrationScreen
+          neuroplay={snapshot.neuroplay ?? null} state={state} discipline={discipline} config={config} send={send} />
     case 'playing':
       return (
         <PlayingScreen

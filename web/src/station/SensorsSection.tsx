@@ -1,3 +1,4 @@
+import { NeuroPlayStatus } from './NeuroPlayStatus.tsx'
 import { Select } from './Select.tsx'
 import type { SelectOption } from './Select.tsx'
 import { SensorList } from './SensorList.tsx'
@@ -39,6 +40,10 @@ export function SensorsSection({
 }) {
   if (!state.sensors_available) return null
 
+  // поток виден, если он есть в списке и в эфире
+  const noStream = !(state.sensors?.devices ?? []).some((d) => d.kind === 'lsl' && d.in_range)
+  const program = fields.sensors === 'hardware' ? (state.neuroplay ?? null) : null
+
   return (
     <div className="setup-field setup-sensors">
       <span className="setup-label" id="setup-sensors-label">
@@ -51,6 +56,25 @@ export function SensorsSection({
         onChange={(sensors) => setFields((f) => ({ ...f, sensors }))}
       />
       <span className="setup-hint">{t.SETUP.sensorsModeHint[fields.sensors] ?? ''}</span>
+      {program && (
+        <>
+          <NeuroPlayStatus view={program} send={send} noStream={noStream} />
+          <label className="setup-field">
+            <span className="setup-label">{t.SETUP.neuroplayPath}</span>
+            <span className="setup-input">
+              <input
+                value={fields.neuroplay_path ?? ''}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => {
+                  const neuroplay_path = event.target.value
+                  setFields((f) => ({ ...f, neuroplay_path }))
+                }}
+              />
+            </span>
+          </label>
+        </>
+      )}
       {fields.sensors === 'hardware' && (
         <SensorList
           sensors={state.sensors}

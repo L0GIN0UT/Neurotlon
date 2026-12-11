@@ -10,6 +10,9 @@
     4. собирает один установщик Electron (NSIS) с нашей иконкой: нужная игра выбирается
        на стенде по дисциплине станции, которую сообщает сервер по токену.
 
+  Рядом с установщиком кладётся установщик NeuroPlayPro (-NeuroPlaySetup), если он есть: повязку
+  стенда дартса читает эта программа и отдаёт по LSL.
+
   Нужен интернет (npm, PyInstaller, движок Electron, NSIS). Готовые установщики лежат в
   launcher\electron\dist и переносятся на стенды без интернета: на стенде достаточно запустить
   установщик, при первом запуске админ вводит адрес сервера и токен станции.
@@ -25,7 +28,9 @@ param(
     [string[]] $Games = @('Darts', 'Football', 'Pong'),
     [switch] $SkipWeb,
     [switch] $SkipCore,
-    [string] $BuildsDir = ''
+    [string] $BuildsDir = '',
+    # Установщик NeuroPlayPro: кладётся рядом с нашим, внутрь не встраивается.
+    [string] $NeuroPlaySetup = 'D:\NeuroPlayPro-1.12.7-Setup.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -95,7 +100,7 @@ if (-not $SkipCore) {
                 --paths bci-bridge\src --paths shared\python\src `
                 --add-data "$repo\shared\sensor-discovery.schema.json;shared" `
                 --collect-data jsonschema_specifications --collect-data jsonschema `
-                --collect-all neurosdk --collect-all em_st_artifacts `
+                --collect-all neurosdk --collect-all pylsl `
                 --distpath "$work\out" --workpath "$work\work" --specpath "$work\spec" `
                 bci-bridge\station_bridge.py
         } finally { Pop-Location }
@@ -135,6 +140,13 @@ Invoke-Step 'Установщик (NSIS)' {
     try {
         npx electron-builder --win "--config.nsis.artifactName=Neurotlon-Station-Setup-`${version}.exe"
     } finally { Pop-Location }
+}
+
+if (Test-Path $NeuroPlaySetup) {
+    Copy-Item $NeuroPlaySetup (Join-Path $electron 'dist') -Force
+    Write-Host "Рядом положен установщик NeuroPlayPro: $(Split-Path $NeuroPlaySetup -Leaf)"
+} else {
+    Write-Warning "Нет $NeuroPlaySetup: NeuroPlayPro на стенд дартса поставьте отдельно"
 }
 
 Write-Host ''
