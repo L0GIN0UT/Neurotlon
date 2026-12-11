@@ -1,22 +1,14 @@
-"""Протокол калибровки ЭЭГ блоками (`shared/bridge-protocol.md`, «Калибровка ЭЭГ блоками»).
+"""Калибровка ЭЭГ по глазам (`shared/bridge-protocol.md`, «Калибровка ЭЭГ блоками»).
 
 Общие числа моста, лаунчера и игр: не копировать, а импортировать отсюда.
 """
 
 from __future__ import annotations
 
-from typing import Final, Literal, get_args
+from typing import Final, Literal
 
-BlockPhase = Literal["rest", "task"]
-EegTask = Literal["attention", "count"]
-DotSpeed = Literal["calm", "fast", "very_fast"]
-"""Скорость движущейся точки задачи на внимание; те же значения в `web/src/station/eegDot.ts`."""
-DOT_SPEEDS: Final[tuple[DotSpeed, ...]] = get_args(DotSpeed)
-DOT_SPEED_MAX: Final = 0.96
-"""Предел скорости точки, высот окна в секунду: вдвое выше «очень быстрой»."""
-RoundVerdict = Literal["confirmed", "candidate", "weak", "disturbed", "link"]
-"""Итог круга калибровки (`calibration.verdict`, «Круги калибровки»)."""
-FEATURE_EEG_ROUNDS: Final = "eeg_rounds"
+BlockPhase = Literal["open", "closed"]
+"""Фаза блока: глаза открыты или закрыты."""
 
 BLOCK_S: Final = 15
 """Длительность одного блока, с."""
@@ -24,11 +16,17 @@ BLOCK_S: Final = 15
 PREP_S: Final = 3
 """Отсчёт перед каждым блоком, с."""
 
-BLOCKS: Final[tuple[BlockPhase, ...]] = ("rest", "task", "rest", "task")
+SKIP_S: Final = 2
+"""Начало блока, которое не идёт в расчёт (человек закрывает или открывает глаза), с."""
+
+BLOCKS: Final[tuple[BlockPhase, ...]] = ("open", "closed", "open", "closed")
 """Фазы блоков по порядку."""
 
-ROUNDS_MAX: Final = 4
-"""Столько засчитанных кругов делает клиент, прежде чем предложить запасную шкалу."""
+FEATURE_EEG_BLOCKS: Final = "eeg_blocks"
+FEATURE_EYES_CLOSED: Final = "eyes_closed"
+"""Мост присылает `sample.signals.eeg.eyes_closed`."""
 
-TRIAL_MIN_S: Final = 30
-"""Раньше этого времени пробу с ЭЭГ не заканчивают: по ней уточняется шкала, с."""
+EYES_CLOSED_AT: Final = 0.6
+"""По умолчанию глаза считаются закрытыми при значении `eeg` не меньше этого."""
+EYES_OPEN_AT: Final = 0.4
+"""По умолчанию глаза снова открыты при значении не больше этого."""

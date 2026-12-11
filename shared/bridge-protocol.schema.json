@@ -11,7 +11,6 @@
     { "$ref": "#/$defs/Strike" },
     { "$ref": "#/$defs/Calibrate" },
     { "$ref": "#/$defs/Reset" },
-    { "$ref": "#/$defs/Trial" },
     { "$ref": "#/$defs/Electrodes" }
   ],
   "$defs": {
@@ -32,47 +31,20 @@
       "enum": ["ok", "poor", "bad", "flat", "rail", "recovering"]
     },
     "CalibrationStep": {
-      "enum": ["rest", "contract", "cycle", "baseline", "focus", "blocks"]
+      "enum": ["rest", "contract", "cycle", "blocks"]
     },
     "Phase": {
       "enum": ["tense", "relax"]
     },
     "BlockPhase": {
-      "enum": ["rest", "task"]
-    },
-    "EegTask": {
-      "enum": ["attention", "count"]
-    },
-    "RoundVerdict": {
-      "$comment": "итог круга калибровки: confirmed - проверка пройдена, candidate - нужен проверочный круг, weak - различие слабое, disturbed - помехи или мышцы, link - пропали данные",
-      "enum": ["confirmed", "candidate", "weak", "disturbed", "link"]
-    },
-    "DotSpeed": {
-      "$comment": "скорость движущейся точки задачи на внимание, только для записи: название настройки или предел скорости в высотах окна в секунду",
-      "anyOf": [
-        { "enum": ["calm", "fast", "very_fast"] },
-        { "type": "number", "exclusiveMinimum": 0, "maximum": 0.96 }
-      ]
-    },
-    "EegMethod": {
-      "enum": ["emotions", "alpha"]
+      "$comment": "блоки калибровки ЭЭГ: глаза открыты и закрыты",
+      "enum": ["open", "closed"]
     },
     "Feature": {
-      "$comment": "eeg_focus устарел: его заменяют eeg_blocks и eeg_trial",
-      "enum": [
-        "burst",
-        "emg_cycle",
-        "baseline_duration",
-        "calibration_state",
-        "strike",
-        "eeg_focus",
-        "eeg_blocks",
-        "eeg_trial",
-        "eeg_rounds"
-      ]
+      "enum": ["burst", "emg_cycle", "calibration_state", "strike", "eeg_blocks", "eyes_closed"]
     },
     "ElectrodeName": {
-      "enum": ["O1", "O2", "T3", "T4"]
+      "enum": ["Fp1", "Fp2", "T3", "T4", "O1", "O2"]
     },
     "Electrode": {
       "type": "object",
@@ -81,13 +53,13 @@
       "properties": {
         "name": { "$ref": "#/$defs/ElectrodeName" },
         "quality": { "enum": ["good", "unstable", "bad", "none"] },
-        "reason": { "enum": ["flat", "rail", "offset", "mains", "noise"] }
+        "reason": { "enum": ["flat", "mains", "noise"] }
       }
     },
     "ElectrodeList": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 4,
+      "maxItems": 6,
       "items": { "$ref": "#/$defs/Electrode" }
     },
     "Electrodes": {
@@ -130,8 +102,6 @@
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/Feature" }
         },
-        "eeg_method": { "$ref": "#/$defs/EegMethod" },
-        "eeg_task": { "$ref": "#/$defs/EegTask" },
         "calibrated": {
           "type": "array",
           "uniqueItems": true,
@@ -142,21 +112,6 @@
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/SignalName" }
         }
-      },
-      "dependentSchemas": {
-        "eeg_method": { "$ref": "#/$defs/HasEegSignal" },
-        "eeg_task": { "$ref": "#/$defs/HasEegSignal" }
-      }
-    },
-    "HasEegSignal": {
-      "properties": {
-        "signals": {
-          "contains": {
-            "type": "object",
-            "required": ["name"],
-            "properties": { "name": { "const": "eeg" } }
-          }
-        }
       }
     },
     "Reading": {
@@ -165,11 +120,16 @@
       "properties": {
         "value": { "type": "number", "minimum": 0, "maximum": 1 },
         "valid": { "type": "boolean" },
-        "reason": { "$ref": "#/$defs/InvalidReason" }
+        "reason": { "$ref": "#/$defs/InvalidReason" },
+        "eyes_closed": { "type": "boolean" }
       },
       "if": { "properties": { "valid": { "const": false } } },
-      "then": { "required": ["reason"] },
+      "then": { "required": ["reason"], "not": { "required": ["eyes_closed"] } },
       "else": { "not": { "required": ["reason"] } }
+    },
+    "EmgReading": {
+      "allOf": [{ "$ref": "#/$defs/Reading" }],
+      "not": { "required": ["eyes_closed"] }
     },
     "Sample": {
       "type": "object",
@@ -181,7 +141,8 @@
           "type": "object",
           "minProperties": 1,
           "propertyNames": { "$ref": "#/$defs/SignalName" },
-          "additionalProperties": { "$ref": "#/$defs/Reading" }
+          "properties": { "eeg": { "$ref": "#/$defs/Reading" } },
+          "additionalProperties": { "$ref": "#/$defs/EmgReading" }
         }
       }
     },
@@ -214,16 +175,7 @@
         },
         "phase_left_s": { "type": "number", "minimum": 0, "maximum": 15 },
         "prep_left_s": { "type": "number", "minimum": 0, "maximum": 5 },
-        "fallback": { "type": "boolean" },
-        "verdict": { "$ref": "#/$defs/RoundVerdict" },
-        "verify": { "type": "boolean" },
-        "auc": { "type": "number", "minimum": 0, "maximum": 1 },
-        "pooled_auc": { "type": "number", "minimum": 0, "maximum": 1 }
-      },
-      "dependentRequired": {
-        "verify": ["verdict"],
-        "auc": ["verdict"],
-        "pooled_auc": ["verdict"]
+        "fallback": { "type": "boolean" }
       },
       "allOf": [
         {
@@ -244,15 +196,6 @@
           "if": { "required": ["prep_left_s"] },
           "then": {
             "properties": { "step": { "const": "blocks" }, "status": { "const": "running" } }
-          }
-        },
-        {
-          "if": { "required": ["verdict"] },
-          "then": {
-            "properties": { "step": { "const": "blocks" }, "status": { "enum": ["done", "failed"] } },
-            "if": { "properties": { "verdict": { "const": "confirmed" } } },
-            "then": { "properties": { "status": { "const": "done" } } },
-            "else": { "properties": { "status": { "const": "failed" } } }
           }
         },
         {
@@ -313,33 +256,12 @@
               }
             }
           ]
-        },
-        "duration_s": { "type": "number", "minimum": 5, "maximum": 30 },
-        "task": { "$ref": "#/$defs/EegTask" },
-        "dot_speed": { "$ref": "#/$defs/DotSpeed" },
-        "round": { "type": "integer", "minimum": 1, "maximum": 99 },
-        "verify": { "type": "boolean" }
+        }
       },
-      "dependentRequired": { "verify": ["round"] },
       "allOf": [
         {
-          "if": {
-            "required": ["step"],
-            "properties": { "step": { "enum": ["focus", "blocks"] } }
-          },
+          "if": { "required": ["step"], "properties": { "step": { "const": "blocks" } } },
           "then": { "properties": { "signal": { "const": "eeg" } } }
-        },
-        {
-          "if": { "required": ["task"] },
-          "then": { "properties": { "step": { "const": "blocks" } } }
-        },
-        {
-          "if": { "required": ["round"] },
-          "then": { "properties": { "step": { "const": "blocks" } } }
-        },
-        {
-          "if": { "required": ["dot_speed"] },
-          "then": { "properties": { "step": { "const": "blocks" } } }
         }
       ]
     },
@@ -349,19 +271,6 @@
       "properties": {
         "type": { "const": "reset" }
       }
-    },
-    "Trial": {
-      "type": "object",
-      "required": ["type", "signal", "event"],
-      "properties": {
-        "type": { "const": "trial" },
-        "signal": { "const": "eeg" },
-        "event": { "enum": ["start", "end", "applied", "kept"] },
-        "reason": { "type": "string", "minLength": 1, "maxLength": 200 }
-      },
-      "if": { "required": ["event"], "properties": { "event": { "const": "kept" } } },
-      "then": { "required": ["reason"] },
-      "else": { "not": { "required": ["reason"] } }
     }
   }
 }

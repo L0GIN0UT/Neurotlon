@@ -4,7 +4,7 @@
   "title": "Sensor discovery: bridge <-> launcher",
   "$defs": {
     "DeviceKind": {
-      "enum": ["brainbit", "callibri"]
+      "enum": ["lsl", "callibri"]
     },
     "LinkState": {
       "enum": ["connecting", "connected", "failed", "lost"]
@@ -12,10 +12,10 @@
     "DeviceId": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 64
+      "maxLength": 128
     },
     "ElectrodeName": {
-      "enum": ["O1", "O2", "T3", "T4"]
+      "enum": ["Fp1", "Fp2", "T3", "T4", "O1", "O2"]
     },
     "Electrode": {
       "type": "object",
@@ -24,13 +24,13 @@
       "properties": {
         "name": { "$ref": "#/$defs/ElectrodeName" },
         "quality": { "enum": ["good", "unstable", "bad", "none"] },
-        "reason": { "enum": ["flat", "rail", "offset", "mains", "noise"] }
+        "reason": { "enum": ["flat", "mains", "noise"] }
       }
     },
     "ElectrodeList": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 4,
+      "maxItems": 6,
       "items": { "$ref": "#/$defs/Electrode" }
     },
     "Item": {
@@ -44,7 +44,10 @@
         "serial": { "type": "string", "maxLength": 128 },
         "address": { "$ref": "#/$defs/DeviceId" },
         "rssi": { "type": ["integer", "null"], "minimum": -127, "maximum": 0 },
-        "age_ms": { "type": "integer", "minimum": 0, "maximum": 3600000 }
+        "age_ms": { "type": "integer", "minimum": 0, "maximum": 3600000 },
+        "host": { "type": "string", "maxLength": 128 },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 512 },
+        "rate_hz": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 }
       }
     },
     "Hello": {

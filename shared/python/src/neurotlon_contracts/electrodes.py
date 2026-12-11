@@ -1,4 +1,4 @@
-"""Качество посадки электродов BrainBit: имена и значения из `shared/bridge-protocol.md`.
+"""Качество посадки электродов ЭЭГ: имена и значения из `shared/bridge-protocol.md`.
 
 Один вид пункта в обоих обменах: `electrodes` (мост → игра и лаунчер) и `link.electrodes`
 (`shared/sensor-discovery.md`).
@@ -10,12 +10,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast, get_args
 
-ElectrodeName = Literal["O1", "O2", "T3", "T4"]
+ElectrodeName = Literal["Fp1", "Fp2", "T3", "T4", "O1", "O2"]
 ElectrodeQuality = Literal["good", "unstable", "bad", "none"]
-ElectrodeReason = Literal["flat", "rail", "offset", "mains", "noise"]
+ElectrodeReason = Literal["flat", "mains", "noise"]
 
 ELECTRODES: tuple[ElectrodeName, ...] = get_args(ElectrodeName)
-"""Порядок столбцов отсчётов BrainBit."""
+"""Порядок показа; каналы LSL сопоставляются по имени, не по номеру."""
 QUALITIES: tuple[ElectrodeQuality, ...] = get_args(ElectrodeQuality)
 REASONS: tuple[ElectrodeReason, ...] = get_args(ElectrodeReason)
 

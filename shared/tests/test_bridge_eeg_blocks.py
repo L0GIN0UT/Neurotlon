@@ -1,4 +1,4 @@
-"""Калибровка ЭЭГ блоками и проба в `bridge-protocol.schema.json`."""
+"""Калибровка ЭЭГ по глазам, `eyes_closed` и электроды в схемах `shared/`."""
 
 import json
 from pathlib import Path
@@ -15,11 +15,6 @@ DEFS = SCHEMA["$defs"]
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 EEG = {"name": "eeg", "state": "connected"}
-EMG = {"name": "emg", "state": "connected"}
-
-
-def calibrate(**fields: Any) -> dict[str, Any]:
-    return {"type": "calibrate", "signal": "eeg", "step": "blocks", **fields}
 
 
 def running(**fields: Any) -> dict[str, Any]:
@@ -36,37 +31,32 @@ def failed(**fields: Any) -> dict[str, Any]:
     return running(status="failed", reason="нет разницы", **fields)
 
 
-def trial(event: str, **fields: Any) -> dict[str, Any]:
-    return {"type": "trial", "signal": "eeg", "event": event, **fields}
-
-
-def hello(**fields: Any) -> dict[str, Any]:
-    return {"type": "hello", "protocol": 1, "signals": [EEG, EMG], **fields}
+def sample(signal: str = "eeg", **reading: Any) -> dict[str, Any]:
+    value = {"value": 0.7, "valid": True, **reading}
+    return {"type": "sample", "t_ms": 1, "signals": {signal: value}}
 
 
 @pytest.mark.parametrize(
     "message",
     [
-        calibrate(),
-        calibrate(task="attention"),
-        calibrate(task="count"),
+        {"type": "calibrate", "signal": "eeg", "step": "blocks"},
         running(),
-        running(progress=0.0, segment=1, phase="rest", prep_left_s=3, phase_left_s=15),
-        running(segment=4, phase="task", phase_left_s=0),
-        running(prep_left_s=0),
+        running(progress=0.0, segment=1, phase="open", prep_left_s=3, phase_left_s=15),
+        running(segment=4, phase="closed", phase_left_s=0),
         running(prep_left_s=5),
         running(status="done"),
         failed(),
         failed(fallback=True),
-        failed(fallback=False),
-        # отказ на неподходящий сигнал сам остаётся допустимым сообщением
-        {**failed(), "signal": "emg"},
-        hello(features=["eeg_blocks", "eeg_trial"], eeg_task="count", focused=["eeg"]),
-        hello(features=["eeg_focus"]),
-        trial("start"),
-        trial("end"),
-        trial("applied"),
-        trial("kept", reason="проба короче 30 с"),
+        sample(eyes_closed=True),
+        sample(eyes_closed=False),
+        sample(),
+        {
+            "type": "hello",
+            "protocol": 1,
+            "signals": [EEG],
+            "features": ["eeg_blocks", "eyes_closed"],
+            "focused": ["eeg"],
+        },
     ],
 )
 def test_valid(message: dict[str, Any]) -> None:
@@ -76,34 +66,24 @@ def test_valid(message: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     "message",
     [
-        calibrate(signal="emg"),
-        calibrate(task="gaze"),
-        calibrate(step="baseline", task="count"),
-        calibrate(step="cycle", signal="emg", task="attention"),
+        {"type": "calibrate", "signal": "emg", "step": "blocks"},
+        {"type": "calibrate", "signal": "eeg", "step": "baseline"},
+        {"type": "calibrate", "signal": "eeg", "step": "focus"},
         running(segment=5),
-        running(segment=0),
+        running(phase="rest"),
+        running(phase="task"),
         running(phase="tense"),
         running(phase_left_s=15.1),
         running(prep_left_s=5.1),
-        running(prep_left_s=-0.1),
         running(status="done", prep_left_s=1),
-        {**running(prep_left_s=1), "step": "cycle", "signal": "emg"},
-        {**running(phase="rest"), "step": "cycle", "signal": "emg"},
+        {**running(phase="open"), "step": "cycle", "signal": "emg"},
         running(fallback=True),
-        running(status="done", fallback=True),
-        {**failed(fallback=True), "step": "focus"},
         failed(fallback="yes"),
-        {"type": "calibration", "signal": "eeg", "step": "blocks", "status": "failed"},
-        hello(eeg_task="gaze"),
-        {"type": "hello", "protocol": 1, "signals": [EMG], "eeg_task": "count"},
-        trial("stop"),
-        trial("kept"),
-        trial("kept", reason=""),
-        trial("applied", reason="лишнее"),
-        trial("start", reason="лишнее"),
-        {"type": "trial", "event": "start"},
-        {"type": "trial", "signal": "emg", "event": "start"},
-        {"type": "trial", "signal": "eeg"},
+        sample(eyes_closed="yes"),
+        sample("emg", eyes_closed=True),
+        sample(valid=False, reason="artifact", eyes_closed=True),
+        {"type": "trial", "signal": "eeg", "event": "start"},
+        {"type": "hello", "protocol": 1, "signals": [EEG], "features": ["eeg_rounds"]},
     ],
 )
 def test_invalid(message: dict[str, Any]) -> None:
@@ -114,20 +94,17 @@ def test_invalid(message: dict[str, Any]) -> None:
 def test_block_constants() -> None:
     assert eeg_blocks.BLOCK_S == 15
     assert eeg_blocks.PREP_S == 3
-    assert eeg_blocks.BLOCKS == ("rest", "task", "rest", "task")
-    assert eeg_blocks.TRIAL_MIN_S == 30
+    assert eeg_blocks.SKIP_S == 2
+    assert eeg_blocks.BLOCKS == ("open", "closed", "open", "closed")
+    assert 0 < eeg_blocks.EYES_OPEN_AT < eeg_blocks.EYES_CLOSED_AT < 1
 
 
 def test_constants_fit_schema() -> None:
     calibration = DEFS["Calibration"]["properties"]
     blocks_rule = DEFS["Calibration"]["allOf"][1]["then"]["properties"]
     assert set(DEFS["BlockPhase"]["enum"]) == set(get_args(eeg_blocks.BlockPhase))
-    assert set(eeg_blocks.BLOCKS) == set(DEFS["BlockPhase"]["enum"])
     assert blocks_rule["segment"]["maximum"] == len(eeg_blocks.BLOCKS)
     assert calibration["phase_left_s"]["maximum"] == eeg_blocks.BLOCK_S
     assert calibration["prep_left_s"]["maximum"] >= eeg_blocks.PREP_S
-
-
-def test_docs_name_the_trial_minimum() -> None:
-    text = (SHARED / "game-launch.md").read_text(encoding="utf-8")
-    assert f"min({eeg_blocks.TRIAL_MIN_S}, длительность пробы)" in text
+    features = DEFS["Feature"]["enum"]
+    assert {eeg_blocks.FEATURE_EEG_BLOCKS, eeg_blocks.FEATURE_EYES_CLOSED} <= set(features)
