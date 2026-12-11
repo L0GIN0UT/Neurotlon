@@ -36,6 +36,9 @@ namespace Neurotlon
 
         public float LagSeconds { get; private set; }
 
+        // true: рывок, пришедший при закрытых глазах, не засчитывается вместе со своим strike (дартс).
+        public bool IgnoreWithEyesClosed { get; set; }
+
         // onLevel, offLevel: пороги уровня для моста без burst, задаёт игра. signals: хотя бы один.
         public NeurotlonBridgeStrikeSource(NeurotlonBridge bridge, float onLevel, float offLevel, params string[] signals)
         {
@@ -106,8 +109,11 @@ namespace Neurotlon
             {
                 bool crossed = Crossed(i);
                 int seq = 0;
-                bool fired = bridge.BurstSupported ? bridge.TryTakeBurst(signals[i], out seq) : crossed;
+                bool eyesClosed = false;
+                bool fired = bridge.BurstSupported ? bridge.TryTakeBurst(signals[i], out seq, out eyesClosed) : crossed;
                 bridge.DiscardBursts(signals[i]);
+                if (!bridge.BurstSupported) eyesClosed = bridge.EyesClosed;
+                if (eyesClosed && IgnoreWithEyesClosed) continue;
                 if (!fired || (collecting && (windowClosed || struck[i]))) continue;
                 struck[i] = true;
                 seqs[i] = seq;

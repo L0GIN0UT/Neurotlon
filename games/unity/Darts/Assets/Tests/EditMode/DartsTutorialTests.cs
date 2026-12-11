@@ -7,14 +7,6 @@ namespace Neurotlon.Games.Darts.Tests
     {
         const float Dt = 0.01f;
 
-        // Шагает seconds секунд с постоянным сосредоточением; возвращает последний результат.
-        static bool Run(DartsTutorial t, int step, float concentration, float seconds)
-        {
-            bool result = false;
-            for (float time = 0f; time < seconds; time += Dt) result = t.Update(step, Dt, concentration);
-            return result;
-        }
-
         static DartsRules Practice()
         {
             var random = new Random(1);
@@ -35,77 +27,38 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void OneStepPerMechanicFocusThrowThenStrong()
+        public void OneStepPerMechanicEyesThrowThenStrong()
         {
-            Assert.AreEqual(0, DartsTutorial.FocusStep);
+            Assert.AreEqual(0, DartsTutorial.EyesStep);
             Assert.AreEqual(1, DartsTutorial.ThrowStep);
             Assert.AreEqual(2, DartsTutorial.StrongStep);
             Assert.AreEqual(3, DartsTutorial.StepCount);
         }
 
         [Test]
-        public void FocusIsNotDoneWhileConcentrationIsLow()
-        {
-            var t = new DartsTutorial();
-            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.39f, 5f));
-            Assert.AreEqual(0f, t.FocusHeld, 1e-6f);
-        }
-
-        [Test]
-        public void FocusIsDoneAfterHalfASecondAtOrAboveTheLevel()
-        {
-            var t = new DartsTutorial();
-            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.4f, 0.4f));
-            Assert.IsTrue(Run(t, DartsTutorial.FocusStep, 0.4f, 0.2f));
-        }
-
-        // Слабый участник: сигнал ходит от 0,2 до 0,55 с периодом 6 с и до 0,6 не доходит. Через сглаживание правил
-        // шаг всё равно проходится за одну попытку.
-        [Test]
-        public void AWeakEegSignalPassesTheFocusStepThroughTheRules()
+        public void TheEyesStepIsDoneWhenTheCircleBecomesNarrow()
         {
             var t = new DartsTutorial();
             var rules = Practice();
             bool passed = false;
-            for (float time = 0f; time < NeurotlonTutorial.StepSeconds && !passed; time += Dt)
+            for (int i = 0; i < 100; i++) rules.Step(Dt, 0.9f);
+            Assert.IsFalse(t.Update(DartsTutorial.EyesStep, rules.Circle.IsNarrow), "глаза открыты");
+            float time = 0f;
+            for (; time < NeurotlonTutorial.StepSeconds && !passed; time += Dt)
             {
-                rules.Step(Dt, 0.375f - 0.175f * (float)Math.Cos(time * Math.PI / 3.0));
-                passed = t.Update(DartsTutorial.FocusStep, Dt, rules.Concentration);
+                rules.Step(Dt, 0.7f, true);
+                passed = t.Update(DartsTutorial.EyesStep, rules.Circle.IsNarrow);
             }
             Assert.IsTrue(passed);
-        }
-
-        [Test]
-        public void ARestingEegSignalDoesNotPassTheFocusStep()
-        {
-            var t = new DartsTutorial();
-            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.15f, NeurotlonTutorial.StepSeconds));
-        }
-
-        [Test]
-        public void FocusResetsWhenConcentrationDropsBelowTheLevel()
-        {
-            var t = new DartsTutorial();
-            Run(t, DartsTutorial.FocusStep, 0.9f, 0.4f);
-            t.Update(DartsTutorial.FocusStep, Dt, 0.3f);
-            Assert.AreEqual(0f, t.FocusHeld, 1e-6f);
-            Assert.IsFalse(Run(t, DartsTutorial.FocusStep, 0.9f, 0.4f));        // накопление началось заново
-            Assert.IsTrue(Run(t, DartsTutorial.FocusStep, 0.9f, 0.2f));
-        }
-
-        [Test]
-        public void FocusStaysDoneOnceCounted()
-        {
-            var t = new DartsTutorial();
-            Assert.IsTrue(Run(t, DartsTutorial.FocusStep, 0.9f, 0.7f));
-            Assert.IsTrue(t.Update(DartsTutorial.FocusStep, Dt, 0f));
+            Assert.Greater(time, 0.5f, "круг сужается постепенно");
+            Assert.IsTrue(t.Update(DartsTutorial.EyesStep, false), "засчитанное остаётся");
         }
 
         [Test]
         public void ThrowIsNotDoneWithoutAThrowEvent()
         {
             var t = new DartsTutorial();
-            Assert.IsFalse(Run(t, DartsTutorial.ThrowStep, 1f, 3f));
+            Assert.IsFalse(t.Update(DartsTutorial.ThrowStep, true));
         }
 
         [Test]
@@ -115,7 +68,7 @@ namespace Neurotlon.Games.Darts.Tests
             var rules = Practice();
             rules.Raised += t.NoteEvent;
             Assert.IsTrue(rules.Throw(0.1f));
-            Assert.IsTrue(t.Update(DartsTutorial.ThrowStep, Dt, 0f));
+            Assert.IsTrue(t.Update(DartsTutorial.ThrowStep, false));
         }
 
         [Test]
@@ -126,7 +79,7 @@ namespace Neurotlon.Games.Darts.Tests
             rules.Raised += t.NoteEvent;
             ThrowAndLand(rules, 0.1f);
             ThrowAndLand(rules, 0.2f);
-            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, Dt, 1f));
+            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, true));
         }
 
         [Test]
@@ -136,9 +89,9 @@ namespace Neurotlon.Games.Darts.Tests
             var rules = Practice();
             rules.Raised += t.NoteEvent;
             Assert.IsTrue(rules.Throw(0.9f));
-            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, Dt, 0f), "дротик ещё летит");
+            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, false), "дротик ещё летит");
             Fly(rules);
-            Assert.IsTrue(t.Update(DartsTutorial.StrongStep, Dt, 0f));
+            Assert.IsTrue(t.Update(DartsTutorial.StrongStep, false));
         }
 
         [Test]
@@ -147,11 +100,11 @@ namespace Neurotlon.Games.Darts.Tests
             var t = new DartsTutorial();
             t.NoteEvent(new DartsEvent(DartsEventKind.Throw, 0));
             t.NoteEvent(new DartsEvent(DartsEventKind.Hit, 2));
-            t.Update(DartsTutorial.ThrowStep, Dt, 0f);
+            t.Update(DartsTutorial.ThrowStep, false);
             t.Reset();
             Assert.IsFalse(t.Done);
-            Assert.IsFalse(t.Update(DartsTutorial.ThrowStep, Dt, 0f));
-            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, Dt, 0f));
+            Assert.IsFalse(t.Update(DartsTutorial.ThrowStep, false));
+            Assert.IsFalse(t.Update(DartsTutorial.StrongStep, false));
         }
 
         [Test]

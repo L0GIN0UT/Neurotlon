@@ -31,7 +31,7 @@ POINTS_PER_SECOND = 1.0
 MAX_POINTS = 1000.0  # потолок схемы result.json
 
 SIGNAL_TITLES = {
-    "eeg": "Расслабление",
+    "eeg": "Глаза закрыты",
     "emg": "Сила мышцы",
     "emg_left": "Левый игрок",
     "emg_right": "Правый игрок",

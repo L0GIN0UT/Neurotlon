@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using NUnit.Framework;
 
 namespace Neurotlon.Games.Darts.Tests
@@ -45,16 +44,10 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(60f, NeurotlonTrial.SecondsFromArgs(new[] { "--trial-seconds" }, 60f));
         }
 
-        static NeurotlonTrial Eeg(float seconds, List<string> sent)
-        {
-            return new NeurotlonTrial(seconds, true, sent.Add);
-        }
-
         [Test]
         public void WithEegTheVolunteerCannotEndBeforeThirtySeconds()
         {
-            var sent = new List<string>();
-            var trial = Eeg(60f, sent);
+            var trial = new NeurotlonTrial(60f, true);
             trial.Update(29.5f);
             Assert.AreEqual(0.5f, trial.EndWaitLeft, 1e-4f);
             Assert.IsFalse(trial.End());
@@ -64,55 +57,25 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(0f, trial.EndWaitLeft);
             Assert.IsTrue(trial.End());
             Assert.IsTrue(trial.Finished);
-            CollectionAssert.AreEqual(new[] { "start", "end" }, sent);
         }
 
         [Test]
         public void AShortEegTrialLastsWhole()
         {
-            var sent = new List<string>();
-            var trial = Eeg(20f, sent);
+            var trial = new NeurotlonTrial(20f, true);
             trial.Update(19f);
             Assert.AreEqual(1f, trial.EndWaitLeft, 1e-4f);
             Assert.IsFalse(trial.End());
             trial.Update(2f);
             Assert.IsTrue(trial.Finished);
-            CollectionAssert.AreEqual(new[] { "start", "end" }, sent);
         }
 
         [Test]
-        public void WithoutEegTheTrialEndsAtOnceAndReportsNothing()
+        public void WithoutEegTheTrialMayBeEndedAtOnce()
         {
-            var sent = new List<string>();
-            var trial = new NeurotlonTrial(60f, false, sent.Add);
+            var trial = new NeurotlonTrial(60f);
             Assert.AreEqual(0f, trial.EndWaitLeft);
             Assert.IsTrue(trial.End());
-            CollectionAssert.IsEmpty(sent);
-        }
-
-        // Пауза (потерян датчик) и прерывание: Update и End не зовут, значит end не уходит.
-        [Test]
-        public void TheEndIsReportedOnceAndOnlyWhenTheTrialReallyEnds()
-        {
-            var sent = new List<string>();
-            var trial = Eeg(40f, sent);
-            trial.Update(10f);
-            trial.Update(0f);
-            CollectionAssert.AreEqual(new[] { "start" }, sent);
-            trial.Update(30f);
-            trial.Update(1f);
-            trial.End();
-            CollectionAssert.AreEqual(new[] { "start", "end" }, sent);
-        }
-
-        [Test]
-        public void AZeroLengthEegTrialReportsNothing()
-        {
-            var sent = new List<string>();
-            var trial = Eeg(0f, sent);
-            trial.Update(1f);
-            trial.End();
-            CollectionAssert.IsEmpty(sent);
         }
 
         [Test]

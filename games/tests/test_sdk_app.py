@@ -392,3 +392,15 @@ def test_pong_preparation_is_not_cut_by_time(tmp_path: Path) -> None:
     game.tick(0.1, [key(pygame.K_ESCAPE)])
     to_playing(game)
     assert not (tmp_path / "result.json").exists()
+
+
+def test_eyes_closed_comes_only_from_a_valid_eeg_reading(tmp_path: Path) -> None:
+    launch = make_launch("darts", tmp_path / "result.json")
+    signals, bridge = make_signals(launch)
+    assert signals.eyes_closed() is False
+    bridge.set_value("eeg", 0.9, eyes_closed=True)
+    assert signals.eyes_closed() is True
+    bridge.readings["eeg"] = Reading(0.9, False, "artifact", eyes_closed=True)
+    assert signals.eyes_closed() is False
+    bridge.set_value("eeg", 0.9)  # мост без `eyes_closed`
+    assert signals.eyes_closed() is False
