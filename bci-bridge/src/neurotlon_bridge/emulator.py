@@ -7,21 +7,19 @@ import threading
 from collections import deque
 from collections.abc import Collection
 from dataclasses import dataclass
+from typing import Any
 
-from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
-from neurotlon_contracts.electrodes import NO_DATA, Electrode
+from neurotlon_contracts.eeg_blocks import EYES_CLOSED_AT, EYES_OPEN_AT
+from neurotlon_contracts.electrodes import ELECTRODES, NO_DATA, Electrode
 
-from .emulator_rounds import EmulatedRound, ScriptedRounds
 from .processing.burst import BurstConfig, BurstDetector
 from .processing.cycle import CycleTimeline, default_segments
-from .processing.eeg import EegConfig
-from .processing.eeg_blocks import BlockSchedule
 from .processing.emg import EmgConfig
+from .processing.eyes import BlockSchedule, EyesGate
 from .processing.link import LinkConfig, link_level, link_reason
 from .source import (
     MAX_PENDING_BURSTS,
     MAX_PENDING_STRIKES,
-    BlockRound,
     BurstEvent,
     CalibrationProgress,
     CalibrationRefused,
@@ -32,12 +30,13 @@ from .source import (
     Segment,
     SensorState,
     StrikeEvent,
-    TrialResult,
     resolve_signals,
     steps_for,
 )
 
-EEG_RATE_PER_S = 0.5
+EEG_OPEN_VALUE = 0.05
+EEG_CLOSED_VALUE = 0.95
+EEG_TAU_S = 0.25  # как быстро значение идёт к новому после смены «глаза закрыты»
 EMG_RISE_TAU_S = 0.15
 # Среднее и слабое сокращение: суффикс логической клавиши -> уровень. Нарастают быстрее полного,
 # иначе прирост за окно детектора мал и события нет.
@@ -45,41 +44,27 @@ EMG_PARTIAL_LEVELS: tuple[tuple[str, float], ...] = (("_mid", 0.7), ("_weak", 0.
 EMG_PARTIAL_RISE_TAU_S = 0.05
 EMG_DECAY_TAU_S = 0.25
 EMG_STEP_S = 0.02  # шаг уровня для детектора резких сокращений, как шаг RMS на железе
-CALIBRATION_DURATION_S: dict[CalibrationStep, float] = {
-    "rest": 5.0,
-    "contract": 12.0,
-    "baseline": float(EegConfig().calibration_s),
-    "focus": float(EegConfig().calibration_s),
-}
-# Прежний шаг `focus`: по сокету сервер на него отказывает, но `neurotlon-game-check` пока
-# калибрует эмулятор напрямую по старому порядку. Убрать вместе с переводом проверки на `blocks`.
-BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: покой с открытыми глазами"
+CALIBRATION_DURATION_S: dict[CalibrationStep, float] = {"rest": 5.0, "contract": 12.0}
 BLOCKS_FS = 1000.0  # расписание `blocks` у эмулятора с точностью до миллисекунды
-NO_TRIAL_REASON = "эмулятор: шкала по пробе не уточняется"
 FAIL_KEY = "calib_fail"  # клавиша: идущая калибровка завершается сбоем
 CONTACT_KEY = "eeg_contact"  # клавиша: следующий набор посадки электродов
+EYES_KEY = "eeg_closed"  # клавиша: закрыть или открыть глаза
+EYES_HOLD_KEY = "eeg_hold_closed"  # сценарий: глаза закрыты, пока «нажата»
+
+
+def _contact(**bad: tuple[Any, Any]) -> tuple[Electrode, ...]:
+    return tuple(Electrode(name, *bad.get(name, ("good",))) for name in ELECTRODES)
+
+
 CONTACT_PRESETS: dict[str, tuple[Electrode, ...]] = {
-    "good": (
-        Electrode("O1", "good"),
-        Electrode("O2", "good"),
-        Electrode("T3", "good"),
-        Electrode("T4", "good"),
-    ),
-    "mixed": (
-        Electrode("O1", "good"),
-        Electrode("O2", "unstable", "mains"),
-        Electrode("T3", "good"),
-        Electrode("T4", "bad", "mains"),
-    ),
-    "bad": (
-        Electrode("O1", "unstable", "noise"),
-        Electrode("O2", "bad", "mains"),
-        Electrode("T3", "bad", "flat"),
-        Electrode("T4", "bad", "rail"),
+    "good": _contact(),
+    "mixed": _contact(O2=("unstable", "mains"), T4=("bad", "mains")),
+    "bad": _contact(
+        Fp1=("unstable", "noise"), T3=("bad", "flat"), O1=("unstable", "mains"), O2=("bad", "mains")
     ),
     "none": NO_DATA,
 }
-"""Состояния для проверки интерфейса без головной повязки."""
+"""Состояния для проверки интерфейса без повязки."""
 
 
 @dataclass
@@ -88,14 +73,7 @@ class _Run:
     started: float
     duration_s: float  # в секундах калибровки, до умножения на скорость
     timeline: CycleTimeline | None = None
-    task: EegTask = "attention"  # только `blocks`
     failed: str | None = None
-    circle: EmulatedRound | None = None  # круг серии: что из него получится
-    settled: bool = False
-
-
-def _emulated_steps(signal: str) -> frozenset[CalibrationStep]:
-    return steps_for(signal) | ({"focus"} if signal == "eeg" else set())
 
 
 def _approach(value: float, target: float, dt_s: float, tau_s: float) -> float:
@@ -115,10 +93,7 @@ class EmulatedSource:
         signals: Collection[str] | None = None,
         link: LinkConfig | None = None,
         contact: str = "good",
-        rounds: tuple[float | str, ...] | None = None,
     ) -> None:
-        """`rounds` - результаты кругов калибровки ЭЭГ (`emulator_rounds`). С ними эмулятор
-        выглядит для клиента датчиками на связи, и калибровка проходится как настоящая."""
         if contact not in CONTACT_PRESETS:
             raise ValueError(f"unknown contact preset: {contact}")
         self._contact = contact
@@ -127,10 +102,10 @@ class EmulatedSource:
         self._speed = speed
         self._lock = threading.Lock()
         self._keys: frozenset[str] = frozenset()
-        self._values = {s: (0.5 if s == "eeg" else 0.0) for s in self._signals}
+        self._values = {s: (EEG_OPEN_VALUE if s == "eeg" else 0.0) for s in self._signals}
         self._runs: dict[str, _Run] = {}
-        self._scripted = rounds is not None
-        self._rounds = ScriptedRounds() if rounds is None else ScriptedRounds(rounds)
+        self._eyes_toggled = False
+        self._eyes = EyesGate(EYES_CLOSED_AT, EYES_OPEN_AT)
         self._emg = emg or EmgConfig()
         cfg = burst or BurstConfig()
         emg_signals = [s for s in self._signals if s != "eeg"]
@@ -153,6 +128,8 @@ class EmulatedSource:
             if CONTACT_KEY in pressed and CONTACT_KEY not in self._keys:
                 names = list(CONTACT_PRESETS)
                 self._contact = names[(names.index(self._contact) + 1) % len(names)]
+            if EYES_KEY in pressed and EYES_KEY not in self._keys:
+                self._eyes_toggled = not self._eyes_toggled
             self._keys = frozenset(pressed)
             if FAIL_KEY in self._keys:
                 for run in self._runs.values():
@@ -191,9 +168,10 @@ class EmulatedSource:
         with self._lock:
             for name in self._signals:
                 if name == "eeg":
-                    direction = ("eeg_up" in self._keys) - ("eeg_down" in self._keys)
-                    value = self._values[name] + direction * EEG_RATE_PER_S * dt_s
-                    self._values[name] = min(1.0, max(0.0, value))
+                    closed = self._eyes_toggled or EYES_HOLD_KEY in self._keys
+                    target = EEG_CLOSED_VALUE if closed else EEG_OPEN_VALUE
+                    self._values[name] = _approach(self._values[name], target, dt_s, EEG_TAU_S)
+                    self._eyes.update(self._values[name])
                 else:
                     self._tick_emg(name, dt_s)
             self._phase_s = (self._phase_s + dt_s) % EMG_STEP_S
@@ -270,12 +248,14 @@ class EmulatedSource:
                     flat = self._link is not None and self._link.quality == "flat"
                     out[name] = Reading(0.0, False, "no_contact" if flat else "artifact")
                 else:
-                    out[name] = Reading(value)
+                    out[name] = Reading(
+                        value, eyes_closed=self._eyes.closed if name == "eeg" else None
+                    )
             return out
 
     def state(self, signal: str) -> SensorState:
         self._check(signal)
-        return "connected" if self._scripted else "emulated"
+        return "emulated"
 
     def battery(self, signal: str) -> int | None:
         self._check(signal)
@@ -286,7 +266,6 @@ class EmulatedSource:
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
     ) -> None:
         self._check(signal)
         timeline: CycleTimeline | None = None
@@ -297,82 +276,24 @@ class EmulatedSource:
             duration = timeline.total_s
         elif step == "blocks":
             duration = BlockSchedule(BLOCKS_FS).total_n / BLOCKS_FS
-        elif step in ("baseline", "focus") and duration_s is not None:
-            duration = duration_s
         else:
             duration = CALIBRATION_DURATION_S[step]
         with self._lock:
             reason = self._blocked_reason() if signal != "eeg" else None
             if reason is not None:
                 raise CalibrationRefused(reason)
-            if step == "focus" and signal == "eeg" and not self._baseline_passed():
-                raise CalibrationRefused(BASELINE_FIRST_REASON)
             self._runs[signal] = _Run(step, self._clock(), duration, timeline)
             detector = self._detectors.get(signal)
             if detector is not None:  # незакрытое окно силы калибровка отменяет
                 detector.cancel_strike()
                 self._strikes[signal].clear()
 
-    def _baseline_passed(self) -> bool:
-        """`focus` уже шёл (значит, `baseline` был) или последний `baseline` успешен."""
-        run = self._runs.get("eeg")
-        if run is None:
-            return False
-        if run.step == "focus":
-            return True
-        return run.step == "baseline" and run.failed is None and self._progress(run) >= 1.0
-
-    def start_blocks(
-        self,
-        task: EegTask,
-        dot_speed: DotSpeed | float | None = None,
-        round_: BlockRound | None = None,
-    ) -> None:
-        with self._lock:
-            self._settle_round()
-            if round_ is None:
-                self._rounds.forget_candidate()
-        self.start_calibration("eeg", "blocks")
-        with self._lock:
-            run = self._runs["eeg"]
-            run.task = task
-            if round_ is not None:
-                run.circle = self._rounds.plan(round_)
-
-    def _settle_round(self) -> None:
-        """Учесть в серии дошедший до конца круг. Вызывать под замком."""
-        run = self._runs.get("eeg")
-        if run is None or run.circle is None or run.settled or not self._finished(run):
-            return
-        run.settled = True
-        self._rounds.settle(run.circle)
-
-    def _finished(self, run: _Run) -> bool:
-        return run.failed is None and self._progress(run) >= 1.0
-
-    def start_trial(self) -> None:
-        """Значения эмулятора шкалы не имеют: проба ничего не меняет."""
-
-    def end_trial(self) -> TrialResult:
-        return TrialResult(False, NO_TRIAL_REASON)
-
-    def cancel_trial(self) -> None:
-        """Как `start_trial`."""
-
-    def eeg_task(self) -> EegTask | None:
-        """Задача пройденного шага `blocks`: по ней игру проверяют без датчиков."""
-        with self._lock:
-            run = self._runs.get("eeg")
-            if run is None or run.step != "blocks" or not self._finished(run):
-                return None
-            return run.task
-
     def _calibrating(self, signal: str) -> bool:
         run = self._runs.get(signal)
         return (
             run is not None
             and run.failed is None
-            and run.step in _emulated_steps(signal)
+            and run.step in steps_for(signal)
             and self._progress(run) < 1.0
         )
 
@@ -389,16 +310,14 @@ class EmulatedSource:
             if run is None:
                 return None
             step = run.step
-            if step not in _emulated_steps(signal):
+            if step not in steps_for(signal):
                 reason = f"шаг {step} не подходит для {signal}"
                 return CalibrationProgress(step, "failed", 0.0, reason)
             if run.failed is not None:
                 return CalibrationProgress(step, "failed", 0.0, run.failed)
             progress = self._progress(run)
             if progress >= 1.0:
-                if run.circle is None:
-                    return CalibrationProgress(step, "done", 1.0)
-                return self._round_result(run.circle)
+                return CalibrationProgress(step, "done", 1.0)
             if step == "blocks":
                 return self._blocks_progress(run, max(0.0, progress))
             if run.timeline is None:
@@ -407,21 +326,6 @@ class EmulatedSource:
             return CalibrationProgress(
                 step, "running", max(0.0, progress), None, pos.segment, pos.phase, pos.phase_left_s
             )
-
-    def _round_result(self, circle: EmulatedRound) -> CalibrationProgress:
-        self._settle_round()
-        done = circle.verdict == "confirmed"
-        return CalibrationProgress(
-            "blocks",
-            "done" if done else "failed",
-            1.0 if done else 0.0,
-            circle.reason,
-            fallback=not done,
-            verdict=circle.verdict,
-            verify=circle.verify,
-            auc=circle.auc,
-            pooled_auc=circle.pooled_auc,
-        )
 
     def _blocks_progress(self, run: _Run, progress: float) -> CalibrationProgress:
         schedule = BlockSchedule(BLOCKS_FS)
@@ -440,23 +344,16 @@ class EmulatedSource:
         )
 
     def is_calibrated(self, signal: str) -> bool:
-        """Обычному эмулятору калибровка не нужна; с кругами - как у датчиков."""
+        """Эмулятору калибровка не нужна: игра узнаёт его по `state: emulated`."""
         self._check(signal)
-        with self._lock:
-            run = self._runs.get(signal)
-            return self._scripted and run is not None and self._finished(run)
+        return False
 
     def is_focused(self, signal: str) -> bool:
         self._check(signal)
-        with self._lock:
-            run = self._runs.get(signal)
-            if not self._scripted or run is None or run.step != "blocks":
-                return False
-            return self._finished(run) and (run.circle is None or run.circle.verdict == "confirmed")
+        return False
 
     def reset(self) -> None:
         with self._lock:
-            self._rounds.clear()
             self._runs.clear()
             for detector in self._detectors.values():
                 detector.reset()

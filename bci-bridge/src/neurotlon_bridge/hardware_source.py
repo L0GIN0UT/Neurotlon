@@ -1,4 +1,4 @@
-"""Источник сигналов от настоящих датчиков (BrainBit, Callibri) для `BridgeServer`.
+"""Источник сигналов от настоящих датчиков (поток ЭЭГ по LSL, Callibri) для `BridgeServer`.
 
 Сигнал привязан к датчику по серийному номеру из `bridge.toml`. На каждый датчик свой
 `SdkSensor`, свой обработчик и свой рабочий поток; состояние между каналами не делится
@@ -14,8 +14,7 @@ from collections.abc import Callable, Collection
 
 import numpy as np
 
-from neurotlon_contracts.eeg_blocks import DotSpeed, EegTask
-from neurotlon_contracts.electrodes import NO_DATA, Electrode
+from neurotlon_contracts.electrodes import ELECTRODES, NO_DATA, Electrode
 
 from .calibration_store import (
     CalibrationRecord,
@@ -31,9 +30,8 @@ from .config import BridgeConfig, required_devices
 from .devices.base import DeviceBackend, DeviceKind
 from .devices.recovery import Decision, LinkRecovery, RecoveryConfig
 from .devices.sdk_sensor import Batch, SdkSensor
-from .processing.alpha import AlphaEngine
 from .processing.contact import ContactConfig, ContactMonitor
-from .processing.eeg import EegEngine, EegProcessor
+from .processing.eeg import EegProcessor
 from .processing.emg import EmgProcessor
 from .processing.link import (
     EEG_TITLE,
@@ -46,49 +44,38 @@ from .processing.link import (
     PacketMarks,
     link_reason,
 )
+from .processing.montage import OCCIPITAL, pick
 from .processing.trace import TraceSink
 from .recording import SignalRecorder
 from .source import (
     EEG_STEPS,
     EMG_STEPS,
-    NO_BLOCK_SCALE_REASON,
-    BlockRound,
     BurstEvent,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
     Clock,
-    EegMethod,
     LinkQuality,
     LinkStatus,
     Reading,
     Segment,
     SensorState,
     StrikeEvent,
-    TrialResult,
     resolve_signals,
 )
 
 log = logging.getLogger(__name__)
 
 
-def speed_label(speed: DotSpeed | float | None) -> str:
-    """Скорость точки для записи и журнала: название настройки или число; нет - пусто."""
-    if speed is None:
-        return ""
-    return speed if isinstance(speed, str) else f"{speed:.3f}"
-
-
 STALE_S = 0.5
 VOLTS_TO_MICROVOLTS = 1e6
 EMG_PERIOD_S = 0.02
 EEG_PERIOD_S = 0.04
+EEG_NOMINAL_HZ = 125.0  # до метаданных потока
 CLOSE_TIMEOUT_S = 30.0
 STARTUP_FAST_S = 60.0  # столько после старта повторы идут без растущих пауз
 RECONNECT_REASON = "Связь с датчиком прервалась: повторите калибровку"
 LINK_ABORT_S = 5.0  # связь ЭЭГ плохая столько подряд - идущая калибровка прерывается
-# отметки движка, к которым в записи добавляются задача и скорость точки
-BLOCK_MARKS = frozenset({"block_start", "block_end", "block_summary", "blocks_result"})
 WHY_TEXTS = {"silence": "нет отсчётов", "lost": "нет связи с датчиком"}
 
 
@@ -189,7 +176,13 @@ class _Channel:
         if self.recorder is not None:
             for batch in batches:
                 self.recorder.raw(
-                    self.name, self._record_hz(), batch.t, batch.data, self._record_packets(batch)
+                    self.name,
+                    self._record_hz(),
+                    batch.t,
+                    batch.data,
+                    self._record_packets(batch),
+                    self.sensor.channel_labels,
+                    batch.stamps,
                 )
             self._record_marks(self.recorder)
             self._record_outcome(self.recorder)
@@ -301,10 +294,7 @@ class _Channel:
     def record_start(self, step: CalibrationStep) -> None:
         if self.recorder is not None:
             self._reported = (step, "running")
-            task, dot_speed = self._task_info(step)
-            self.recorder.event(
-                "calibration_start", self.name, step=step, task=task, dot_speed=dot_speed
-            )
+            self.recorder.event("calibration_start", self.name, step=step)
 
     def _record_outcome(self, recorder: SignalRecorder) -> None:
         """Конец шага калибровки: итог и числа, один раз."""
@@ -314,7 +304,6 @@ class _Channel:
         if (status.step, status.status) == self._reported:
             return
         self._reported = (status.step, status.status)
-        task, dot_speed = self._task_info(status.step)
         recorder.event(
             "calibration_end",
             self.name,
@@ -323,16 +312,10 @@ class _Channel:
             reason=status.reason or "",
             label="fallback" if status.fallback else "",
             numbers=self.calibration_numbers(),
-            task=task,
-            dot_speed=dot_speed,
         )
 
     def _record_marks(self, recorder: SignalRecorder) -> None:
-        """Отметки обработчика (блоки, проба); у ЭМГ их нет."""
-
-    def _task_info(self, step: CalibrationStep) -> tuple[str, str]:
-        """Задача и скорость точки шага для записи; пусто, если у шага их нет."""
-        return "", ""
+        """Отметки обработчика (блоки, электроды); у ЭМГ их нет."""
 
     def calibration_numbers(self) -> dict[str, float]:
         """Числа действующей калибровки для записи."""
@@ -375,10 +358,7 @@ class _Channel:
         raise NotImplementedError
 
     def start_calibration(
-        self,
-        step: CalibrationStep,
-        segments: tuple[Segment, ...] | None,
-        duration_s: float | None,
+        self, step: CalibrationStep, segments: tuple[Segment, ...] | None
     ) -> None:
         raise NotImplementedError
 
@@ -550,10 +530,7 @@ class _EmgChannel(_Channel):
         return self._proc.reading()
 
     def start_calibration(
-        self,
-        step: CalibrationStep,
-        segments: tuple[Segment, ...] | None,
-        duration_s: float | None,
+        self, step: CalibrationStep, segments: tuple[Segment, ...] | None
     ) -> None:
         if step not in EMG_STEPS:
             raise ValueError(f"шаг {step} не подходит для {self.name}")
@@ -596,7 +573,7 @@ class _EmgChannel(_Channel):
 
 
 class _EegChannel(_Channel):
-    kind: DeviceKind = "brainbit"
+    kind: DeviceKind = "lsl"
     period_s = EEG_PERIOD_S
     title = EEG_TITLE
 
@@ -606,66 +583,69 @@ class _EegChannel(_Channel):
         sensor: SdkSensor,
         clock: Clock,
         processor: EegProcessor,
-        sampling_hz: float,
         contact: ContactConfig,
         link: LinkConfig | None = None,
         recovery: RecoveryConfig | None = None,
     ) -> None:
         super().__init__(name, sensor, clock, recovery)
         self._proc = processor
-        self._sampling_hz = sampling_hz
-        self._contact = ContactMonitor(sampling_hz, contact, clock)
+        self._contact_cfg = contact
+        self._link_cfg = link or LinkConfig()
+        self._contact = ContactMonitor(processor.fs, contact, clock)
+        self._link = EegLink(self._link_cfg, clock, processor.fs)
         self._electrodes = NO_DATA
         self._recorded: dict[str, Electrode] = {}  # что уже записано в события
-        self._link = EegLink(link or LinkConfig(), clock, sampling_hz)
         self._quality: LinkQuality = "ok"  # о каком уровне уже сказано в журнале
         self._bad_since: float | None = None  # с какого момента связь плохая
-        self._blocks_info = ("", "")  # задача и скорость точки последнего шага `blocks`
+        self._refused_hz: int | None = None  # частота, в которую фильтры не помещаются
 
     def record_to(self, recorder: SignalRecorder) -> None:
         self.recorder = recorder
 
     def _record_hz(self) -> float:
-        return self._sampling_hz
+        return float(self.sensor.sampling_hz or self._proc.fs)
 
     def calibration_numbers(self) -> dict[str, float]:
         with self._lock:
-            values = self._proc.export_calibration()
-        if values is None:
+            scale = self._proc.export_scale()
+        if scale is None:
             return {}
-        numbers = {
-            "k": float(values.k),
-            "m_rest": values.m_rest,
-            "sd_rest": values.sd_rest,
-            "emg_med": values.emg_med,
-            "emg_sd": values.emg_sd,
-            "z_hi": values.z_hi,
-            "focused": float(values.focused),
-        }
-        for name, value in (("z_b_p90", values.z_b_p90), ("auc", values.auc)):
-            if value is not None:
-                numbers[name] = value
-        return numbers
+        return {"low": scale.low, "high": scale.high, "accepted": float(scale.accepted)}
 
     def _on_reconnect(self) -> None:
-        self._proc.abort_calibration(RECONNECT_REASON)
+        self._proc.abort(RECONNECT_REASON)
         self._contact.reset()
         self._link.reset()
         self._updated = None
 
     def _abort(self, reason: str) -> None:
-        self._proc.abort_calibration(reason)
+        self._proc.abort(reason)
         self._contact.reset()
 
-    def _push(self, batch: Batch) -> None:
-        if batch.data.ndim != 2 or batch.data.shape[1] != 4:
+    def _before_batches(self) -> None:
+        """Частота из метаданных потока: другая - новые окна, связь и посадка."""
+        hz = self.sensor.sampling_hz
+        if not hz or hz == self._proc.fs or hz == self._refused_hz:
             return
-        for piece in self._link.ingest(batch.data, batch.packets, batch.t):
+        try:
+            self._proc.set_fs(hz)
+        except ValueError as exc:
+            self._refused_hz = hz
+            log.error("поток ЭЭГ не подходит: %s", exc)
+            return
+        self._contact = ContactMonitor(hz, self._contact_cfg, self._clock)
+        self._link = EegLink(self._link_cfg, self._clock, hz)
+
+    def _push(self, batch: Batch) -> None:
+        labels = self.sensor.channel_labels
+        if batch.data.ndim != 2 or not labels or batch.data.shape[1] != len(labels):
+            return
+        for piece in self._link.ingest(batch.data, batch.stamps, batch.t):
             if isinstance(piece, Gap):
                 self._proc.gap(piece.samples)  # шаги по расписанию идут по часам
             else:
-                self._proc.push(piece.data)
-                self._contact.push(piece.data)
+                self._proc.push(pick(piece.data, labels, OCCIPITAL) * VOLTS_TO_MICROVOLTS)
+                self._contact.push(pick(piece.data, labels, ELECTRODES))
         self._follow_link()
 
     def _tick(self, now: float) -> None:
@@ -681,12 +661,8 @@ class _EegChannel(_Channel):
 
     def _on_restart(self) -> None:
         # привязку к часам не сбрасываем: тишина перезапуска остаётся разрывом в расписании
-        self._link.tracker.reset()
         self._link.monitor.reset()
         self._link.rate.reset()
-
-    def _record_packets(self, batch: Batch) -> PacketMarks | None:
-        return batch.packets if self._link.numbered else None
 
     def _status(self) -> LinkStatus:
         return self._with_recovery(self._link.status())
@@ -708,7 +684,7 @@ class _EegChannel(_Channel):
         # в конце), устойчиво плохую связь - нет
         lasting = self._bad_since is not None and now - self._bad_since >= LINK_ABORT_S
         if reason is not None and lasting and self._link.cfg.block_on_bad:
-            self._proc.abort_calibration(reason)
+            self._proc.abort(reason)
         if status.quality == self._quality:
             return
         self._quality = status.quality
@@ -716,16 +692,14 @@ class _EegChannel(_Channel):
         share = "?" if status.delivery is None else f"{status.delivery:.0%}"
         log.log(
             logging.INFO if status.quality == "ok" else logging.WARNING,
-            "датчик %s: связь %s, доходит %s (по часам %s, пакетов %d, потеряно %d, номер %s, "
-            "номерам %s, вставлено отсчётов %d)%s",
+            "датчик %s: связь %s, доходит %s (по часам %s, отсчётов %d, потеряно %d, "
+            "вставлено %d)%s",
             self.name,
             status.quality,
             share,
             "?" if rate is None else f"{rate:.0%}",
             monitor.received,
             monitor.lost,
-            self._link.tracker.last,
-            "верим" if self._link.numbered else "не верим",
             self._link.filled,
             f": {reason}" if reason else "",
         )
@@ -744,76 +718,16 @@ class _EegChannel(_Channel):
     def _reading(self) -> Reading:
         return self._proc.reading()
 
-    def _close_processor(self) -> None:
-        with self._lock:
-            self._proc.close()
-
     def start_calibration(
-        self,
-        step: CalibrationStep,
-        segments: tuple[Segment, ...] | None,
-        duration_s: float | None,
+        self, step: CalibrationStep, segments: tuple[Segment, ...] | None
     ) -> None:
-        if step != "focus" and step not in EEG_STEPS:  # на `focus` обработчик ответит отказом
+        if step not in EEG_STEPS:
             raise ValueError(f"шаг {step} не подходит для {self.name}")
         with self._lock:
-            self._refuse_on_bad_link()
-            self._proc.start_calibration(step, duration_s)
-            if step == "blocks":
-                self._blocks_info = ("attention", "")
-
-    def start_blocks(
-        self,
-        task: EegTask,
-        dot_speed: DotSpeed | float | None = None,
-        round_: BlockRound | None = None,
-    ) -> None:
-        with self._lock:
-            self._refuse_on_bad_link()
-            self._proc.start_calibration("blocks", task=task, round_=round_)
-            moving = dot_speed if task == "attention" else None  # точка движется только в ней
-            self._blocks_info = (task, speed_label(moving))
-        if round_ is not None:
-            log.info(
-                "калибровка ЭЭГ: начат круг %d (%s), задача %s, скорость точки %s",
-                round_.number,
-                "проверочный" if round_.verify else "обычный",
-                task,
-                speed_label(moving) or "-",
-            )
-
-    def _task_info(self, step: CalibrationStep) -> tuple[str, str]:
-        return self._blocks_info if step == "blocks" else ("", "")
-
-    def _refuse_on_bad_link(self) -> None:
-        """Плохая связь или восстановление: калибровка не начинается, причина понятна."""
-        reason = link_reason(self._status(), self.title)
-        if reason is not None and self._link.cfg.block_on_bad:
-            raise CalibrationRefused(reason)
-
-    def start_trial(self) -> None:
-        with self._lock:
-            self._proc.start_trial()
-        self._after_trial()
-
-    def end_trial(self) -> TrialResult:
-        with self._lock:
-            result = self._proc.end_trial()
-        self._after_trial()
-        return result
-
-    def cancel_trial(self) -> None:
-        with self._lock:
-            self._proc.cancel_trial()
-        self._after_trial()
-
-    def eeg_task(self) -> EegTask | None:
-        with self._lock:
-            return self._proc.eeg_task
-
-    def _after_trial(self) -> None:
-        if self.recorder is not None:
-            self._record_marks(self.recorder)
+            reason = link_reason(self._status(), self.title)
+            if reason is not None and self._link.cfg.block_on_bad:
+                raise CalibrationRefused(reason)  # плохая связь: не начинаем, причина понятна
+            self._proc.start_calibration()
 
     def _record_contact(self, recorder: SignalRecorder) -> None:
         """Событие на каждую смену оценки электрода, с числами этой оценки."""
@@ -829,11 +743,7 @@ class _EegChannel(_Channel):
             numbers = (
                 {}
                 if found is None or electrode.quality == "none"
-                else {
-                    "offset_v": found.offset_v,
-                    "mains_uv": found.mains_uv,
-                    "band_uv": found.band_uv,
-                }
+                else {"mains_uv": found.mains_uv, "band_uv": found.band_uv}
             )
             recorder.event(
                 "electrode_quality",
@@ -848,9 +758,7 @@ class _EegChannel(_Channel):
         self._record_contact(recorder)
         with self._lock:
             marks = self._proc.drain_marks()
-            info = self._blocks_info
         for mark in marks:
-            task, dot_speed = info if mark.name in BLOCK_MARKS else ("", "")
             recorder.event(
                 mark.name,
                 self.name,
@@ -859,13 +767,11 @@ class _EegChannel(_Channel):
                 label=mark.label,
                 t=mark.t,
                 numbers=mark.numbers,
-                task=task,
-                dot_speed=dot_speed,
             )
 
     def calibration_status(self) -> CalibrationProgress | None:
         with self._lock:
-            return self._proc.calibration_status()
+            return self._proc.status()
 
     def reset(self) -> None:
         with self._lock:
@@ -881,51 +787,15 @@ class _EegChannel(_Channel):
 
     def export_scale(self) -> Scale | None:
         with self._lock:
-            values = self._proc.export_calibration()
-        return None if values is None else EegScale(values, self._sampling_hz)
+            values = self._proc.export_scale()
+        return None if values is None else EegScale(values)
 
     def restore_scale(self, scale: Scale) -> bool:
         if not isinstance(scale, EegScale):
             return False
         with self._lock:
-            return self._proc.restore_calibration(scale.values)
-
-
-EngineFactory = Callable[[], EegEngine]
-
-
-def _make_alpha(config: BridgeConfig, clock: Clock, trace: TraceSink | None) -> EegEngine:
-    return AlphaEngine(
-        config.alpha,
-        config.eeg.sampling_rate,
-        clock,
-        trace,
-        blocks=config.eeg_blocks,
-        scale=config.eeg_scale,
-    )
-
-
-def _make_emotions(config: BridgeConfig, clock: Clock, trace: TraceSink | None) -> EegEngine:
-    from .processing.emotions import Pyem  # библиотека нужна только этому методу
-
-    return Pyem(config.eeg)
-
-
-_ENGINE_BUILDERS: dict[EegMethod, Callable[[BridgeConfig, Clock, TraceSink | None], EegEngine]] = {
-    "alpha": _make_alpha,
-    "emotions": _make_emotions,
-}
-
-
-def make_engine_factory(
-    method: EegMethod, config: BridgeConfig, clock: Clock, trace: TraceSink | None = None
-) -> EngineFactory:
-    """Фабрика движка ЭЭГ выбранного метода; новый объект на каждую калибровку.
-
-    `trace` — отладочный журнал; пишет только метод `alpha` (у `emotions` сырой альфы нет).
-    """
-    build = _ENGINE_BUILDERS[method]
-    return lambda: build(config, clock, trace)
+            self._proc.restore_scale(scale.values)
+        return True
 
 
 class HardwareSource:
@@ -943,8 +813,6 @@ class HardwareSource:
         clock: Clock = time.monotonic,
         *,
         threaded: bool = True,
-        engine_factory: EngineFactory | None = None,
-        eeg_method: EegMethod = "alpha",
         store: CalibrationStore | None = None,
         wall_clock: Callable[[], float] = time.time,
         eeg_trace: TraceSink | None = None,
@@ -957,23 +825,22 @@ class HardwareSource:
         self._backend = backend
         self._threaded = threaded
         self._channels: dict[str, _Channel] = {}
-        factory = engine_factory or make_engine_factory(eeg_method, config, clock, eeg_trace)
         for signal, ref in plan.items():
             if signal == "eeg":
                 sensor = SdkSensor(
                     ref.serial,
-                    "brainbit",
+                    "lsl",
                     backend,
                     clock,
                     address=ref.address,
+                    name=ref.name,
                     fast_window_s=STARTUP_FAST_S,
                 )
                 self._channels[signal] = _EegChannel(
                     signal,
                     sensor,
                     clock,
-                    EegProcessor(factory, config.eeg.calibration_s),
-                    config.eeg.sampling_rate,
+                    EegProcessor(config.eeg, EEG_NOMINAL_HZ, clock, eeg_trace),
                     config.contact,
                     config.link,
                     config.recovery,
@@ -992,8 +859,6 @@ class HardwareSource:
                     signal, sensor, clock, processor, config.link, config.recovery
                 )
         self._started = False
-        self._eeg_method: EegMethod | None = eeg_method if "eeg" in self._channels else None
-        self._eeg_fs = float(config.eeg.sampling_rate)
         self._emg_fs = float(config.emg.fs_nominal)
         self._ttl_s = config.calibration.ttl_s
         self._store = store
@@ -1029,8 +894,6 @@ class HardwareSource:
             now=self._wall_clock(),
             ttl_s=self._ttl_s,
             signals=self._channels.keys(),
-            eeg_method=self._eeg_method,
-            eeg_fs=self._eeg_fs,
             emg_fs=self._emg_fs,
         )
         if problem is not None:
@@ -1045,7 +908,7 @@ class HardwareSource:
                 if self._recorder is not None:
                     numbers = self._channels[name].calibration_numbers()
                     self._recorder.event("calibration_restored", name, numbers=numbers)
-        if self._saved != record.signals:  # часть не восстановилась (метод emotions)
+        if self._saved != record.signals:  # часть не восстановилась
             self._write_store()
 
     def _sync_store(self) -> None:
@@ -1072,7 +935,7 @@ class HardwareSource:
         assert self._store is not None
         try:
             if self._saved:
-                self._store.save(CalibrationRecord(self._eeg_method, dict(self._saved)))
+                self._store.save(CalibrationRecord(dict(self._saved)))
             else:
                 self._store.clear()
         except OSError:
@@ -1124,57 +987,15 @@ class HardwareSource:
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
     ) -> None:
         channel = self._channel(signal)
-        channel.start_calibration(step, segments, duration_s)
-        self._after_start(channel, step)
-
-    def start_blocks(
-        self,
-        task: EegTask,
-        dot_speed: DotSpeed | float | None = None,
-        round_: BlockRound | None = None,
-    ) -> None:
-        channel = self._channel("eeg")
-        assert isinstance(channel, _EegChannel)
-        channel.start_blocks(task, dot_speed, round_)
-        self._after_start(channel, "blocks")
-
-    def _after_start(self, channel: _Channel, step: CalibrationStep) -> None:
+        channel.start_calibration(step, segments)
         channel.record_start(step)
         self._sync_store()  # новый шаг делает прежнюю шкалу сигнала недействительной
 
-    def start_trial(self) -> None:
-        eeg = self._eeg_channel()
-        if eeg is not None:
-            eeg.start_trial()
-
-    def end_trial(self) -> TrialResult:
-        eeg = self._eeg_channel()
-        if eeg is None:
-            return TrialResult(False, NO_BLOCK_SCALE_REASON)
-        result = eeg.end_trial()
-        if result.applied:
-            self._sync_store()  # новый верх шкалы; срок годности прежний
-        return result
-
-    def cancel_trial(self) -> None:
-        eeg = self._eeg_channel()
-        if eeg is not None:
-            eeg.cancel_trial()
-
-    def eeg_task(self) -> EegTask | None:
-        eeg = self._eeg_channel()
-        return None if eeg is None else eeg.eeg_task()
-
     def electrodes(self) -> tuple[Electrode, ...] | None:
-        eeg = self._eeg_channel()
-        return None if eeg is None else eeg.electrodes()
-
-    def _eeg_channel(self) -> _EegChannel | None:
         channel = self._channels.get("eeg")
-        return channel if isinstance(channel, _EegChannel) else None
+        return channel.electrodes() if isinstance(channel, _EegChannel) else None
 
     def calibration_status(self, signal: str) -> CalibrationProgress | None:
         return self._channel(signal).calibration_status()

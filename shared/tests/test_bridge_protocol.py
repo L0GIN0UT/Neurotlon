@@ -41,17 +41,15 @@ RELAX = {"phase": "relax", "s": 5}
         {"type": "hello", "protocol": 1, "signals": [EEG_HELLO]},
         {"type": "calibrate", "signal": "emg", "step": "rest"},
         {"type": "calibrate", "signal": "emg", "step": "contract"},
-        {"type": "calibrate", "signal": "eeg", "step": "baseline"},
+        {"type": "calibrate", "signal": "eeg", "step": "blocks"},
         # новое
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "features": []},
         {
             "type": "hello",
             "protocol": 1,
             "signals": [EEG_HELLO, EMG_HELLO],
-            "features": ["burst", "emg_cycle", "baseline_duration"],
-            "eeg_method": "alpha",
+            "features": ["burst", "emg_cycle"],
         },
-        {"type": "hello", "protocol": 1, "signals": [EEG_HELLO], "eeg_method": "emotions"},
         {
             "type": "hello",
             "protocol": 1,
@@ -68,8 +66,6 @@ RELAX = {"phase": "relax", "s": 5}
             "step": "cycle",
             "segments": [{"phase": "tense", "s": 2}, {"phase": "relax", "s": 2}] * 4,
         },
-        {"type": "calibrate", "signal": "eeg", "step": "baseline", "duration_s": 5},
-        {"type": "calibrate", "signal": "eeg", "step": "baseline", "duration_s": 30},
         {
             "type": "calibration",
             "signal": "emg",
@@ -83,27 +79,23 @@ RELAX = {"phase": "relax", "s": 5}
         {"type": "burst", "signal": "emg", "t_ms": 10, "seq": 1},
         {"type": "burst", "signal": "emg_right", "t_ms": 10, "seq": 7, "rise": 1},
         {"type": "burst", "signal": "emg_left", "t_ms": 0, "seq": 0, "rise": 0},
-        # сила удара и вторая фаза калибровки ЭЭГ
+        # сила удара
         {
             "type": "hello",
             "protocol": 1,
             "signals": [EEG_HELLO, EMG_HELLO],
-            "features": ["burst", "strike", "eeg_focus"],
+            "features": ["burst", "strike"],
         },
         {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1, "force": 0},
         {"type": "strike", "signal": "emg_left", "t_ms": 0, "seq": 0, "force": 0.42},
         {"type": "strike", "signal": "emg_right", "t_ms": 10, "seq": 7, "force": 1},
-        {"type": "calibrate", "signal": "eeg", "step": "focus"},
-        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 5},
-        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 30},
-        {"type": "calibration", "signal": "eeg", "step": "focus", "status": "done"},
         # отказ моста на неподходящий шаг сам остаётся допустимым сообщением
         {
             "type": "calibration",
             "signal": "emg",
-            "step": "focus",
+            "step": "blocks",
             "status": "failed",
-            "reason": "шаг focus не подходит для emg",
+            "reason": "шаг blocks не подходит для emg",
         },
     ],
 )
@@ -115,14 +107,11 @@ def test_valid_messages_accepted(message: dict[str, Any]) -> None:
     "message",
     [
         {"type": "hello", "protocol": 1, "signals": [EEG_HELLO], "features": ["telepathy"]},
-        {"type": "hello", "protocol": 1, "signals": [EEG_HELLO, EMG_HELLO], "eeg_method": "fft"},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "calibrated": ["emg", "emg"]},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "calibrated": ["gaze"]},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "calibrated": "emg"},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "focused": ["gaze"]},
         {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "focused": "eeg"},
-        # eeg_method только если в профиле есть eeg
-        {"type": "hello", "protocol": 1, "signals": [EMG_HELLO], "eeg_method": "alpha"},
         {"type": "calibrate", "signal": "emg", "step": "cycle", "segments": [TENSE]},
         {"type": "calibrate", "signal": "emg", "step": "cycle", "segments": [TENSE, RELAX] * 5},
         {"type": "calibrate", "signal": "emg", "step": "cycle", "segments": [TENSE, TENSE]},
@@ -146,8 +135,6 @@ def test_valid_messages_accepted(message: dict[str, Any]) -> None:
             "segments": [{"phase": "hold", "s": 5}, RELAX],
         },
         {"type": "calibrate", "signal": "emg", "step": "cycle", "segments": [{"s": 5}, RELAX]},
-        {"type": "calibrate", "signal": "eeg", "step": "baseline", "duration_s": 4.9},
-        {"type": "calibrate", "signal": "eeg", "step": "baseline", "duration_s": 30.1},
         {
             "type": "calibration",
             "signal": "emg",
@@ -176,10 +163,6 @@ def test_valid_messages_accepted(message: dict[str, Any]) -> None:
         {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1, "force": -0.1},
         {"type": "strike", "signal": "eeg", "t_ms": 10, "seq": 1, "force": 0.5},
         {"type": "strike", "signal": "emg", "t_ms": 10, "seq": 1.5, "force": 0.5},
-        {"type": "calibrate", "signal": "emg", "step": "focus"},
-        {"type": "calibrate", "signal": "emg_left", "step": "focus"},
-        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 4.9},
-        {"type": "calibrate", "signal": "eeg", "step": "focus", "duration_s": 30.1},
     ],
 )
 def test_new_fields_out_of_bounds_rejected(message: dict[str, Any]) -> None:

@@ -16,10 +16,7 @@ VALIDATOR = Draft202012Validator(SCHEMA)
 MESSAGES: list[protocol.Message] = [
     protocol.Strike("emg", 120, 3, 0.75),
     protocol.Strike("emg_left", 0, 0, 0.0),
-    protocol.Calibrate("eeg", "focus"),
-    protocol.Calibrate("eeg", "focus", duration_s=25),
-    protocol.Calibration("eeg", "focus", "running", 0.5),
-    protocol.Hello((("emg", "emulated"),), features=("burst", "strike", "eeg_focus")),
+    protocol.Hello((("emg", "emulated"),), features=("burst", "strike")),
 ]
 
 
@@ -56,7 +53,7 @@ def test_malformed_strike_raises(line: str) -> None:
         protocol.decode(line)
 
 
-def test_bridge_offers_strike_but_not_the_replaced_focus() -> None:
-    assert "strike" in FEATURES and "eeg_focus" not in FEATURES
-    assert "focus" not in source.steps_for("eeg")
-    assert "focus" not in source.steps_for("emg")
+def test_bridge_offers_strike_but_not_the_replaced_steps() -> None:
+    assert "strike" in FEATURES
+    assert source.steps_for("eeg") == {"blocks"}
+    assert "blocks" not in source.steps_for("emg")

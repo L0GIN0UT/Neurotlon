@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection
 
 _DARTS_FOOTBALL = {
-    "w": "eeg_up",
-    "s": "eeg_down",
+    "k": "eeg_closed",
     "a": "eeg_artifact",
     "c": "eeg_contact",
     "space": "emg",
@@ -33,8 +32,7 @@ KEY_MAPS: dict[str, dict[str, str]] = {
 }
 
 HINTS: dict[str, str] = {
-    "eeg_up": "W: сосредоточение больше",
-    "eeg_down": "S: сосредоточение меньше",
+    "eeg_closed": "K: закрыть или открыть глаза",
     "eeg_artifact": "A: артефакт ЭЭГ",
     "eeg_contact": "C: посадка электродов",
     "emg": "Пробел: сокращение мышцы",

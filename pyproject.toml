@@ -66,5 +66,5 @@ testpaths = ["shared/tests", "shared/python/tests", "server/tests", "launcher/te
 addopts = "--import-mode=importlib"
 
 [[tool.mypy.overrides]]
-module = ["reportlab", "reportlab.*", "neurosdk", "neurosdk.*", "em_st_artifacts", "em_st_artifacts.*"]
+module = ["reportlab", "reportlab.*", "neurosdk", "neurosdk.*", "pylsl", "pylsl.*"]
 ignore_missing_imports = true

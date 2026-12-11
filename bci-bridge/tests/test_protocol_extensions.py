@@ -52,9 +52,9 @@ def test_hello_from_old_bridge_has_no_features() -> None:
 def test_hello_ignores_unknown_feature_and_method() -> None:
     line = (
         '{"type":"hello","protocol":1,"signals":[{"name":"eeg","state":"connected"}],'
-        '"features":["burst","teleport"],"eeg_method":"fft"}'
+        '"features":["burst","teleport"]}'
     )
-    expected = protocol.Hello((("eeg", "connected"),), features=("burst",), eeg_method=None)
+    expected = protocol.Hello((("eeg", "connected"),), features=("burst",))
     assert protocol.decode(line) == expected
 
 
@@ -73,7 +73,6 @@ def test_burst_with_unknown_signal_is_ignored() -> None:
         '{"type":"calibrate","signal":"emg","step":"cycle","segments":"x"}',
         '{"type":"calibrate","signal":"emg","step":"cycle","segments":[{"phase":"hold","s":3}]}',
         '{"type":"calibrate","signal":"emg","step":"cycle","segments":[{"phase":"tense"}]}',
-        '{"type":"calibrate","signal":"eeg","step":"baseline","duration_s":"x"}',
     ],
 )
 def test_malformed_new_messages_raise(line: str) -> None:
@@ -88,7 +87,7 @@ def test_burst_rise_is_clamped() -> None:
 
 
 def test_unity_unset_fields_are_treated_as_absent() -> None:
-    line = '{"type":"calibrate","signal":"emg","step":"rest","segments":[],"duration_s":0}'
+    line = '{"type":"calibrate","signal":"emg","step":"rest","segments":[]}'
     assert protocol.decode(line) == protocol.Calibrate("emg", "rest")
 
 
@@ -106,30 +105,21 @@ def test_future_phase_is_dropped_not_fatal() -> None:
     assert protocol.decode(line) == protocol.Calibration("emg", "cycle", "running")
 
 
-def test_eeg_methods_match_schema() -> None:
-    assert set(source.EEG_METHODS) == set(SCHEMA["$defs"]["EegMethod"]["enum"])
-
-
 def test_limits_match_schema() -> None:
     defs = SCHEMA["$defs"]
     segments = defs["Calibrate"]["properties"]["segments"]
     segment_s = defs["Segment"]["properties"]["s"]
-    duration = defs["Calibrate"]["properties"]["duration_s"]
     schema_limits = (
         segments["minItems"],
         segments["maxItems"],
         segment_s["minimum"],
         segment_s["maximum"],
-        duration["minimum"],
-        duration["maximum"],
     )
     code_limits = (
         source.SEGMENTS_MIN_COUNT,
         source.SEGMENTS_MAX_COUNT,
         source.SEGMENT_MIN_S,
         source.SEGMENT_MAX_S,
-        source.BASELINE_MIN_S,
-        source.BASELINE_MAX_S,
     )
     assert code_limits == schema_limits
 
@@ -141,9 +131,8 @@ def test_limits_match_schema() -> None:
         protocol.Calibrate("emg", "cycle", (TENSE, RELAX)),
         protocol.Calibrate("emg", "cycle", (Segment("tense", 15), Segment("relax", 15)) * 2),
         protocol.Calibrate("emg", "cycle", (Segment("tense", 2), Segment("relax", 2)) * 4),
-        protocol.Calibrate("eeg", "baseline", duration_s=5),
-        protocol.Calibrate("eeg", "baseline", duration_s=30),
-        protocol.Calibrate("emg", "rest", (TENSE,), 1.0),  # поля чужого шага игнорируются
+        protocol.Calibrate("eeg", "blocks"),
+        protocol.Calibrate("emg", "rest", (TENSE,)),  # поля чужого шага игнорируются
     ],
 )
 def test_calibrate_problem_none_for_valid(msg: protocol.Calibrate) -> None:
@@ -162,8 +151,6 @@ def test_calibrate_problem_none_for_valid(msg: protocol.Calibrate) -> None:
         protocol.Calibrate(
             "emg", "cycle", (Segment("tense", 15), Segment("relax", 15)) * 2 + (TENSE,)
         ),
-        protocol.Calibrate("eeg", "baseline", duration_s=4.9),
-        protocol.Calibrate("eeg", "baseline", duration_s=30.1),
     ],
 )
 def test_calibrate_problem_text_for_invalid(msg: protocol.Calibrate) -> None:

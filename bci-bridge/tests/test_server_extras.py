@@ -28,12 +28,11 @@ class Source(EmulatedSource):
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
     ) -> None:
         self.threads.append(threading.current_thread())
         if self.fail_calibration:
             raise RuntimeError("замок завис")
-        super().start_calibration(signal, step, segments, duration_s)
+        super().start_calibration(signal, step, segments)
 
     def reset(self) -> None:
         self.threads.append(threading.current_thread())
@@ -133,7 +132,7 @@ def test_reset_failure_is_reported_for_every_signal() -> None:
             msg = await conn.until(lambda m: m["type"] == "calibration")
             got[msg["signal"]] = msg
         assert {m["status"] for m in got.values()} == {"failed"}
-        assert got["eeg"]["step"] == "baseline"
+        assert got["eeg"]["step"] == "blocks"
         assert got["emg"]["step"] == "rest"
 
     run(scenario)

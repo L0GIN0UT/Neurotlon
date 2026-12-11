@@ -15,7 +15,6 @@ from neurotlon_bridge import protocol
 from neurotlon_bridge.client import BridgeClient
 from neurotlon_bridge.emulator import EmulatedSource
 from neurotlon_bridge.server import BridgeServer, BridgeThread
-from neurotlon_bridge.source import EegMethod
 
 TIMEOUT_S = 5.0  # запас для медленного CI; быстрые тесты от него не зависят
 
@@ -116,14 +115,15 @@ def test_hello_and_samples(env: Env) -> None:
         assert client.sensor_state("eeg") == "emulated"
         assert client.sensor_state("emg") == "emulated"
         reading = client.latest("eeg")
-        assert reading is not None and reading.valid and reading.value == 0.5
+        assert reading is not None and reading.valid and reading.value < 0.1
+        assert reading.eyes_closed is False
     finally:
         client.close()
 
 
-def _hello_of(profile: str, method: EegMethod | None) -> protocol.Hello:
+def _hello_of(profile: str) -> protocol.Hello:
     source = EmulatedSource(profile, time.monotonic)
-    server = BridgeServer(source, port=0, eeg_method=method)
+    server = BridgeServer(source, port=0)
     thread = BridgeThread(server)
     thread.start()
     conn = RawConn(server.port)
@@ -136,13 +136,11 @@ def _hello_of(profile: str, method: EegMethod | None) -> protocol.Hello:
         thread.stop()
 
 
-@pytest.mark.parametrize("method", ["alpha", "emotions", None])
-def test_hello_carries_eeg_method(method: EegMethod | None) -> None:
-    assert _hello_of("darts", method).eeg_method == method
-
-
-def test_hello_has_no_eeg_method_without_eeg_signal() -> None:
-    assert _hello_of("pong", "alpha").eeg_method is None
+def test_hello_announces_eyes_only_with_eeg() -> None:
+    darts = _hello_of("darts").features
+    pong = _hello_of("pong").features
+    assert darts is not None and {"eeg_blocks", "eyes_closed"} <= set(darts)
+    assert pong is not None and not {"eeg_blocks", "eyes_closed"} & set(pong)
 
 
 def test_t_ms_is_monotonic(env: Env) -> None:
@@ -431,12 +429,10 @@ def test_hello_announces_features(env: Env) -> None:
         assert hello.features == (
             "burst",
             "emg_cycle",
-            "baseline_duration",
             "calibration_state",
             "strike",
             "eeg_blocks",
-            "eeg_trial",
-            "eeg_rounds",
+            "eyes_closed",
         )
     finally:
         conn.close()

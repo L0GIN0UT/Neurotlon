@@ -43,11 +43,11 @@ def test_items_round_trip() -> None:
 
 
 def test_no_data_covers_every_electrode_in_column_order() -> None:
-    assert [e.name for e in NO_DATA] == list(ELECTRODES) == ["O1", "O2", "T3", "T4"]
+    assert [e.name for e in NO_DATA] == list(ELECTRODES) == ["Fp1", "Fp2", "T3", "T4", "O1", "O2"]
     assert {e.quality for e in NO_DATA} == {"none"}
 
 
-@pytest.mark.parametrize("raw", [None, "O1", {}, [], [1], [{"name": "Fz", "quality": "good"}]])
+@pytest.mark.parametrize("raw", [None, "O1", {}, [], [1], [{"name": "Cz", "quality": "good"}]])
 def test_nothing_understandable_is_none(raw: object) -> None:
     assert parse_items(raw) is None
 

@@ -11,35 +11,32 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from neurotlon_contracts.eeg_blocks import BLOCK_S
 from neurotlon_contracts.sensor_devices import DeviceRef, DevicesFormatError, parse_devices
 
 from .calibration_store import DEFAULT_TTL_H
 from .devices.recovery import RecoveryConfig
-from .processing.alpha import AlphaConfig
 from .processing.burst import BurstConfig
 from .processing.contact import ContactConfig
-from .processing.eeg import EegConfig
-from .processing.eeg_blocks import EegBlocksConfig, check_sampling_rate
-from .processing.eeg_scale import EegScaleConfig
 from .processing.emg import EmgConfig
+from .processing.eyes import EyesConfig
 from .processing.link import LinkConfig
 from .source import resolve_signals
 
 CONFIG_NAME = "bridge.toml"
 DEFAULT_SCAN_S = 12.0
 MAX_TTL_H = 24.0 * 7
-# ключи прежних версий `[alpha]`: в старых bridge.toml они есть, мост их не читает
-OBSOLETE_ALPHA_KEYS = frozenset(
-    {
-        *("band_low_hz", "band_high_hz", "notch_hz", "notch_q", "window_s", "step_s"),
-        *("alpha_low_hz", "alpha_high_hz", "total_low_hz", "total_high_hz"),
-        *("artifact_ptp_uv", "artifact_jump_uv"),
-        *("calib_low_pct", "calib_high_pct", "calib_min_values"),
-        *("beta_low_hz", "beta_high_hz", "theta_low_hz", "theta_high_hz"),
-        *("focus_rest_pct", "focus_task_pct", "focus_min_gain", "focus_min_separation"),
-    }
-)
+# прежние разделы и ключи (BrainBit): в старых bridge.toml они есть, мост их не читает
+OBSOLETE_SECTIONS = ("alpha", "eeg_blocks", "eeg_scale")
+OBSOLETE_KEYS: dict[str, frozenset[str]] = {
+    "eeg": frozenset(
+        {
+            *("sampling_rate", "process_win_freq", "fft_window", "n_first_sec_skipped"),
+            *("num_wins_for_quality_avg", "ampl_art_extremum_border", "calibration_s"),
+            "skip_wins_after_artifact",
+        }
+    ),
+    "contact": frozenset({"rail_v", "rail_share", "offset_warn_v", "offset_bad_v"}),
+}
 
 log = logging.getLogger(__name__)
 
@@ -80,12 +77,9 @@ class BridgeConfig:
     devices: dict[str, DeviceRef] = field(default_factory=dict)
     scan_s: float = DEFAULT_SCAN_S
     emg: EmgConfig = field(default_factory=EmgConfig)
-    eeg: EegConfig = field(default_factory=EegConfig)
+    eeg: EyesConfig = field(default_factory=EyesConfig)
     burst: BurstConfig = field(default_factory=BurstConfig)
     link: LinkConfig = field(default_factory=LinkConfig)
-    alpha: AlphaConfig = field(default_factory=AlphaConfig)
-    eeg_blocks: EegBlocksConfig = field(default_factory=EegBlocksConfig)
-    eeg_scale: EegScaleConfig = field(default_factory=EegScaleConfig)
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
     contact: ContactConfig = field(default_factory=ContactConfig)
@@ -121,8 +115,8 @@ def load_config(path: Path | None) -> BridgeConfig:
 
 
 def parse_config(data: dict[str, Any]) -> BridgeConfig:
-    sections = {"devices", "emg", "eeg", "burst", "link", "alpha", "eeg_blocks", "eeg_scale"}
-    unknown = set(data) - sections - {"calibration", "contact", "debug", "recovery"}
+    sections = {"devices", "emg", "eeg", "burst", "link", "calibration", "contact"}
+    unknown = set(data) - sections - {"debug", "recovery", *OBSOLETE_SECTIONS}
     if unknown:
         raise ConfigError(f"неизвестные разделы: {', '.join(sorted(unknown))}")
     devices_raw = dict(data.get("devices", {}))
@@ -133,23 +127,21 @@ def parse_config(data: dict[str, Any]) -> BridgeConfig:
         devices = parse_devices(devices_raw)
     except DevicesFormatError as exc:
         raise ConfigError(str(exc)) from exc
-    config = BridgeConfig(
+    ignored = [f"[{name}]" for name in OBSOLETE_SECTIONS if name in data]
+    if ignored:
+        log.warning("разделы прежней версии не используются: %s", ", ".join(ignored))
+    return BridgeConfig(
         devices=devices,
         scan_s=float(scan_s),
         emg=_section(EmgConfig, data.get("emg", {}), "emg"),
-        eeg=_section(EegConfig, data.get("eeg", {}), "eeg"),
+        eeg=_section(EyesConfig, _current(data, "eeg"), "eeg"),
         burst=_section(BurstConfig, data.get("burst", {}), "burst"),
         link=_section(LinkConfig, data.get("link", {}), "link"),
-        alpha=_section(AlphaConfig, _current_alpha(data.get("alpha", {})), "alpha"),
-        eeg_blocks=_section(EegBlocksConfig, data.get("eeg_blocks", {}), "eeg_blocks"),
-        eeg_scale=_section(EegScaleConfig, data.get("eeg_scale", {}), "eeg_scale"),
         calibration=_section(CalibrationConfig, data.get("calibration", {}), "calibration"),
         debug=_debug_section(data.get("debug", {})),
-        contact=_section(ContactConfig, data.get("contact", {}), "contact"),
+        contact=_section(ContactConfig, _current(data, "contact"), "contact"),
         recovery=_section(RecoveryConfig, data.get("recovery", {}), "recovery"),
     )
-    _check_eeg(config)
-    return config
 
 
 def contact_config(path: Path | None) -> ContactConfig:
@@ -164,29 +156,14 @@ def contact_config(path: Path | None) -> ContactConfig:
         return ContactConfig()
 
 
-def _current_alpha(raw: dict[str, Any]) -> dict[str, Any]:
-    """`[alpha]` без устаревших ключей; о них - строка в журнал."""
-    ignored = sorted(set(raw) & OBSOLETE_ALPHA_KEYS)
+def _current(data: dict[str, Any], section: str) -> dict[str, Any]:
+    """Раздел без ключей прежней версии; о них - строка в журнал."""
+    raw: dict[str, Any] = data.get(section, {})
+    obsolete = OBSOLETE_KEYS[section]
+    ignored = sorted(set(raw) & obsolete)
     if ignored:
-        log.warning(
-            "[alpha]: устаревшие ключи не используются: %s. Фильтры и приём настраиваются в "
-            "[eeg_blocks], окно и шкала в [eeg_scale]",
-            ", ".join(ignored),
-        )
-    return {key: value for key, value in raw.items() if key not in OBSOLETE_ALPHA_KEYS}
-
-
-def _check_eeg(config: BridgeConfig) -> None:
-    """То, что связывает разделы ЭЭГ между собой."""
-    try:
-        check_sampling_rate(config.eeg.sampling_rate, config.eeg_blocks)
-    except ValueError as exc:
-        raise ConfigError(f"[eeg] sampling_rate и [eeg_blocks]: {exc}") from exc
-    longest = BLOCK_S - config.eeg_blocks.skip_s
-    if config.eeg_scale.window_s > longest:
-        raise ConfigError(
-            f"[eeg_scale] window_s не может быть длиннее учитываемой части блока ({longest:g} с)"
-        )
+        log.warning("[%s]: ключи прежней версии не используются: %s", section, ", ".join(ignored))
+    return {key: value for key, value in raw.items() if key not in obsolete}
 
 
 def _debug_section(raw: dict[str, Any]) -> DebugConfig:
