@@ -368,7 +368,7 @@ export const NEUROPLAY = {
   noStream: 'Поток не найден: в NeuroPlayPro подключите повязку и включите передачу LSL',
   phase: {
     not_installed:
-      'NeuroPlayPro не установлена на этом компьютере. Установщик программы лежит рядом с установщиком стенда.',
+      'NeuroPlayPro не установлена на этом компьютере. Запустите установщик стенда ещё раз или поставьте программу вручную.',
     starting: 'Запускаем NeuroPlayPro',
     stopped: 'NeuroPlayPro закрыта',
     manual: 'Подключите повязку и включите передачу LSL в самой NeuroPlayPro',

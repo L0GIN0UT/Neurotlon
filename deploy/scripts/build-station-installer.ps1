@@ -10,8 +10,9 @@
     4. собирает один установщик Electron (NSIS) с нашей иконкой: нужная игра выбирается
        на стенде по дисциплине станции, которую сообщает сервер по токену.
 
-  Рядом с установщиком кладётся установщик NeuroPlayPro (-NeuroPlaySetup), если он есть: повязку
-  стенда дартса читает эта программа и отдаёт по LSL.
+  Внутрь установщика встраивается установщик NeuroPlayPro (-NeuroPlaySetup), если он есть: повязку
+  стенда дартса читает эта программа и отдаёт по LSL. Наш установщик запускает его тихо, когда
+  программы на ПК нет или она старее. Без файла сборка идёт дальше, с предупреждением.
 
   Нужен интернет (npm, PyInstaller, движок Electron, NSIS). Готовые установщики лежат в
   launcher\electron\dist и переносятся на стенды без интернета: на стенде достаточно запустить
@@ -29,7 +30,7 @@ param(
     [switch] $SkipWeb,
     [switch] $SkipCore,
     [string] $BuildsDir = '',
-    # Установщик NeuroPlayPro: кладётся рядом с нашим, внутрь не встраивается.
+    # Установщик NeuroPlayPro (Inno Setup): встраивается в наш, в репозиторий не добавляется.
     [string] $NeuroPlaySetup = 'D:\NeuroPlayPro-1.12.7-Setup.exe'
 )
 
@@ -136,18 +137,31 @@ Invoke-Step 'Игры' {
     }
 }
 
+# Пути и версию вложенного установщика NeuroPlayPro читает build\installer.nsh.
+$neuroPlayNsh = Join-Path $stage 'neuroplay.nsh'
+Remove-Item $neuroPlayNsh -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $NeuroPlaySetup -PathType Leaf) {
+    $setup = Get-Item -LiteralPath $NeuroPlaySetup
+    if ("$($setup.VersionInfo.ProductVersion)".Trim() -notmatch '^\d+(\.\d+){1,3}$') {
+        throw "Не читается версия $($setup.FullName): это точно установщик NeuroPlayPro?"
+    }
+    $version = [version] $Matches[0]
+    $version = '{0}.{1}.{2}.{3}' -f $version.Major, $version.Minor, [math]::Max($version.Build, 0), [math]::Max($version.Revision, 0)
+    # BOM нужен NSIS, чтобы прочитать кириллицу в пути.
+    Set-Content -LiteralPath $neuroPlayNsh -Encoding UTF8 -Value @(
+        "!define NT_NEUROPLAY_SETUP `"$($setup.FullName)`""
+        "!define NT_NEUROPLAY_VERSION `"$version`""
+    )
+    Write-Host "Встраивается установщик NeuroPlayPro ${version}: $($setup.Name)"
+} else {
+    Write-Warning "Нет ${NeuroPlaySetup}: установщик соберётся без NeuroPlayPro, на стенд дартса поставьте её вручную"
+}
+
 Invoke-Step 'Установщик (NSIS)' {
     Push-Location $electron
     try {
         npx electron-builder --win "--config.nsis.artifactName=Neurotlon-Station-Setup-`${version}.exe"
     } finally { Pop-Location }
-}
-
-if (Test-Path $NeuroPlaySetup) {
-    Copy-Item $NeuroPlaySetup (Join-Path $electron 'dist') -Force
-    Write-Host "Рядом положен установщик NeuroPlayPro: $(Split-Path $NeuroPlaySetup -Leaf)"
-} else {
-    Write-Warning "Нет ${NeuroPlaySetup}: NeuroPlayPro на стенд дартса поставьте отдельно"
 }
 
 Write-Host ''

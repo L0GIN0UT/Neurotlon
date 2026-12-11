@@ -30,10 +30,44 @@
   Sleep 1500
 !macroend
 
-; EEG on the darts stand comes from NeuroPlayPro over LSL. It is installed by its own installer
-; (the build script puts it next to ours), so after the install we only say that it is missing.
+; EEG on the darts stand comes from NeuroPlayPro over LSL. The build script embeds its installer
+; (Inno Setup) by writing stage\neuroplay.nsh with NT_NEUROPLAY_SETUP (path) and
+; NT_NEUROPLAY_VERSION (x.y.z.w); without that file the installer only says it is missing.
+; It is unpacked to the temporary plugins folder, run silently and deleted, so nothing of it
+; stays in the application folder, and uninstalling the stand does not touch NeuroPlayPro.
+; A failure never stops the stand installation.
+!define NT_NEUROPLAY_EXE "$PROGRAMFILES64\Neurobotics\NeuroPlayPro\NeuroPlayPro.exe"
+
+!if /FileExists "${BUILD_RESOURCES_DIR}\..\stage\neuroplay.nsh"
+  !include "${BUILD_RESOURCES_DIR}\..\stage\neuroplay.nsh"
+  !include FileFunc.nsh
+  !include WordFunc.nsh
+!endif
+
 !macro customInstall
-  IfFileExists "$PROGRAMFILES64\Neurobotics\NeuroPlayPro\NeuroPlayPro.exe" nt_neuroplay_found
-    MessageBox MB_OK|MB_ICONINFORMATION "NeuroPlayPro не установлена. Для стенда дартса установите её (установщик NeuroPlayPro лежит рядом с установщиком стенда)." /SD IDOK
-  nt_neuroplay_found:
+  !ifdef NT_NEUROPLAY_SETUP
+    IfFileExists "${NT_NEUROPLAY_EXE}" 0 nt_neuroplay_install
+      ${GetFileVersion} "${NT_NEUROPLAY_EXE}" $0
+      ; 2: the embedded version is newer than the installed one.
+      ${VersionCompare} "$0" "${NT_NEUROPLAY_VERSION}" $1
+      StrCmp $1 "2" 0 nt_neuroplay_done
+    nt_neuroplay_install:
+      DetailPrint "Устанавливается NeuroPlayPro"
+      InitPluginsDir
+      File "/oname=$PLUGINSDIR\NeuroPlayPro-Setup.exe" "${NT_NEUROPLAY_SETUP}"
+      ClearErrors
+      ExecWait '"$PLUGINSDIR\NeuroPlayPro-Setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' $0
+      IfErrors 0 +2
+        StrCpy $0 "не запустился"
+      Delete "$PLUGINSDIR\NeuroPlayPro-Setup.exe"
+      StrCmp $0 "0" 0 nt_neuroplay_failed
+      IfFileExists "${NT_NEUROPLAY_EXE}" nt_neuroplay_done
+    nt_neuroplay_failed:
+      MessageBox MB_OK|MB_ICONEXCLAMATION "NeuroPlayPro не установилась (код: $0). Стенд установлен; для дартса поставьте программу вручную." /SD IDOK
+    nt_neuroplay_done:
+  !else
+    IfFileExists "${NT_NEUROPLAY_EXE}" nt_neuroplay_done
+      MessageBox MB_OK|MB_ICONINFORMATION "NeuroPlayPro не установлена, и в этом установщике её нет. Для стенда дартса поставьте программу вручную." /SD IDOK
+    nt_neuroplay_done:
+  !endif
 !macroend
