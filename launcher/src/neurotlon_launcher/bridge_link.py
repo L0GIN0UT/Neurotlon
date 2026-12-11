@@ -46,7 +46,6 @@ FEATURE_EEG_BLOCKS = "eeg_blocks"
 class Hello:
     signals: tuple[tuple[str, str], ...]
     features: tuple[str, ...] = ()
-    eeg_method: str | None = None
     calibrated: tuple[str, ...] = ()
     focused: tuple[str, ...] = ()
 
@@ -65,9 +64,6 @@ class StepProgress:
     ran: bool = False  # в этой попытке мост присылал `running`: шаг действительно шёл
     prep_left_s: float | None = None  # `blocks`: отсчёт перед блоком
     fallback: bool = False  # `blocks` не прошёл, но мост построил запасную шкалу
-    verdict: str | None = None  # итог круга калибровки
-    verify: bool | None = None  # круг посчитан как проверочный
-    auc: float | None = None
 
 
 @dataclass(frozen=True)
@@ -124,7 +120,7 @@ class LinkView:
     generation: int = 0  # растёт с каждым новым `hello` (мост перезапускался или переподключились)
     focused: frozenset[str] = frozenset()  # сигналы ЭЭГ со шкалой с пройденной задачей
     quality: Mapping[str, SignalQuality] = field(default_factory=dict)  # только с замечаниями
-    electrodes: tuple[Electrode, ...] = ()  # посадка BrainBit; пусто: мост не сообщал
+    electrodes: tuple[Electrode, ...] = ()  # посадка электродов ЭЭГ; пусто: мост не сообщал
 
     @property
     def emulated(self) -> bool:
@@ -144,18 +140,8 @@ class SignalBatch:
 class BridgeLink(Protocol):
     def view(self) -> LinkView: ...
 
-    def calibrate(
-        self,
-        signal: str,
-        step: str,
-        task: str | None = None,
-        dot_speed: float | None = None,
-        round_number: int | None = None,
-        verify: bool = False,
-    ) -> bool:
-        """Запустить шаг (`task` у `blocks`, `dot_speed` - скорость точки на экране, для записи
-        моста; `round_number` и `verify` - круг серии); сигнал сразу не считается
-        откалиброванным."""
+    def calibrate(self, signal: str, step: str) -> bool:
+        """Запустить шаг; сигнал сразу не считается откалиброванным."""
         ...
 
     def reset(self) -> bool:
@@ -193,11 +179,9 @@ def parse_hello(data: dict[str, Any]) -> Hello:
         if isinstance(item, dict) and isinstance(item.get("name"), str):
             signals.append((item["name"], str(item.get("state", ""))))
     features = tuple(f for f in data.get("features") or [] if isinstance(f, str))
-    method = data.get("eeg_method")
     calibrated = tuple(s for s in data.get("calibrated") or [] if isinstance(s, str))
     focused = tuple(s for s in data.get("focused") or [] if isinstance(s, str))
-    name = method if isinstance(method, str) else None
-    return Hello(tuple(signals), features, name, calibrated, focused)
+    return Hello(tuple(signals), features, calibrated, focused)
 
 
 def parse_quality(data: dict[str, Any]) -> SignalQuality | None:
@@ -218,7 +202,6 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
     if progress is None:
         progress = 1.0 if status == "done" else 0.0
     reason = data.get("reason")
-    verdict, verify = data.get("verdict"), data.get("verify")
     segment = _number(data.get("segment"))
     phase = data.get("phase")
     return signal, StepProgress(
@@ -231,9 +214,6 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
         _number(data.get("phase_left_s")),
         prep_left_s=_number(data.get("prep_left_s")),
         fallback=data.get("fallback") is True,
-        verdict=verdict if isinstance(verdict, str) else None,
-        verify=verify if isinstance(verify, bool) else None,
-        auc=_number(data.get("auc")),
     )
 
 
@@ -321,15 +301,7 @@ class SocketBridgeLink:
 
     # --- команды ---
 
-    def calibrate(
-        self,
-        signal: str,
-        step: str,
-        task: str | None = None,
-        dot_speed: float | None = None,
-        round_number: int | None = None,
-        verify: bool = False,
-    ) -> bool:
+    def calibrate(self, signal: str, step: str) -> bool:
         with self._lock:
             self._calibrated.discard(signal)  # новый шаг стирает прежнюю шкалу
             self._focused.discard(signal)
@@ -339,13 +311,6 @@ class SocketBridgeLink:
             self._strikes.clear()
             self._strikes.extend(kept)
         message: dict[str, Any] = {"type": "calibrate", "signal": signal, "step": step}
-        if task is not None:
-            message["task"] = task
-        if dot_speed is not None:
-            message["dot_speed"] = dot_speed
-        if round_number is not None:
-            message["round"] = round_number
-            message["verify"] = verify
         return self._send(message)
 
     def reset(self) -> bool:

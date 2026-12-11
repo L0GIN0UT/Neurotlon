@@ -14,7 +14,8 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from .config import ConfigError, LauncherConfig, load_config, log_replaced_settings
+from .config import ConfigError, LauncherConfig, load_config
+from .neuroplay import NeuroPlayFactory, system_control
 from .runtime import StationRuntime
 from .sensors import SensorService
 from .setup import SetupService
@@ -77,6 +78,11 @@ def setup_logging(config: LauncherConfig) -> None:
     )
 
 
+def neuroplay_factory() -> NeuroPlayFactory | None:
+    """NeuroPlayPro есть только под Windows."""
+    return system_control if sys.platform == "win32" else None
+
+
 def serve_bridge(
     station: LiveState,
     *,
@@ -128,9 +134,17 @@ def run_web(
     bridge_exe: str = "",
 ) -> None:
     """Веб-интерфейс: лаунчер отдаёт состояние по локальному HTTP, окно рисует Electron."""
-    with StationRuntime(config, token, fullscreen=True, bridge_exe=bridge_exe) as runtime:
+    with StationRuntime(
+        config, token, fullscreen=True, bridge_exe=bridge_exe, neuroplay=neuroplay_factory()
+    ) as runtime:
         serve_bridge(
-            Station(runtime.machine, runtime.status, config.camera_name, runtime.bridge_status),
+            Station(
+                runtime.machine,
+                runtime.status,
+                config.camera_name,
+                runtime.bridge_status,
+                runtime.neuroplay,
+            ),
             ui_token=ui_token,
             ui_port=ui_port,
             detached=detached,
@@ -158,6 +172,7 @@ def run_setup(
             ),
         ),
         error,
+        neuroplay=neuroplay_factory(),
     )
     saved = serve_bridge(
         station, ui_token=ui_token, ui_port=ui_port, detached=detached, done=station.saved
@@ -175,7 +190,6 @@ def main_web(args: argparse.Namespace) -> int:
             config = load_config(args.config)
             token = config.read_token()
             setup_logging(config)
-            log_replaced_settings(config)
             run_web(
                 config,
                 token,

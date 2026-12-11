@@ -63,7 +63,7 @@ def started() -> tuple[SensorSession, Spawner]:
     spawner = Spawner()
     session = SensorSession(spawner)
     assert session.scan_start()
-    spawner.last.feed(devices(item(BB, "brainbit", "BrainBit", "BB-1")))
+    spawner.last.feed(devices(item(BB, "lsl", "BrainBit", "BB-1")))
     wait_until(lambda: bool(session.view()["devices"]))
     assert session.assign("eeg", BB)
     return session, spawner

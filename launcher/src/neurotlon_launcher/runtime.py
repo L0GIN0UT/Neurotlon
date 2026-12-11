@@ -6,17 +6,19 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from types import TracebackType
 
 from . import texts
 from .api import HttpStationApi, StationApiError, Unauthorized
 from .bridge_link import BridgeLinkFactory, SocketBridgeLink
-from .config import EEG_METHOD, RECORDINGS_DIR, ConfigError, LauncherConfig
+from .config import RECORDINGS_DIR, ConfigError, LauncherConfig
 from .disciplines import signals_for
 from .game import GameRunner, SubprocessGameRunner, bridge_answers
 from .game_marks import MarkedRunner
 from .heartbeat import HeartbeatLoop
 from .machine import StationMachine
+from .neuroplay import NeuroPlayControl, NeuroPlayFactory
 from .outbox import Outbox
 from .recovery import recover_active
 from .sender import Sender
@@ -37,7 +39,13 @@ log = logging.getLogger(__name__)
 
 class StationRuntime:
     def __init__(
-        self, config: LauncherConfig, token: str, *, fullscreen: bool, bridge_exe: str = ""
+        self,
+        config: LauncherConfig,
+        token: str,
+        *,
+        fullscreen: bool,
+        bridge_exe: str = "",
+        neuroplay: NeuroPlayFactory | None = None,
     ) -> None:
         data_dir = config.data_dir
         self.api = HttpStationApi(
@@ -76,10 +84,14 @@ class StationRuntime:
             fallback_duration_s=config.fallback_duration_s,
             bridge_link=self._link_factory(config),
             single_sensor=config.single_sensor,
-            eeg_task=config.eeg_task,
-            dot_speed=config.dot_speed,
+            circle_hold_s=config.circle_hold_s,
+            circle_expand_s=config.circle_expand_s,
             reach_force=config.reach_force,
         )
+        # дартс берёт ЭЭГ у NeuroPlayPro; на эмуляторе программа не нужна
+        self.neuroplay: NeuroPlayControl | None = None
+        if neuroplay and discipline == "darts" and config.bridge_mode != "emulate":
+            self.neuroplay = neuroplay(Path(config.neuroplay_path))
         self.heartbeat = HeartbeatLoop(
             self.api, self.machine.heartbeat_view, self.outbox.pending_count
         )
@@ -106,8 +118,6 @@ class StationRuntime:
         args = [exe, "--profile", discipline, "--port", str(config.bridge_port)]
         if discipline == "football":  # набор профиля моста по умолчанию остался прежним
             args += ["--signals", ",".join(names)]
-        if "eeg" in names:
-            args += ["--eeg-method", EEG_METHOD]
         if config.bridge_mode == "emulate":
             args += ["--emulate", "--auto", "--headless"]  # сигналы идут по сценарию, без окна
         else:
@@ -158,6 +168,8 @@ class StationRuntime:
         self.heartbeat.start()
         if self.bridge:
             self.bridge.start()
+        if self.neuroplay:
+            self.neuroplay.start()
         return self
 
     def __exit__(
@@ -168,6 +180,8 @@ class StationRuntime:
     ) -> None:
         if self.bridge:
             self.bridge.request_stop()  # датчики отпускаются, пока закрывается остальное
+        if self.neuroplay:
+            self.neuroplay.stop()  # сама программа остаётся работать
         self.machine.close()
         if self.bridge:
             self.bridge.stop()

@@ -524,6 +524,8 @@ def test_without_any_settings_no_limit_and_no_rules_are_passed(
     rules: dict[str, object] = {"reach_force": 0.6}  # только настройки стенда
     if discipline == "football":
         rules["single_sensor"] = False
+    if discipline == "darts":
+        rules.update(circle_hold_s=1.0, circle_expand_s=3.0)
     assert (request.duration_s, request.max_points, request.rules) == (duration, None, rules)
     assert isinstance(rig.state, Playing) and rig.state.offline
 

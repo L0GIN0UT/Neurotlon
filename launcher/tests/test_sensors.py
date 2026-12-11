@@ -29,7 +29,7 @@ from neurotlon_launcher.setup_station import SetupStation, form_from
 from neurotlon_launcher.testing_discovery import wait_until
 
 SCAN = [
-    {"kind": "brainbit", "name": "BrainBit", "serial": "BB-777", "address": "AA:01"},
+    {"kind": "lsl", "name": "BrainBit", "serial": "BB-777", "address": "AA:01"},
     {"kind": "callibri", "name": "Callibri_L", "serial": "", "address": "AA:02"},
 ]
 
@@ -82,7 +82,7 @@ def test_scan_parses_the_bridge_output(tmp_path: Path) -> None:
     devices, error = service.scan()
     assert error is None
     assert devices == [
-        SensorDevice("brainbit", "BrainBit", "BB-777", "AA:01"),
+        SensorDevice("lsl", "BrainBit", "BB-777", "AA:01"),
         SensorDevice("callibri", "Callibri_L", "", "AA:02"),
     ]
     assert run.calls == [["bridge.exe", "--scan", "--json"]]
@@ -123,7 +123,7 @@ def test_bridge_toml_roundtrip_matches_the_bridge_config(tmp_path: Path) -> None
     )
     saved = service.saved_devices()
     assert saved == {
-        "eeg": DeviceRef(serial="BB-1", kind="brainbit"),
+        "eeg": DeviceRef(serial="BB-1", kind="lsl"),
         "emg": DeviceRef(address="A2", serial='CA "2"', name="Callibri", kind="callibri"),
     }
     from neurotlon_bridge.config import load_config as bridge_load
@@ -336,47 +336,9 @@ def test_runtime_builds_the_bridge_command_from_the_mode(tmp_path: Path) -> None
     emulate = make(config("emulate"), "darts", "bridge.exe")
     assert emulate is not None
     assert emulate._args == [
-        "bridge.exe", "--profile", "darts", "--port", "9100", "--eeg-method", "alpha",
+        "bridge.exe", "--profile", "darts", "--port", "9100",
         "--emulate", "--auto", "--headless", "--stop-on-stdin-eof",
     ]  # fmt: skip
-
-
-def test_the_bridge_always_gets_alpha_even_with_emotions_in_the_saved_settings(
-    tmp_path: Path,
-) -> None:
-    def config(mode: str) -> Any:
-        return parse_config(
-            {
-                "server_url": "https://x",
-                "token_file": "t",
-                "game": {"command": ["g"]},
-                "bridge": {"mode": mode, "port": 9100, "eeg_method": "emotions"},
-            },
-            tmp_path,
-        )
-
-    make = StationRuntime._make_bridge
-    for mode in ("hardware", "emulate"):
-        bridge = make(config(mode), "darts", "bridge.exe")
-        assert bridge is not None
-        assert bridge._args[bridge._args.index("--eeg-method") + 1] == "alpha"
-    for discipline in ("pong", "football"):
-        without = make(config("hardware"), discipline, "bridge.exe")
-        assert without is not None
-        assert "--eeg-method" not in without._args
-
-
-def test_saving_writes_alpha_over_an_old_emotions_setting(tmp_path: Path) -> None:
-    service = make_service(tmp_path, DisciplineConfig("darts", "bci", 240))
-    service.save(full_form(tmp_path, devices=DARTS_DEVICES), "darts")
-    written = service._path.read_text(encoding="utf-8")
-    service._path.write_text(written.replace('"alpha"', '"emotions"'), encoding="utf-8")
-    assert "eeg_method" not in service.defaults()
-    service.save(full_form(tmp_path, devices=DARTS_DEVICES), "darts")
-    saved = tomllib.loads(service._path.read_text(encoding="utf-8"))
-    assert saved["bridge"]["eeg_method"] == "alpha"
-    bridge_toml = service.sensors.toml_path.read_text(encoding="utf-8")
-    assert "eeg_method" not in bridge_toml
 
 
 def make_service(tmp_path: Path, outcome: DisciplineConfig, scan: Any = None) -> SetupService:
@@ -447,7 +409,7 @@ def sensors_mode_error() -> str:
 def test_saving_writes_the_bridge_mode_and_bridge_toml(tmp_path: Path) -> None:
     service = make_service(tmp_path, DisciplineConfig("darts", "bci", 240))
     devices = {
-        "eeg": DeviceRef("AA:01", "BB-1", "BrainBit", "brainbit"),
+        "eeg": DeviceRef("AA:01", "BB-1", "BrainBit", "lsl"),
         "emg": DeviceRef("AA:02", "CA-2", "Callibri", "callibri"),
     }
     service.save(full_form(tmp_path, devices=devices))
@@ -499,7 +461,6 @@ def test_form_from_reads_sensor_fields_and_rejects_bad_ones() -> None:
     assert form is not None and form.sensors == "hardware"
     assert form.devices == {}  # назначение из окна не берётся: его ведёт ядро
     assert form_from({"devices": "nope"}) == form_from({})
-    assert form_from({"eeg_method": "emotions"}) == form_from({})  # метод окно не выбирает
 
 
 def test_children_never_inherit_stdin(monkeypatch: pytest.MonkeyPatch) -> None:

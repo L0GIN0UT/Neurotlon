@@ -1,21 +1,14 @@
-"""Калибровка ЭЭГ дартса одним шагом `blocks`: план, кнопка «Начать», ход от моста, счёт,
-тайм-ауты, настройки стенда, отметки записи и прогон на эмуляторе моста."""
+"""Калибровка ЭЭГ по глазам: один шаг `blocks`, кнопка «Начать», ход от моста, тайм-ауты,
+настройки круга прицела в `launch.rules`."""
 
 from __future__ import annotations
 
-import logging
-import re
-import time
 import tomllib
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from neurotlon_bridge.emulator import EmulatedSource
-from neurotlon_bridge.emulator_rounds import parse_script
-from neurotlon_bridge.server import BridgeServer, BridgeThread
 from neurotlon_contracts.eeg_blocks import BLOCK_S, BLOCKS, PREP_S
 from neurotlon_launcher.bridge_link import SignalQuality, SocketBridgeLink, parse_progress
 from neurotlon_launcher.calibration import (
@@ -23,7 +16,6 @@ from neurotlon_launcher.calibration import (
     BLOCKS_TOTAL_S,
     BRIDGE_OUTDATED,
     BRIDGE_SILENT,
-    COUNT_STARTS,
     COUNTDOWN_S,
     EEG_LATE,
     EEG_NO_DATA_S,
@@ -35,14 +27,8 @@ from neurotlon_launcher.calibration import (
     late_reason,
     station_plan,
 )
-from neurotlon_launcher.config import (
-    SETTINGS_VERSION,
-    ConfigError,
-    load_config,
-    log_replaced_settings,
-    parse_config,
-)
-from neurotlon_launcher.machine import Calibrating
+from neurotlon_launcher.config import ConfigError, load_config, parse_config
+from neurotlon_launcher.machine import Calibrating, Playing
 from neurotlon_launcher.setup import SetupForm, SetupService
 from neurotlon_launcher.setup_station import form_from
 from neurotlon_launcher.snapshot import state_view
@@ -53,15 +39,14 @@ from neurotlon_launcher.web_bridge import Station
 from .test_machine_calibration import DARTS_STATES, Rig
 
 CD = float(COUNTDOWN_S)
-FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks", "eeg_trial", "eeg_rounds")
-REASON = "нет разницы между покоем и задачей"
-ATTENTION = Calibrate("eeg", "blocks", "attention", 0.48, 1)
-COUNT = Calibrate("eeg", "blocks", "count", None, 1)
+FEATURES = ("calibration_state", "emg_cycle", "eeg_blocks", "eyes_closed")
+REASON = "мало чистого сигнала"
+BLOCKS_CALL = Calibrate("eeg", "blocks")
 
 
 def live(calibrated: tuple[str, ...] = ("emg",), focused: tuple[str, ...] = ()) -> FakeLink:
     link = FakeLink()
-    link.go_live(DARTS_STATES, calibrated, "alpha", FEATURES, focused)
+    link.go_live(DARTS_STATES, calibrated, FEATURES, focused)
     return link
 
 
@@ -78,7 +63,7 @@ class Driver:
             if isinstance(command, Reset):
                 self.link.reset()
             else:
-                self.link.calibrate(command.signal, command.step, command.task)
+                self.link.calibrate(command.signal, command.step)
         return list(commands)
 
     def begin(self) -> list[object]:
@@ -90,7 +75,7 @@ class Driver:
         return self.run.view(self.link.view()).steps[1]
 
     def fail(self, *, fallback: bool) -> None:
-        self.link.running("eeg", "blocks", 0.9, segment=4, phase="task")
+        self.link.running("eeg", "blocks", 0.9, segment=4, phase="closed")
         self.link.fail_blocks(REASON, fallback=fallback)
         self.tick(0.1)
 
@@ -99,31 +84,22 @@ class Driver:
         return self.tick()
 
 
-# --- план и кнопка «Начать» ---
-
-
-def test_darts_plan_is_emg_then_one_blocks_step() -> None:
+def test_darts_plan_is_emg_then_the_eyes_step() -> None:
     emg, eeg = default_plan("darts")
     assert (emg.id, emg.kind) == ("emg", "cycle")
-    assert (eeg.id, eeg.kind, eeg.signals, eeg.title) == (
-        "eeg",
-        "blocks",
-        ("eeg",),
-        "Калибровка ЭЭГ",
-    )
-    assert eeg.requires == "eeg_rounds"
+    assert (eeg.id, eeg.kind, eeg.signals) == ("eeg", "blocks", ("eeg",))
+    assert eeg.requires == "eyes_closed"
     assert eeg.duration_s == len(BLOCKS) * (BLOCK_S + PREP_S) == BLOCKS_TOTAL_S
 
 
 def test_eeg_waits_on_the_explanation_until_begin_and_starts_without_a_countdown() -> None:
     driver = Driver(live())
     assert driver.tick() == []
-    assert driver.tick(600) == []  # сам шаг не начинается
+    assert driver.tick(600) == []
     view = driver.run.view(driver.link.view())
     assert (view.stage, view.current, view.ready) == ("intro", "eeg", False)
-    assert (driver.eeg().stage, driver.eeg().countdown_s) == ("intro", None)
     assert driver.run.begin(driver.link.view(), driver.now)
-    assert driver.tick() == [ATTENTION]
+    assert driver.tick() == [BLOCKS_CALL]
     assert driver.run.view(driver.link.view()).stage == "running"
 
 
@@ -133,7 +109,7 @@ def test_begin_is_refused_outside_the_explanation() -> None:
     assert not driver.run.begin(driver.link.view(), driver.now)  # идёт отсчёт ЭМГ
     driver = Driver(live())
     driver.begin()
-    assert not driver.run.begin(driver.link.view(), driver.now)  # шаг уже идёт
+    assert not driver.run.begin(driver.link.view(), driver.now)
 
 
 def test_ready_needs_the_signal_in_focused_not_only_calibrated() -> None:
@@ -145,35 +121,31 @@ def test_ready_needs_the_signal_in_focused_not_only_calibrated() -> None:
     assert driver.run.view(driver.link.view()).ready
 
 
-def test_old_bridge_fails_the_eeg_step_with_a_clear_text_and_never_skips_it() -> None:
+def test_bridge_without_eyes_fails_the_step_and_never_skips_it() -> None:
     link = FakeLink()
-    link.go_live(
-        DARTS_STATES, ("emg", "eeg"), "alpha", ("calibration_state", "eeg_focus"), ("eeg",)
-    )
+    link.go_live(DARTS_STATES, ("emg", "eeg"), ("calibration_state", "eeg_blocks"), ("eeg",))
     driver = Driver(link)
     driver.tick()
     assert (driver.eeg().status, driver.eeg().reason_text) == ("failed", BRIDGE_OUTDATED)
-    assert "Мост датчиков устарел" in BRIDGE_OUTDATED
     view = driver.run.view(link.view())
-    assert not view.ready and not view.can_simplify and len(view.steps) == 2
+    assert not view.ready and not view.can_simplify
     assert not driver.run.begin(link.view(), driver.now)
     assert driver.retry() == []
-    assert driver.eeg().status == "failed"
 
 
 def test_progress_comes_from_the_bridge() -> None:
     driver = Driver(live())
     driver.begin()
     driver.link.running(
-        "eeg", "blocks", 0.02, segment=1, phase="rest", phase_left_s=15.0, prep_left_s=2.5
+        "eeg", "blocks", 0.02, segment=1, phase="open", phase_left_s=15.0, prep_left_s=2.5
     )
     step = driver.eeg()
-    assert (step.segment, step.segments_total, step.phase) == (1, 4, "rest")
+    assert (step.segment, step.segments_total, step.phase) == (1, 4, "open")
     assert (step.prep_left_s, step.phase_left_s, step.progress) == (2.5, 15.0, 0.02)
-    driver.link.running("eeg", "blocks", 0.4, segment=2, phase="task", phase_left_s=7.2)
+    driver.link.running("eeg", "blocks", 0.4, segment=2, phase="closed", phase_left_s=7.2)
     driver.tick(20)
     step = driver.eeg()
-    assert (step.phase, step.prep_left_s, step.progress) == ("task", None, 0.4)
+    assert (step.phase, step.prep_left_s, step.progress) == ("closed", None, 0.4)
     driver.link.finish("eeg", "blocks")
     driver.tick(0.1)
     assert driver.run.view(driver.link.view()).ready
@@ -186,7 +158,7 @@ def test_parse_progress_reads_prep_and_fallback() -> None:
         "step": "blocks",
         "status": "running",
         "segment": 1,
-        "phase": "rest",
+        "phase": "open",
         "prep_left_s": 1.5,
     }
     parsed = parse_progress(message)
@@ -224,6 +196,17 @@ def test_link_follows_the_blocks_scales(
         link.close()
 
 
+def test_the_command_carries_only_the_signal_and_the_step() -> None:
+    link = SocketBridgeLink("127.0.0.1", 1)
+    sent: list[dict[str, Any]] = []
+    link._send = lambda message: sent.append(message) or True  # type: ignore[method-assign]
+    try:
+        assert link.calibrate("eeg", "blocks")
+        assert sent == [{"type": "calibrate", "signal": "eeg", "step": "blocks"}]
+    finally:
+        link.close()
+
+
 # --- тайм-ауты ---
 
 
@@ -237,7 +220,7 @@ def test_silence_after_the_start_fails_the_step() -> None:
 def test_bridge_that_stops_reporting_times_out() -> None:
     driver = Driver(live())
     driver.begin()
-    driver.link.running("eeg", "blocks", 0.1, segment=1, phase="task")
+    driver.link.running("eeg", "blocks", 0.1, segment=1, phase="open")
     driver.tick(1)
     driver.tick(25)
     assert driver.eeg().reason_text == BRIDGE_SILENT
@@ -249,12 +232,11 @@ def test_the_whole_step_has_a_limit_from_the_contract() -> None:
     step = 0
     while driver.now + 5 < BLOCKS_TOTAL_S + BLOCKS_GRACE_S:
         step += 1
-        driver.link.running("eeg", "blocks", 0.5, segment=2, phase="task", phase_left_s=step % 9)
+        driver.link.running("eeg", "blocks", 0.5, segment=2, phase="closed", phase_left_s=step % 9)
         driver.tick(5)
         assert driver.eeg().status == "running"
-    driver.link.running("eeg", "blocks", 0.6, segment=2, phase="task")
+    driver.link.running("eeg", "blocks", 0.6, segment=2, phase="closed")
     driver.tick(10)
-    # не общий «не откалибровалась», а что случилось: шаг не кончился вовремя
     assert driver.eeg().reason_text == EEG_LATE.format(limit=round(BLOCKS_TOTAL_S + BLOCKS_GRACE_S))
 
 
@@ -266,59 +248,25 @@ def test_late_step_names_the_bad_eeg_link() -> None:
     assert "восстанавливает связь" in late_reason(step, SignalQuality("recovering"))
 
 
-# --- счёт ---
-
-
-def test_count_pairs_share_no_terms() -> None:
-    assert COUNT_STARTS == ((100, 92), (90, 82), (110, 103))
-    for first, second in COUNT_STARTS:
-        assert (first - second) % 3 != 0
-
-
-def starts_of_attempt(driver: Driver) -> list[int | None]:
-    seen = []
-    for segment, phase in enumerate(("rest", "task", "rest", "task"), start=1):
-        driver.link.running("eeg", "blocks", segment / 5, segment=segment, phase=phase)
-        seen.append(driver.eeg().count_start)
-    return seen
-
-
-def test_each_attempt_counts_from_the_next_pair() -> None:
-    driver = Driver(live(), eeg_task="count")
-    assert driver.begin() == [COUNT]
-    assert starts_of_attempt(driver) == [100, 100, 92, 92]
-    later = ([90, 90, 82, 82], [110, 110, 103, 103], [100, 100, 92, 92])
-    for expected in later:
-        driver.fail(fallback=False)
-        assert driver.retry() == [COUNT]
-        assert starts_of_attempt(driver) == expected
-
-
-def test_attention_has_no_count_start_and_a_lost_command_does_not_burn_a_pair() -> None:
-    driver = Driver(live())
-    driver.begin()
-    assert starts_of_attempt(driver) == [None] * 4
-    record = EegRecord()
-    driver = Driver(live(), eeg_task="count", record=record)
-    driver.tick()
-    driver.run.begin(driver.link.view(), driver.now)
-    (command,) = driver.run.update(driver.link.view(), driver.now)
-    driver.run.command_failed(command)
-    assert record.attempts == 0
-    assert driver.tick() == [COUNT]
-    assert record.attempts == 1
-
-
-# --- запасная шкала ---
+# --- повтор и упрощённая шкала ---
 
 
 def test_retry_restarts_all_blocks_at_once() -> None:
     driver = Driver(live())
     driver.begin()
-    driver.fail(fallback=False)  # прерванный круг: без решения моста
+    driver.fail(fallback=False)
     assert (driver.eeg().status, driver.eeg().reason_text) == ("failed", REASON)
     assert driver.tick(600) == []
-    assert driver.retry() == [ATTENTION]
+    assert driver.retry() == [BLOCKS_CALL]
+
+
+def test_a_lost_command_arms_the_step_again() -> None:
+    driver = Driver(live())
+    driver.tick()
+    driver.run.begin(driver.link.view(), driver.now)
+    (command,) = driver.run.update(driver.link.view(), driver.now)
+    driver.run.command_failed(command)
+    assert driver.tick() == [BLOCKS_CALL]
 
 
 def test_fresh_run_keeps_its_own_spare_scale_after_a_new_hello() -> None:
@@ -329,12 +277,12 @@ def test_fresh_run_keeps_its_own_spare_scale_after_a_new_hello() -> None:
     driver.tick(1)
     driver.begin()
     driver.fail(fallback=True)
-    driver.link.go_live(DARTS_STATES, ("emg", "eeg"), "alpha", FEATURES)
+    driver.link.go_live(DARTS_STATES, ("emg", "eeg"), FEATURES)
     assert Reset() not in driver.tick(1)
 
 
 def test_passed_blocks_withdraw_the_permission() -> None:
-    record = EegRecord(simplified=True)
+    record = EegRecord(failures=2, simplified=True)
     driver = Driver(live(focused=("eeg",), calibrated=("emg", "eeg")), record=record)
     driver.tick()
     assert not record.simplified and driver.eeg().status == "done"
@@ -351,190 +299,112 @@ def test_lost_spare_scale_runs_the_blocks_again_and_skips_when_it_is_back() -> N
     assert driver.eeg().status == "skipped"
 
 
-# --- машина, снимок, отметки записи ---
+# --- машина, снимок, настройки ---
 
 
 def machine_to_intro(rig: Rig) -> None:
     rig.to_calibrating()
-    rig.link.go_live(DARTS_STATES, ("emg",), "alpha", FEATURES)
+    rig.link.go_live(DARTS_STATES, ("emg",), FEATURES)
     rig.machine._run.fresh = False  # type: ignore[union-attr]
     rig.tick()
 
 
-@pytest.mark.parametrize("task", ["attention", "count"])
-def test_begin_command_starts_the_blocks(task: str) -> None:
-    rig = Rig("darts", eeg_task=task)
+def test_begin_command_starts_the_blocks_and_the_snapshot_has_no_task() -> None:
+    rig = Rig("darts")
     machine_to_intro(rig)
     view = state_view(rig.machine)
-    assert (view["stage"], view["eeg_task"]) == ("intro", task)
-    assert "attention_dot" not in view
+    assert view["stage"] == "intro"
+    assert not {"eeg_task", "dot_speed"} & set(view)
     station = Station(rig.machine, lambda: StationStatus(0, 0, True, ()))
     assert station.command("calibration_begin", None)
     assert rig.link.calls[-1] == ("calibrate", "eeg", "blocks")
-    assert rig.link.tasks["eeg"] == task
-    rig.link.running("eeg", "blocks", 0.1, segment=2, phase="task", prep_left_s=1.0)
+    rig.link.running("eeg", "blocks", 0.1, segment=2, phase="closed", prep_left_s=1.0)
     step = state_view(rig.machine)["steps"][1]
-    assert (step["step"], step["prep_left_s"]) == ("blocks", 1.0)
-    assert step["count_start"] == (100 if task == "count" else None)
+    assert (step["step"], step["phase"], step["prep_left_s"]) == ("blocks", "closed", 1.0)
+    assert not {"count_start", "round", "pause", "dot_speed"} & set(step)
     assert isinstance(rig.state, Calibrating)
 
 
-# --- настройки стенда ---
+def test_darts_launch_carries_the_circle_settings_of_the_stand() -> None:
+    rig = Rig("darts", circle_hold_s=2.0, circle_expand_s=4.5)
+    machine_to_intro(rig)
+    rig.machine.calibration_begin()
+    rig.link.finish("eeg", "blocks")
+    rig.tick(1)
+    rig.machine.calibration_continue()
+    assert isinstance(rig.state, Playing)
+    rules = rig.runner.requests[0].rules
+    assert rules is not None
+    assert (rules["circle_hold_s"], rules["circle_expand_s"]) == (2.0, 4.5)
+    assert "aim_speed" not in rules
 
 
 BASE: dict[str, Any] = {"server_url": "https://x", "token_file": "t", "game": {"command": ["g"]}}
 
 
-def test_new_stand_defaults_to_attention(tmp_path: Path) -> None:
-    assert parse_config(BASE, tmp_path).eeg_task == "attention"
+def test_new_stand_defaults(tmp_path: Path) -> None:
+    config = parse_config(BASE, tmp_path)
+    assert (config.circle_hold_s, config.circle_expand_s) == (1.0, 3.0)
+    assert config.neuroplay_path.endswith("NeuroPlayPro.exe")
 
 
-@pytest.mark.parametrize("saved", ["still", "moving", "spinning", 1])
-def test_the_retired_dot_setting_is_ignored(tmp_path: Path, saved: object) -> None:
-    config = parse_config({**BASE, "station": {"attention_dot": saved}}, tmp_path)
-    assert config.eeg_task == "attention"
-
-
-@pytest.mark.parametrize(
-    ("version", "saved", "expected"),
-    [
-        (None, "gaze", "attention"),
-        (None, "count", "attention"),
-        (SETTINGS_VERSION, "gaze", "attention"),
-        (SETTINGS_VERSION, "count", "count"),
-        (SETTINGS_VERSION, "attention", "attention"),
-    ],
-)
-def test_old_tasks_move_to_attention_with_a_log_line(
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-    version: int | None,
-    saved: str,
-    expected: str,
-) -> None:
-    data = {**BASE, "station": {"eeg_task": saved}}
-    if version is not None:
-        data["settings_version"] = version
-    config = parse_config(data, tmp_path)
-    assert config.eeg_task == expected
-    with caplog.at_level(logging.INFO, logger="neurotlon_launcher.config"):
-        log_replaced_settings(config)
-    assert (f'eeg_task = "{saved}"' in caplog.text) is (saved != expected)
+def test_settings_of_the_previous_version_are_ignored(tmp_path: Path) -> None:
+    old = {
+        **BASE,
+        "settings_version": 3,
+        "station": {"eeg_task": "count", "dot_speed": "calm"},
+        "bridge": {"mode": "hardware", "eeg_method": "alpha"},
+    }
+    assert parse_config(old, tmp_path).circle_hold_s == 1.0
 
 
 @pytest.mark.parametrize(
-    "broken",
+    "station",
     [
-        {"station": {"eeg_task": "sleep"}},
-        {"settings_version": "2"},
+        {"circle_hold_s": -1},
+        {"circle_hold_s": 6},
+        {"circle_expand_s": 0.5},
+        {"circle_expand_s": "3"},
+        {"neuroplay_path": ""},
     ],
 )
-def test_broken_settings_are_rejected(tmp_path: Path, broken: dict[str, Any]) -> None:
+def test_broken_settings_are_rejected(tmp_path: Path, station: dict[str, Any]) -> None:
     with pytest.raises(ConfigError):
-        parse_config({**BASE, **broken}, tmp_path)
+        parse_config({**BASE, "station": station}, tmp_path)
 
 
-def test_saved_choice_of_counting_is_respected(tmp_path: Path) -> None:
+def test_circle_and_program_are_saved_and_read_back(tmp_path: Path) -> None:
     game = tmp_path / "game.exe"
     game.write_bytes(b"")
     service = SetupService(tmp_path / "launcher.toml")
+    program = str(tmp_path / "NeuroPlayPro.exe")
     form = SetupForm(
         server_url="https://hall",
         token="t" * 32,
         game_path=str(game),
-        eeg_task="count",
+        circle_hold_s=0.0,
+        circle_expand_s=5.0,
+        neuroplay_path=program,
     )
     service.save(form)
     written = tomllib.loads((tmp_path / "launcher.toml").read_text(encoding="utf-8"))
-    assert written["settings_version"] == SETTINGS_VERSION
+    assert "eeg_task" not in written["station"]
     config = load_config(tmp_path / "launcher.toml")
-    assert "attention_dot" not in written["station"]
-    assert config.eeg_task == "count"
-    assert service.defaults()["eeg_task"] == "count"
+    assert (config.circle_hold_s, config.circle_expand_s, config.neuroplay_path) == (
+        0.0,
+        5.0,
+        program,
+    )
+    assert service.defaults()["circle_expand_s"] == 5.0
 
 
-def test_the_window_form_defaults_to_attention() -> None:
-    form = form_from({"attention_dot": "still"})  # поле прежнего окна пропускается
-    assert form is not None and form.eeg_task == "attention"
+def test_the_window_form_takes_the_circle_settings() -> None:
+    form = form_from({"circle_hold_s": 2, "circle_expand_s": 4, "neuroplay_path": "x.exe"})
+    assert form is not None
+    assert (form.circle_hold_s, form.circle_expand_s, form.neuroplay_path) == (2.0, 4.0, "x.exe")
+    assert form_from({"circle_hold_s": "2"}) is None
 
 
-def test_example_settings_are_current() -> None:
-    example = Path(__file__).resolve().parents[1] / "launcher.example.toml"
-    config = load_config(example)
-    assert config.replaced_eeg_task is None
-    assert config.eeg_task == "attention"
-
-
-def test_the_window_counts_blocks_like_the_contract() -> None:
-    web = Path(__file__).resolve().parents[2] / "web" / "src" / "station" / "eegDot.ts"
-    source = web.read_text(encoding="utf-8")
-    assert re.search(rf"export const BLOCK_S = {BLOCK_S}$", source, re.MULTILINE)
-    assert re.search(rf"export const BLOCKS_TOTAL = {len(BLOCKS)}$", source, re.MULTILINE)
-
-
-# --- эмулятор моста: новый сценарий целиком по сокету ---
-
-
-def wait_for(check: Callable[[], bool], tick: Callable[[], None], timeout: float = 20.0) -> None:
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        tick()
-        if check():
-            return
-        time.sleep(0.02)
-    raise AssertionError("не дождались")
-
-
-@pytest.mark.parametrize(
-    ("task", "paused"),
-    [("attention", ["faster", "faster", "verify"]), ("count", ["again", "again", "verify"])],
-)
-def test_emulator_bridge_walks_through_four_rounds(task: str, paused: list[str]) -> None:
-    rounds = parse_script("0.52,0.66,0.74,0.71")
-    source = EmulatedSource("darts", time.monotonic, speed=40.0, rounds=rounds)
-    pauses: list[str | None] = []
-    server = BridgeServer(source, port=0, eeg_method="alpha")
-    thread = BridgeThread(server)
-    thread.start()
-    link = SocketBridgeLink("127.0.0.1", server.port)
-    run = CalibrationRun(default_plan("darts"), fresh=True, eeg_task=task)  # type: ignore[arg-type]
-    phases: set[tuple[int, str, bool]] = set()
-
-    def tick() -> None:
-        view = link.view()
-        for command in run.update(view, time.monotonic()):
-            if isinstance(command, Reset):
-                link.reset()
-            else:
-                assert isinstance(command, Calibrate)
-                link.calibrate(
-                    command.signal,
-                    command.step,
-                    command.task,
-                    command.dot_speed,
-                    command.round,
-                    command.verify,
-                )
-        shown = run.view(link.view())
-        if shown.stage == "pause":  # волонтёр жмёт «Продолжить»
-            pauses.append(shown.steps[1].pause)
-            run.begin(link.view(), time.monotonic())
-        progress = link.view().progress.get("eeg")
-        if progress is not None and progress.segment is not None and progress.phase:
-            phases.add((progress.segment, progress.phase, progress.prep_left_s is not None))
-
-    try:
-        wait_for(lambda: run.view(link.view()).stage == "intro", tick, 30.0)
-        assert run.begin(link.view(), time.monotonic())
-        wait_for(lambda: run.view(link.view()).ready, tick, 60.0)
-        assert {(s, p) for s, p, _ in phases} == set(enumerate(BLOCKS, start=1))
-        assert any(prep for _, _, prep in phases)
-        assert pauses and list(dict.fromkeys(pauses)) == list(dict.fromkeys(paused))
-        assert [r.verdict for r in run.record.rounds] == ["weak", "weak", "candidate", "confirmed"]
-        speeds = [r.speed for r in run.record.rounds]
-        expected = [0.48, 0.816, 0.8976, 0.8976] if task == "attention" else speeds
-        assert speeds == pytest.approx(expected)
-        assert run.record.accepted_speed == pytest.approx(speeds[-1])
-    finally:
-        link.close()
-        thread.stop()
+def test_example_settings_load() -> None:
+    config = load_config(Path(__file__).resolve().parents[1] / "launcher.example.toml")
+    assert config.circle_expand_s == 3.0

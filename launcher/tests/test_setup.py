@@ -12,6 +12,7 @@ from neurotlon_launcher import setup as setup_mod
 from neurotlon_launcher.__main__ import EXIT_RESTART, main
 from neurotlon_launcher.api import DisciplineConfig, Offline, StationApiError, Unauthorized
 from neurotlon_launcher.config import ConfigError, load_config
+from neurotlon_launcher.neuroplay import DEFAULT_EXE
 from neurotlon_launcher.setup import SetupForm, SetupService
 from neurotlon_launcher.setup_station import SetupStation, form_from
 from neurotlon_launcher.web_bridge import BridgeServer
@@ -195,8 +196,9 @@ def test_defaults_are_empty_without_config(tmp_path: Path) -> None:
         "camera": "",
         "sensors": "",
         "devices": {},
-        "eeg_task": "attention",
-        "dot_speed": "very_fast",
+        "circle_hold_s": 1.0,
+        "circle_expand_s": 3.0,
+        "neuroplay_path": DEFAULT_EXE,
         "single_sensor": False,
         "record_signals": False,
         "reach_force": 0.6,

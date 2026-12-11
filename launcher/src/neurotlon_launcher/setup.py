@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from neurotlon_contracts.eeg_blocks import DOT_SPEEDS
 from neurotlon_contracts.sensor_devices import DeviceRef
 
 from . import texts
@@ -29,18 +28,15 @@ from .api import (
 from .config import (
     DEFAULT_BRIDGE_HOST,
     DEFAULT_BRIDGE_PORT,
-    DEFAULT_DOT_SPEED,
-    DEFAULT_EEG_TASK,
-    EEG_METHOD,
-    EEG_TASKS,
     RECORDINGS_DIR,
-    SETTINGS_VERSION,
     ConfigError,
+    is_circle_expand,
+    is_circle_hold,
     is_reach_force,
     load_config,
-    log_replaced_settings,
 )
-from .disciplines import DEFAULT_REACH_FORCE
+from .disciplines import DEFAULT_CIRCLE_EXPAND_S, DEFAULT_CIRCLE_HOLD_S, DEFAULT_REACH_FORCE
+from .neuroplay import DEFAULT_EXE
 from .sensors import SensorService, duplicate_devices, missing_roles, roles_for
 
 TOKEN_FILE = "station.token"
@@ -48,7 +44,7 @@ MIN_TOKEN_LENGTH = 16
 GAME_DIRS = {"darts": "Darts", "football": "Football", "pong": "Pong"}  # папка и имя .exe игры
 GAME_NOT_BUNDLED = "В установщике нет игры для этой станции: укажите файл игры (.exe)"
 ROLE_TITLES = {
-    "eeg": "ЭЭГ (BrainBit)",
+    "eeg": "ЭЭГ (повязка, поток LSL)",
     "emg": "ЭМГ (Callibri)",
     "emg_left": "датчик игрока 1 (слева)",
     "emg_right": "датчик игрока 2 (справа)",
@@ -57,9 +53,9 @@ FOOTBALL_ROLE_TITLES = {"emg_left": "датчик 1 (влево)", "emg_right": 
 SENSORS_MODE = "Режим датчиков: настоящие датчики или эмулятор"
 NO_BRIDGE_IN_BUILD = "Мост датчиков не входит в эту установку: выберите «запускаю мост отдельно»"
 SENSORS_DUPLICATE = "Один и тот же датчик назначен двум сигналам"
-EEG_TASK_BAD = "Задача ЭЭГ: выберите одну из предложенных"
-DOT_SPEED_BAD = "Скорость точки: выберите одну из предложенных"
 REACH_BAD = "Порог долёта: выберите значение из списка"
+HOLD_BAD = "Круг держится после открытия глаз: выберите значение из списка"
+EXPAND_BAD = "Круг расходится: выберите значение из списка"
 
 URL_REQUIRED = "Введите адрес сервера, например https://192.168.1.10"
 URL_SCHEME = "Адрес должен начинаться с https://: токен станции не отправляется открыто"
@@ -102,8 +98,9 @@ class SetupForm:
     sensors: str = ""  # hardware | emulate; пусто — мост запускают отдельно (external)
     # сигнал -> датчик; из окна не приходит: назначение ведёт ядро (`SensorSession`)
     devices: dict[str, DeviceRef] = field(default_factory=dict)
-    eeg_task: str = DEFAULT_EEG_TASK  # дартс: задача калибровки ЭЭГ, attention | count
-    dot_speed: str = DEFAULT_DOT_SPEED  # дартс: скорость точки, calm | fast | very_fast
+    circle_hold_s: float = DEFAULT_CIRCLE_HOLD_S  # дартс: круг держится после открытия глаз
+    circle_expand_s: float = DEFAULT_CIRCLE_EXPAND_S  # дартс: за сколько круг расходится
+    neuroplay_path: str = ""  # дартс: NeuroPlayPro.exe; пусто — путь по умолчанию
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
@@ -172,8 +169,9 @@ class SetupService:
             "sensors": "hardware" if self.sensors.available else "",
             # для прежнего окна: сигнал -> серийный номер; назначение ведёт `state.sensors`
             "devices": {r: d.serial for r, d in self.sensors.saved_devices().items() if d.serial},
-            "eeg_task": DEFAULT_EEG_TASK,
-            "dot_speed": DEFAULT_DOT_SPEED,
+            "circle_hold_s": DEFAULT_CIRCLE_HOLD_S,
+            "circle_expand_s": DEFAULT_CIRCLE_EXPAND_S,
+            "neuroplay_path": DEFAULT_EXE,
             "single_sensor": False,
             "record_signals": False,
             "reach_force": DEFAULT_REACH_FORCE,
@@ -183,15 +181,15 @@ class SetupService:
             config = load_config(self._path)
         except ConfigError:
             return form
-        log_replaced_settings(config)
         form["server_url"] = config.server_url
         saved_game = config.game_command[0]
         # Игра из установщика не запоминается как выбор админа: её подбирают заново по станции.
         form["game_path"] = "" if self._is_bundled(saved_game) else saved_game
         form["ca_file"] = str(config.ca_file) if config.ca_file else ""
         form["camera"] = config.camera_name or ""
-        form["eeg_task"] = config.eeg_task
-        form["dot_speed"] = config.dot_speed
+        form["circle_hold_s"] = config.circle_hold_s
+        form["circle_expand_s"] = config.circle_expand_s
+        form["neuroplay_path"] = config.neuroplay_path
         form["single_sensor"] = config.single_sensor
         form["record_signals"] = config.record_signals
         form["reach_force"] = config.reach_force
@@ -238,8 +236,10 @@ class SetupService:
         url = form.server_url.strip().rstrip("/")
         if not is_reach_force(form.reach_force):
             return url, "", None, REACH_BAD
-        if form.dot_speed not in DOT_SPEEDS:
-            return url, "", None, DOT_SPEED_BAD
+        if not is_circle_hold(form.circle_hold_s):
+            return url, "", None, HOLD_BAD
+        if not is_circle_expand(form.circle_expand_s):
+            return url, "", None, EXPAND_BAD
         if not url:
             return url, "", None, URL_REQUIRED
         if not url.startswith("https://"):
@@ -325,8 +325,6 @@ class SetupService:
             return SENSORS_MODE
         if form.sensors and not self.sensors.available:
             return NO_BRIDGE_IN_BUILD
-        if form.eeg_task not in EEG_TASKS:
-            return EEG_TASK_BAD
         if form.sensors == "hardware":
             missing = missing_roles(discipline, form.devices, form.single_sensor)
             if missing:
@@ -353,7 +351,6 @@ class SetupService:
             f"server_url = {_toml(url)}",
             f"token_file = {_toml(TOKEN_FILE)}",
             'data_dir = "data"',
-            f"settings_version = {SETTINGS_VERSION}",
         ]
         if ca_file is not None:
             lines.append(f"ca_file = {_toml(str(ca_file))}")
@@ -363,8 +360,9 @@ class SetupService:
         lines += [
             "",
             "[station]",
-            f"eeg_task = {_toml(form.eeg_task)}",
-            f"dot_speed = {_toml(form.dot_speed)}",
+            f"circle_hold_s = {float(form.circle_hold_s)}",
+            f"circle_expand_s = {float(form.circle_expand_s)}",
+            f"neuroplay_path = {_toml(_clean_path(form.neuroplay_path) or DEFAULT_EXE)}",
             f"single_sensor = {'true' if form.single_sensor else 'false'}",
             f"record_signals = {'true' if form.record_signals else 'false'}",
             f"reach_force = {float(form.reach_force)}",
@@ -378,7 +376,6 @@ class SetupService:
             lines += [
                 "[bridge]",
                 f'mode = "{form.sensors}"',
-                f"eeg_method = {_toml(EEG_METHOD)}",
                 "",
             ]
             if form.sensors == "hardware":

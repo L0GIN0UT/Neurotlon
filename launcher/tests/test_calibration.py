@@ -32,14 +32,14 @@ PONG = {"emg_left": "connected", "emg_right": "connected"}
 CD = float(COUNTDOWN_S)
 
 
-FEATURES = ("calibration_state", "eeg_blocks", "eeg_rounds")
-BLOCKS = Calibrate("eeg", "blocks", "attention", 0.48, 1)
+FEATURES = ("calibration_state", "eeg_blocks", "eyes_closed")
+BLOCKS = Calibrate("eeg", "blocks")
 
 
 def live(states: dict[str, str], calibrated: tuple[str, ...] = ()) -> FakeLink:
     """Шкала ЭЭГ из `calibrated` пройдена с задачей, как после удачных блоков."""
     link = FakeLink()
-    link.go_live(states, calibrated, "alpha", FEATURES, tuple(s for s in calibrated if s == "eeg"))
+    link.go_live(states, calibrated, FEATURES, tuple(s for s in calibrated if s == "eeg"))
     return link
 
 
@@ -57,7 +57,7 @@ def drive(run: CalibrationRun, link: FakeLink, now: float) -> list[object]:
         if isinstance(command, Reset):
             link.reset()
         else:
-            link.calibrate(command.signal, command.step, command.task)
+            link.calibrate(command.signal, command.step)
     return list(commands)
 
 
@@ -483,7 +483,7 @@ def test_bridge_restart_keeps_done_steps_and_rereads_the_rest() -> None:
     drive(run, link, 16.0)
     assert [s.status for s in run.view(link.view()).steps] == ["done", "failed"]
     # мост перезапустился и восстановил ЭМГ с диска
-    link.go_live(DARTS, ("emg",), "alpha", FEATURES)
+    link.go_live(DARTS, ("emg",), FEATURES)
     assert drive(run, link, 20.0) == []  # ЭЭГ провалена: ждёт повтора
     assert [s.status for s in run.view(link.view()).steps] == ["done", "failed"]
     assert run.retry("eeg", link.view(), 21.0) == []
@@ -496,7 +496,7 @@ def test_restored_bridge_that_forgot_the_eeg_scale_asks_to_begin_again() -> None
     drive(run, link, 0.0)
     assert run.view(link.view()).ready
     link.drop()
-    link.go_live(DARTS, ("emg",), "alpha", FEATURES)
+    link.go_live(DARTS, ("emg",), FEATURES)
     assert drive(run, link, 5.0) == []
     assert drive(run, link, 60.0) == []  # без кнопки «Начать» ничего не уходит
     assert run.view(link.view()).stage == "intro"
@@ -569,7 +569,7 @@ def test_bridge_lost_during_countdown_restarts_it_after_return() -> None:
     drive(run, link, 3.0)
     link.drop()
     drive(run, link, 4.0)
-    link.go_live(DARTS, (), "alpha", FEATURES)
+    link.go_live(DARTS, (), FEATURES)
     drive(run, link, 5.0)
     assert run.view(link.view()).steps[0].countdown_s == 5
     assert drive(run, link, 5.0 + CD - 0.1) == []

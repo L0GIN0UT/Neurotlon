@@ -1,0 +1,251 @@
+"""Программа NeuroPlayPro: запуск, подключение повязки и включение передачи LSL.
+
+Повязку читает NeuroPlayPro и отдаёт сигнал потоком LSL, который берёт мост. Лаунчер запускает
+программу, если она не запущена, и через её локальный API (HTTP 127.0.0.1:2336) включает LSL,
+поиск и единственную найденную повязку. Что не удалось, волонтёр делает в самой программе.
+
+Программу лаунчер не закрывает. Закрытую руками сам не открывает: для этого есть кнопка.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, Protocol
+
+log = logging.getLogger(__name__)
+
+NEUROPLAY_OPEN = "neuroplay_open"  # команда окна
+DEFAULT_EXE = r"C:\Program Files\Neurobotics\NeuroPlayPro\NeuroPlayPro.exe"
+API_URL = "http://127.0.0.1:2336"
+IMAGE_NAME = "NeuroPlayPro.exe"
+API_TIMEOUT_S = 2.0
+STEP_S = 2.0
+START_WAIT_S = 45.0  # столько программа может не отвечать после запуска
+COMMAND_REPEAT_S = 8.0  # поиск и подключение повторяются не чаще
+_ANSWER_MAX = 1_000_000
+
+
+class NeuroPlayApi(Protocol):
+    def get(self, command: str, params: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+        """Ответ команды; `None`, если программа не отвечает."""
+        ...
+
+
+class Program(Protocol):
+    """Процесс программы на этом ПК."""
+
+    def running(self) -> bool: ...
+
+    def launch(self, exe: Path) -> None: ...
+
+    def raise_window(self) -> None: ...
+
+
+class HttpNeuroPlayApi:
+    def __init__(self, url: str = API_URL) -> None:
+        self._url = url
+        # прокси из окружения до своего же компьютера не нужен
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def get(self, command: str, params: Mapping[str, str] | None = None) -> dict[str, Any] | None:
+        query = f"?{urllib.parse.urlencode(params)}" if params else ""
+        try:
+            with self._opener.open(f"{self._url}/{command}{query}", timeout=API_TIMEOUT_S) as reply:
+                data = json.loads(reply.read(_ANSWER_MAX))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+
+class WindowsProgram:
+    def running(self) -> bool:
+        if sys.platform != "win32":
+            return False
+        tasklist = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tasklist.exe"
+        try:
+            done = subprocess.run(
+                [str(tasklist), "/FI", f"IMAGENAME eq {IMAGE_NAME}", "/NH", "/FO", "CSV"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=10,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return IMAGE_NAME.lower().encode() in done.stdout.lower()
+
+    def launch(self, exe: Path) -> None:
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+        # свои каналы: канал окна Electron наследовать нельзя
+        subprocess.Popen(
+            [str(exe)],
+            cwd=exe.parent,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+
+    def raise_window(self) -> None:
+        """Развернуть окно программы поверх остальных (по заголовку)."""
+        if sys.platform != "win32":
+            return
+        user32 = ctypes.windll.user32
+        handle = user32.FindWindowW(None, "NeuroPlayPro")
+        if handle:
+            user32.ShowWindow(handle, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(handle)
+
+
+class NeuroPlayControl:
+    """Один шаг `step()` делает не больше одной попытки каждого действия."""
+
+    def __init__(
+        self,
+        exe: Path,
+        api: NeuroPlayApi,
+        program: Program,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._exe = exe
+        self._api = api
+        self._program = program
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._phase = "starting"
+        self._launched = False  # сами запускаем один раз
+        self._silent_since: float | None = None
+        self._last: dict[str, float] = {}
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def view(self) -> dict[str, Any]:
+        with self._lock:
+            return {"phase": self._phase, "can_open": self._phase != "not_installed"}
+
+    def open(self) -> None:
+        """Кнопка «Открыть NeuroPlayPro»."""
+        if self._program.running():
+            self._program.raise_window()
+        elif self._exe.is_file():
+            self._launch()
+
+    def step(self) -> None:
+        phase = self._advance()
+        with self._lock:
+            if phase != self._phase:
+                log.info("NeuroPlayPro: %s", phase)
+            self._phase = phase
+
+    def _launch(self) -> bool:
+        self._launched = True
+        self._silent_since = None
+        try:
+            self._program.launch(self._exe)
+        except OSError as exc:
+            log.warning("NeuroPlayPro не запустился: %s", exc)
+            return False
+        return True
+
+    def _advance(self) -> str:
+        version = self._api.get("version")
+        if version is None:
+            return self._without_api()
+        self._silent_since = None
+        self._enable_lsl()
+        info = self._api.get("currentdeviceinfo")
+        if info is None:
+            return "manual"
+        if info.get("result") is True:
+            return "connected"
+        found = self._api.get("listdevices") or {}
+        items = found.get("devices")
+        serials = [
+            str(item["serialNumber"])
+            for item in (items if isinstance(items, list) else [])
+            if isinstance(item, dict) and item.get("serialNumber")
+        ]
+        if len(serials) > 1:
+            return "choose"
+        if serials:
+            if self._due("startdevice"):
+                self._api.get("startdevice", {"sn": serials[0]})
+            return "connecting"
+        if info.get("searching") is not True and self._due("startsearch"):
+            self._api.get("startsearch")
+        return "searching"
+
+    def _without_api(self) -> str:
+        if not self._program.running():
+            if not self._exe.is_file():
+                return "not_installed"
+            if self._launched:
+                return "stopped"
+            return "starting" if self._launch() else "stopped"
+        now = self._clock()
+        if self._silent_since is None:
+            self._silent_since = now
+        return "starting" if now - self._silent_since < START_WAIT_S else "manual"
+
+    def _enable_lsl(self) -> None:
+        answer = self._api.get("getallsettings") or {}
+        settings = answer.get("settings")
+        for item in settings if isinstance(settings, list) else []:
+            if isinstance(item, dict) and item.get("name") == "UseLSL":
+                if item.get("value") is False and self._due("setsettings"):
+                    self._api.get("setsettings", {"key": "UseLSL", "value": "true"})
+                return
+
+    def _due(self, command: str) -> bool:
+        now = self._clock()
+        if now - self._last.get(command, -COMMAND_REPEAT_S) < COMMAND_REPEAT_S:
+            return False
+        self._last[command] = now
+        return True
+
+    @property
+    def exe(self) -> Path:
+        return self._exe
+
+    # --- свой поток -----------------------------------------------------------------------
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="neuroplay", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Остановить наблюдение. Программа остаётся работать."""
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.step()
+            except Exception:
+                log.exception("NeuroPlayPro step failed")
+            self._stop.wait(STEP_S)
+
+
+NeuroPlayFactory = Callable[[Path], NeuroPlayControl]
+
+
+def system_control(exe: Path) -> NeuroPlayControl:
+    """Управление настоящей программой на этом ПК."""
+    return NeuroPlayControl(exe, HttpNeuroPlayApi(), WindowsProgram())

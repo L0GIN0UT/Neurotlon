@@ -205,9 +205,6 @@ class FakeLink:
         self.progress: dict[str, StepProgress] = {}
         self.generation = 0
         self.calls: list[tuple[str, ...]] = []
-        self.tasks: dict[str, str | None] = {}
-        self.dot_speeds: dict[str, float | None] = {}
-        self.rounds: list[tuple[int | None, bool]] = []  # номер и тип круга каждого `blocks`
         self.closed = False
         self.samples: list[SampleRecord] = []
         self.bursts: list[BurstRecord] = []
@@ -228,20 +225,8 @@ class FakeLink:
             self.electrodes,
         )
 
-    def calibrate(
-        self,
-        signal: str,
-        step: str,
-        task: str | None = None,
-        dot_speed: float | None = None,
-        round_number: int | None = None,
-        verify: bool = False,
-    ) -> bool:
+    def calibrate(self, signal: str, step: str) -> bool:
         self.calls.append(("calibrate", signal, step))
-        self.tasks[signal] = task
-        self.dot_speeds[signal] = dot_speed
-        if step == "blocks":
-            self.rounds.append((round_number, verify))
         self.calibrated.discard(signal)
         self.focused.discard(signal)
         self.progress.pop(signal, None)
@@ -276,8 +261,7 @@ class FakeLink:
         self,
         states: dict[str, str],
         calibrated: tuple[str, ...] = (),
-        eeg_method: str | None = None,
-        features: tuple[str, ...] = ("calibration_state", "eeg_blocks", "eeg_rounds"),
+        features: tuple[str, ...] = ("calibration_state", "eeg_blocks", "eyes_closed"),
         focused: tuple[str, ...] = (),
     ) -> None:
         self.link = "live"
@@ -286,7 +270,7 @@ class FakeLink:
         self.calibrated = set(calibrated)
         self.focused = set(focused)
         self.progress = {}
-        self.hello = Hello(tuple(states.items()), features, eeg_method, calibrated, focused)
+        self.hello = Hello(tuple(states.items()), features, calibrated, focused)
 
     def drop(self) -> None:
         self.link = "lost"
@@ -309,27 +293,9 @@ class FakeLink:
         self.focused.discard(signal)
         self.calibrated.discard(signal)
 
-    def fail_blocks(
-        self,
-        reason: str,
-        *,
-        fallback: bool,
-        verdict: str | None = None,
-        auc: float | None = None,
-        verify: bool | None = None,
-    ) -> None:
-        """Блоки не подтверждены; с `fallback` у моста остаётся запасная шкала, с `verdict` -
-        это итог круга серии."""
-        result = StepProgress(
-            "blocks",
-            "failed",
-            0.0,
-            reason,
-            fallback=fallback,
-            verdict=verdict,
-            verify=verify,
-            auc=auc,
-        )
+    def fail_blocks(self, reason: str, *, fallback: bool) -> None:
+        """Блоки не приняты; с `fallback` у моста остаётся упрощённая шкала."""
+        result = StepProgress("blocks", "failed", 0.0, reason, fallback=fallback)
         self._report("eeg", result)
         self.focused.discard("eeg")
         if fallback:
