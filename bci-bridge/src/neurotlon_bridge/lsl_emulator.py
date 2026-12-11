@@ -76,7 +76,8 @@ def stream(
 
 
 def run(auto: bool, commands: TextIO) -> None:
-    """Командная строка: Enter переключает глаза, конец ввода или Ctrl+C останавливает."""
+    """Командная строка: Enter переключает глаза. Конец ввода или Ctrl+C останавливает, а с `auto`
+    поток идёт и без ввода (запуск из скрипта), до Ctrl+C."""
     signal = HeadbandSignal(auto=auto)
     stop = threading.Event()
     thread = threading.Thread(target=stream, args=(signal, stop), name="lsl-emulator", daemon=True)
