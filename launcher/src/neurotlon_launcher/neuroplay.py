@@ -105,10 +105,26 @@ class WindowsProgram:
         if sys.platform != "win32":
             return
         user32 = ctypes.windll.user32
-        handle = user32.FindWindowW(None, "NeuroPlayPro")
-        if handle:
-            user32.ShowWindow(handle, 9)  # SW_RESTORE
-            user32.SetForegroundWindow(handle)
+        found: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def visit(handle: int, _: int) -> bool:
+            title = ctypes.create_unicode_buffer(128)
+            user32.GetWindowTextW(ctypes.c_void_p(handle), title, len(title))
+            if user32.IsWindowVisible(ctypes.c_void_p(handle)) and is_program_window(title.value):
+                found.append(handle)
+                return False
+            return True
+
+        user32.EnumWindows(visit, None)
+        if found:
+            user32.ShowWindow(ctypes.c_void_p(found[0]), 9)  # SW_RESTORE
+            user32.SetForegroundWindow(ctypes.c_void_p(found[0]))
+
+
+def is_program_window(title: str) -> bool:
+    """Заголовок главного окна: имя программы, дальше обычно версия через пробел."""
+    return title == "NeuroPlayPro" or title.startswith("NeuroPlayPro ")
 
 
 class NeuroPlayControl:

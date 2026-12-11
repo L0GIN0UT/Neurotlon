@@ -11,6 +11,7 @@ import pytest
 from neurotlon_launcher.neuroplay import (
     COMMAND_REPEAT_S,
     NeuroPlayControl,
+    is_program_window,
 )
 
 
@@ -212,3 +213,16 @@ def test_strange_answers_do_not_break(tmp_path: Path, answer: dict[str, Any]) ->
     api.get = get  # type: ignore[method-assign]
     control.step()
     assert control.view()["phase"] == "searching"
+
+
+@pytest.mark.parametrize(
+    ("title", "ours"),
+    [
+        ("NeuroPlayPro 1.12.7", True),
+        ("NeuroPlayPro", True),
+        ("NeuroPlayPro-setup", False),
+        ("", False),
+    ],
+)
+def test_the_program_window_is_found_by_its_title_with_a_version(title: str, ours: bool) -> None:
+    assert is_program_window(title) is ours
