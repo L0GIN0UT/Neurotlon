@@ -114,6 +114,7 @@ foreach ($schema in 'game-launch', 'bridge-protocol', 'sensor-discovery') {
     if (-not (Test-Path (Join-Path $stage "core\_internal\shared\$schema.schema.json"))) { throw "В ядре лаунчера нет shared\$schema.schema.json: проверьте --add-data в сборке ядра" }
 }
 if (-not (Test-Path (Join-Path $stage 'bridge\neurotlon-bridge.exe'))) { throw 'Нет моста датчиков (stage\bridge): соберите без -SkipCore' }
+if (-not (Test-Path (Join-Path $stage 'bridge\_internal\pylsl\lib\lsl.dll'))) { throw 'В мосте нет pylsl\lib\lsl.dll: проверьте --collect-all pylsl в сборке моста' }
 if (-not (Test-Path (Join-Path $stage 'bridge\_internal\shared\sensor-discovery.schema.json'))) { throw 'В мосте нет shared\sensor-discovery.schema.json: проверьте --add-data в сборке моста' }
 
 Invoke-Step 'Зависимости оболочки Electron' {

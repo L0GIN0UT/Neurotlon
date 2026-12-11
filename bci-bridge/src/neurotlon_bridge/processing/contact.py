@@ -1,15 +1,12 @@
-"""Посадка электродов BrainBit по самому сигналу: поток не прерывается, калибровка не трогается.
+"""Посадка электродов ЭЭГ по самому сигналу: поток не прерывается, калибровка не трогается.
 
-Режим сопротивления NeuroSDK для этого не годится: он исключает приём сигнала (`StartResist`
-требует `StopSignal`). Поэтому по окну сырых отсчётов каждого канала считается:
+По окну сырых отсчётов каждого канала считается СКО после удаления линейного дрейфа (плоский
+сигнал), RMS сети 50 Гц и RMS полосы после фильтра (по спектру окна с весом Ханна). Постоянное
+смещение не оценивается: поток по LSL приходит из программы прибора, пределов её входа мы не знаем.
 
-- доля отсчётов на пределе АЦП ±0,4 В и модуль постоянного смещения (запас до предела);
-- СКО после удаления линейного дрейфа (плоский сигнал);
-- RMS сети 50 Гц и RMS полосы после фильтра (по спектру окна с весом Ханна).
-
-Пороги и числа, из которых они взяты, - `ContactConfig` и README моста. `measure`, `grade` и
-`assess` чистые; `ContactMonitor` держит окно и гистерезис. Это проверка посадки, а не
-медицинское измерение. Массивы - (n, 4) в вольтах, столбцы O1, O2, T3, T4.
+Пороги - `ContactConfig` и README моста. `measure`, `grade` и `assess` чистые; `ContactMonitor`
+держит окно и гистерезис. Это проверка посадки, а не измерение сопротивления. Массивы -
+(n, 6) в вольтах, столбцы в порядке `ELECTRODES`; канала нет в потоке - столбец из не-чисел.
 """
 
 from __future__ import annotations
@@ -47,10 +44,6 @@ class ContactConfig:
     step_s: float = 0.5  # как часто пересчитывать
     stale_s: float = 1.5  # нет отсчётов дольше: «нет данных», окно набирается заново
     flat_uv: float = 0.5  # СКО без дрейфа меньше: канал плоский (у живого от 5 мкВ)
-    rail_v: float = 0.399  # отсчёт на пределе АЦП ±0,4 В
-    rail_share: float = 0.01  # такая доля окна на пределе - насыщение
-    offset_warn_v: float = 0.370  # рабочие каналы на стенде: 0,23…0,36 В
-    offset_bad_v: float = 0.390  # до предела меньше 10 мВ
     mains_low_hz: float = 47.0
     mains_high_hz: float = 53.0
     mains_warn_uv: float = 25.0  # хорошие каналы 2…6 мкВ
@@ -68,7 +61,6 @@ class ContactConfig:
             if not (math.isfinite(value) and value > 0):
                 raise ValueError(f"{item.name}: нужно положительное число")
         pairs = (
-            ("offset_warn_v", "offset_bad_v"),
             ("mains_warn_uv", "mains_bad_uv"),
             ("noise_warn_uv", "noise_bad_uv"),
             ("mains_low_hz", "mains_high_hz"),
@@ -85,14 +77,12 @@ class ContactConfig:
 class ElectrodeMetrics:
     """Числа одного канала за окно."""
 
-    offset_v: float  # модуль среднего сырого сигнала
-    rail_share: float  # доля отсчётов на пределе АЦП
     raw_uv: float  # СКО после удаления линейного дрейфа
     mains_uv: float  # RMS в полосе сети
     band_uv: float  # RMS в полосе после фильтра
 
 
-_NOT_A_SIGNAL = ElectrodeMetrics(0.0, 0.0, 0.0, 0.0, 0.0)
+_NOT_A_SIGNAL = ElectrodeMetrics(0.0, 0.0, 0.0)
 
 
 def _band_rms(spectrum: NDArray[np.float64], freqs: Volts, low: float, high: float) -> float:
@@ -111,32 +101,30 @@ def _channel(volts: Volts, fs: float, cfg: ContactConfig) -> ElectrodeMetrics:
     power = 2.0 * np.abs(np.fft.rfft(flat * weight)) ** 2 / (n * np.sum(weight**2))
     freqs = np.fft.rfftfreq(n, 1.0 / fs)
     return ElectrodeMetrics(
-        offset_v=float(abs(volts.mean())),
-        rail_share=float(np.mean(np.abs(volts) >= cfg.rail_v)),
         raw_uv=float(flat.std()),
         mains_uv=_band_rms(power, freqs, cfg.mains_low_hz, cfg.mains_high_hz),
         band_uv=_band_rms(power, freqs, cfg.band_low_hz, cfg.band_high_hz),
     )
 
 
-def measure(volts: Volts, fs: float, cfg: ContactConfig) -> tuple[ElectrodeMetrics, ...]:
-    """Числа каждого столбца окна (n, 4)."""
-    return tuple(_channel(volts[:, i], fs, cfg) for i in range(volts.shape[1]))
+def measure(volts: Volts, fs: float, cfg: ContactConfig) -> tuple[ElectrodeMetrics | None, ...]:
+    """Числа каждого столбца окна; None - канала нет (весь столбец из не-чисел)."""
+    return tuple(
+        None if np.all(np.isnan(volts[:, i])) else _channel(volts[:, i], fs, cfg)
+        for i in range(volts.shape[1])
+    )
 
 
 def grade(
     m: ElectrodeMetrics, cfg: ContactConfig
 ) -> tuple[ElectrodeQuality, ElectrodeReason | None]:
-    """Оценка по числам: сначала то, при чём сигнала нет, затем худшее из помехи, размаха и
-    смещения (при равной тяжести причина названа в этом порядке)."""
-    if m.rail_share >= cfg.rail_share:
-        return "bad", "rail"
+    """Оценка по числам: сначала плоский сигнал, затем худшее из помехи и размаха (при равной
+    тяжести причина названа в этом порядке)."""
     if m.raw_uv < cfg.flat_uv:
         return "bad", "flat"
     checks: tuple[tuple[ElectrodeReason, float, float, float], ...] = (
         ("mains", m.mains_uv, cfg.mains_warn_uv, cfg.mains_bad_uv),
         ("noise", m.band_uv, cfg.noise_warn_uv, cfg.noise_bad_uv),
-        ("offset", m.offset_v, cfg.offset_warn_v, cfg.offset_bad_v),
     )
     for reason, value, _, bad in checks:
         if value >= bad:
@@ -147,8 +135,8 @@ def grade(
     return "good", None
 
 
-def _electrode(name: ElectrodeName, m: ElectrodeMetrics, cfg: ContactConfig) -> Electrode:
-    return Electrode(name, *grade(m, cfg))
+def _electrode(name: ElectrodeName, m: ElectrodeMetrics | None, cfg: ContactConfig) -> Electrode:
+    return Electrode(name, "none") if m is None else Electrode(name, *grade(m, cfg))
 
 
 def assess(volts: Volts, fs: float, cfg: ContactConfig) -> tuple[Electrode, ...]:
@@ -204,7 +192,7 @@ class ContactMonitor:
         self._metrics: dict[ElectrodeName, ElectrodeMetrics] | None = None
 
     def push(self, volts: Volts) -> None:
-        """Пачка (n, 4) в вольтах; другой формы пропускается."""
+        """Пачка (n, 6) в вольтах; другой формы пропускается."""
         if volts.ndim != 2 or volts.shape[1] != len(ELECTRODES) or len(volts) == 0:
             return
         now = self._clock()
@@ -234,8 +222,9 @@ class ContactMonitor:
 
     def _evaluate(self) -> None:
         found = measure(self._buffer, self._fs, self._cfg)
-        self._metrics = dict(zip(ELECTRODES, found, strict=True))
+        by_name = dict(zip(ELECTRODES, found, strict=True))
+        self._metrics = {name: m for name, m in by_name.items() if m is not None}
         self._shown = tuple(
             hold.feed(_electrode(name, m, self._cfg))
-            for hold, (name, m) in zip(self._holds, self._metrics.items(), strict=True)
+            for hold, (name, m) in zip(self._holds, by_name.items(), strict=True)
         )

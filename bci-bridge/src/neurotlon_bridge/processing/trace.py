@@ -1,7 +1,7 @@
 """Отладочный журнал ЭЭГ: один ряд на шаг окна, CSV с ограничением размера.
 
-Нужен, чтобы записать на стенде сессию и сравнить сигнал окна `s`, мышечный индекс и значение,
-которое получает игра. Выключен по умолчанию,
+Нужен, чтобы записать на стенде сессию и сравнить метрику окна `s` и значение, которое получает
+игра. Выключен по умолчанию,
 включается в `[debug] eeg_trace` файла `bridge.toml`.
 Персональных данных нет: только время, числа и причина.
 """
@@ -19,7 +19,7 @@ from typing import IO, Protocol
 log = logging.getLogger(__name__)
 
 TRACE_NAME = "eeg-trace.csv"
-HEADER = "wall_time,t_s,phase,s,emg,z,value,valid,reason,label"
+HEADER = "wall_time,t_s,phase,s,value,eyes_closed,valid,reason,label"
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MIN_MAX_BYTES = 1024
 
@@ -27,14 +27,13 @@ MIN_MAX_BYTES = 1024
 @dataclass(frozen=True)
 class TraceRow:
     t_s: float
-    phase: str  # baseline / blocks / uncalibrated / live
+    phase: str  # blocks / uncalibrated / live
     s: float  # логарифм мощности альфы окна; nan: не посчитался
-    emg: float  # индекс мышечных помех
-    z: float  # от покоя в сторону задачи; nan: шкалы ещё нет
     value: float  # значение для игры 0…1 после сглаживания; nan: его нет
+    closed: bool  # глаза считаются закрытыми
     valid: bool
-    reason: str  # ok / ptp / jump / invalid / muscle
-    label: str = ""  # блок калибровки (prep1, rest1, task2) или trial
+    reason: str  # ok / ptp / jump / flat / invalid
+    label: str = ""  # блок калибровки (prep1, open1, closed2)
 
 
 class TraceSink(Protocol):
@@ -48,8 +47,8 @@ def _num(value: float) -> str:
 def format_row(row: TraceRow, stamp: str, t_s: float) -> str:
     """Строка CSV в порядке колонок `HEADER`."""
     return (
-        f"{stamp},{t_s:.3f},{row.phase},{_num(row.s)},{_num(row.emg)},{_num(row.z)},"
-        f"{_num(row.value)},{int(row.valid)},{row.reason},{row.label}\n"
+        f"{stamp},{t_s:.3f},{row.phase},{_num(row.s)},{_num(row.value)},"
+        f"{int(row.closed)},{int(row.valid)},{row.reason},{row.label}\n"
     )
 
 

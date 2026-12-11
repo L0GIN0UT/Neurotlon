@@ -31,7 +31,7 @@ STEADY_PHASE_S = 12.0
 RAMP_PHASE_S = 6.0
 RAMP_PWM_PERIOD_S = 0.1
 CYCLE_S = PULSE_PHASE_S + STEADY_PHASE_S + RAMP_PHASE_S
-EEG_PERIOD_S = 6.0  # половину периода сосредоточение растёт, потом падает
+EEG_PERIOD_S = 6.0  # первую половину периода глаза закрыты, вторую открыты
 PONG_PERIOD_S = 1.6
 
 
@@ -74,8 +74,8 @@ def keys_at(profile: str, t: float, signals: Collection[str] | None = None) -> s
     # два датчика футбола идут по одному сценарию со сдвигом на полкруга
     pressed = (emg_key(name, t + i * CYCLE_S / 2) for i, name in enumerate(muscles))
     keys = {key for key in pressed if key is not None}
-    if "eeg" in names:
-        keys.add("eeg_up" if t % EEG_PERIOD_S < EEG_PERIOD_S / 2 else "eeg_down")
+    if "eeg" in names and t % EEG_PERIOD_S < EEG_PERIOD_S / 2:
+        keys.add("eeg_hold_closed")
     return keys
 
 

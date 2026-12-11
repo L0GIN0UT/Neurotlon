@@ -27,6 +27,7 @@ class Batch(NamedTuple):
     t: float  # момент прихода
     data: NDArray[np.float64]  # (n, столбцы) в вольтах
     packets: tuple[tuple[int, int], ...] | None = None  # (PackNum, отсчётов) на пакет
+    stamps: NDArray[np.float64] | None = None  # LSL: метка времени каждого отсчёта, с
 
 
 SILENCE_RESTART_S = 2.0
@@ -51,11 +52,13 @@ class SdkSensor:
         restart_interval_s: float = RESTART_INTERVAL_S,
         retry_interval_s: float = RETRY_INTERVAL_S,
         address: str = "",
+        name: str = "",
         fast_window_s: float = 0.0,
         fast_retry_s: float = FAST_RETRY_S,
     ) -> None:
         self.serial = serial
         self.address = address
+        self.name = name
         self.kind: DeviceKind = kind
         self._backend = backend
         self._clock = clock
@@ -109,6 +112,11 @@ class SdkSensor:
         raw = self._raw
         return None if raw is None else raw.sampling_hz
 
+    @property
+    def channel_labels(self) -> tuple[str, ...]:
+        raw = self._raw
+        return () if raw is None else raw.channel_labels
+
     def silent_for(self, now: float) -> float:
         """Сколько секунд нет отсчётов при живой связи (с начала потока, если их не было)."""
         baseline = self._last_data if self._last_data is not None else self._signal_started
@@ -132,7 +140,7 @@ class SdkSensor:
         if self._closing or self._connect_thread_alive():
             return False
         self._connect_thread = threading.Thread(
-            target=target, name=f"{what}-{self.serial or self.address}", daemon=True
+            target=target, name=f"{what}-{self._title}", daemon=True
         )
         self._connect_thread.start()
         return True
@@ -166,6 +174,10 @@ class SdkSensor:
         self._failed_at = None
         self.connect()
 
+    @property
+    def _title(self) -> str:
+        return self.serial or self.address or self.name
+
     # --- подключение ---
     def connect_async(self) -> None:
         if self._closing or self._state != "disconnected" or self._connect_thread_alive():
@@ -173,7 +185,7 @@ class SdkSensor:
         self._state = "connecting"
         self._last_attempt = self._clock()
         self._connect_thread = threading.Thread(
-            target=self.connect, name=f"connect-{self.serial or self.address}", daemon=True
+            target=self.connect, name=f"connect-{self._title}", daemon=True
         )
         self._connect_thread.start()
 
@@ -187,12 +199,14 @@ class SdkSensor:
         self._last_attempt = self._clock()
         self._attempts += 1
         attempt = self._attempts
-        label = f"{self.kind} {self.serial or self.address}"
+        label = f"{self.kind} {self._title}"
         raw: RawSensor | None = None
         self._battery_from_callback = False
         self._electrode_ok = None  # контакт новой связи ещё неизвестен
         try:
-            raw = self._backend.open_sensor(self.serial, self.kind, self._handlers(), self.address)
+            raw = self._backend.open_sensor(
+                self.serial, self.kind, self._handlers(), self.address, self.name
+            )
             with self._life:
                 if self._closing:
                     raw.close()
@@ -234,7 +248,10 @@ class SdkSensor:
 
     # --- колбэки SDK ---
     def _on_samples(
-        self, rows: Sequence[Sequence[float]], packets: Sequence[tuple[int, int]] | None = None
+        self,
+        rows: Sequence[Sequence[float]],
+        packets: Sequence[tuple[int, int]] | None = None,
+        stamps: Sequence[float] | NDArray[np.float64] | None = None,
     ) -> None:
         try:
             if not self._accepting:
@@ -245,7 +262,8 @@ class SdkSensor:
             now = self._clock()
             with self._buffer_lock:
                 marks = None if packets is None else tuple(packets)
-                self._buf.append(Batch(now, arr, marks))
+                times = None if stamps is None else np.asarray(stamps, dtype=float)
+                self._buf.append(Batch(now, arr, marks, times))
                 self._last_data = now
         except Exception:
             self.callback_errors += 1

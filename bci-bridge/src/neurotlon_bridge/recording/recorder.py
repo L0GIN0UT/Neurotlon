@@ -25,8 +25,8 @@ from typing import IO, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from ..devices.base import PACKET_MODULUS, DeviceKind
-from ..processing.link import PacketMarks, PacketTracker
+from ..devices.base import PACKET_MODULUS
+from ..processing.link import STAMP_GAP_S, PacketMarks, PacketTracker
 from ..processing.trace import HEADER as METRICS_HEADER
 from ..processing.trace import TraceRow, format_row
 from ..source import Clock
@@ -38,31 +38,28 @@ log = logging.getLogger(__name__)
 
 DEFAULT_LIMIT_BYTES = 500 * 1024 * 1024
 PARTS_IN_LIMIT = 4  # одна папка не больше этой доли предела
-QUEUE_SIZE = 4000  # около 40 с при двух Callibri и BrainBit
+QUEUE_SIZE = 4000  # около 40 с при двух Callibri и ЭЭГ
 GAP_S = 2.0  # пауза в данных дольше этой начинает новый файл EDF/BDF
 DROP_LOG_S = 10.0
 LOSS_EVENT_S = 1.0  # `packet_loss` не чаще
 CLOSE_TIMEOUT_S = 5.0
 VOLTS_TO_MICROVOLTS = 1e6
-EEG_CHANNELS = ("O1", "O2", "T3", "T4")
 EEG_RANGE_UV = 500_000  # BDF, 24 бита: шаг 0,06 мкВ
 EMG_RANGE_UV = 20_000  # EDF, 16 бит: шаг 0,61 мкВ
 # отметки лаунчера: начало и конец игры
 MARKS = frozenset({"game_start", "game_end"})
 EVENT_NUMBERS = (
     *("rest", "peak", "spread", "force", "rise"),  # ЭМГ
-    *("k", "m_rest", "sd_rest", "emg_med", "emg_sd", "z_b_p90", "z_hi", "focused", "auc"),  # ЭЭГ
-    *("s_med", "emg_delta", "clean", "duration_s", "clean_s"),  # блоки и проба
+    *("low", "high", "accepted", "auc"),  # шкала ЭЭГ
+    *("s_med", "clean"),  # блоки калибровки
     *("delivery", "lost", "received", "pack_from", "pack_to", "rail", "std_uv"),  # связь ЭМГ
-    *("offset_v", "mains_uv", "band_uv"),  # посадка электродов
+    *("mains_uv", "band_uv"),  # посадка электродов
     "attempt",  # самовосстановление связи
     *("measured_hz", "nominal_hz"),  # измеренная частота датчика
-    *("round", "verify", "pooled_auc"),  # круги калибровки ЭЭГ
 )
 EVENTS_HEADER = (
     *("wall_time", "t_s", "event", "signal", "step", "status", "label"),
     *EVENT_NUMBERS,
-    *("task", "dot_speed"),  # калибровка ЭЭГ блоками
     "reason",
 )
 Floats = NDArray[np.float64]
@@ -78,10 +75,14 @@ class SignalRecorder(Protocol):
         t: float,
         volts: Floats,
         packets: PacketMarks | None = None,
+        labels: Sequence[str] = (),
+        stamps: Floats | None = None,
     ) -> None:
         """Пачка (n, каналы) в вольтах; `t` - момент прихода (последнего отсчёта).
 
-        `packets` - номера пакетов с числом отсчётов: по ним метки времени учитывают потери."""
+        `packets` - номера пакетов с числом отсчётов: по ним метки времени учитывают потери.
+        `labels` - имена каналов; пишутся все каналы. `stamps` - метки времени LSL: по ним
+        заполняются потери."""
         ...
 
     def envelope(
@@ -99,8 +100,6 @@ class SignalRecorder(Protocol):
         label: str = "",
         t: float | None = None,
         numbers: dict[str, float] | None = None,
-        task: str = "",
-        dot_speed: str = "",
     ) -> None: ...
 
     def write(self, row: TraceRow) -> None:
@@ -121,6 +120,7 @@ class _Stream:
     edf: EdfWriter
     fs: float
     t0: float
+    labels: tuple[str, ...] = ()
     count: int = 0  # отсчётов в файле вместе с заполненными потерями
     last: Floats | None = None  # последний отсчёт: от него заполняется потеря
 
@@ -207,7 +207,9 @@ class _Folder:
         handle.flush()
         self.written += len(text.encode("utf-8"))
 
-    def new_stream(self, signal: str, fs: float, t0: float, wall: float) -> _Stream:
+    def new_stream(
+        self, signal: str, fs: float, t0: float, wall: float, labels: tuple[str, ...]
+    ) -> _Stream:
         self.close_stream(signal)
         number = self._parts.get(signal, 0) + 1
         self._parts[signal] = number
@@ -215,7 +217,7 @@ class _Folder:
         stream = _Stream(
             EdfWriter(
                 self.path / f"{signal}_{number:03d}.{'bdf' if eeg else 'edf'}",
-                EEG_CHANNELS if eeg else (signal.upper(),),
+                labels if eeg else (signal.upper(),),
                 max(1, round(fs)),
                 bdf=eeg,
                 range_uv=EEG_RANGE_UV if eeg else EMG_RANGE_UV,
@@ -223,6 +225,7 @@ class _Folder:
             ),
             fs,
             t0,
+            labels,
         )
         self.streams[signal] = stream
         return stream
@@ -278,6 +281,7 @@ class FileRecorder:
         self._drop_logged = float("-inf")
         self._part = 1
         self._losses: dict[str, _Losses] = {}
+        self._stamps: dict[str, float] = {}  # метка последнего отсчёта потока LSL
         self._rates: dict[str, tuple[RateEstimate, float]] = {}  # оценка и частота настроек
         root.mkdir(parents=True, exist_ok=True)  # нет доступа - OSError сразу, при запуске
         prune(root, limit_bytes - self._part_limit)
@@ -300,10 +304,13 @@ class FileRecorder:
         t: float,
         volts: Floats,
         packets: PacketMarks | None = None,
+        labels: Sequence[str] = (),
+        stamps: Floats | None = None,
     ) -> None:
         copy = np.array(volts, dtype=np.float64)
         marks = None if packets is None else tuple(packets)
-        self._put(partial(self._write_raw, signal, fs, t, copy, marks))
+        times = None if stamps is None else np.array(stamps, dtype=np.float64)
+        self._put(partial(self._write_raw, signal, fs, t, copy, marks, tuple(labels), times))
 
     def envelope(
         self, signal: str, t: float, rms_uv: Floats, levels: Floats | None, step_s: float
@@ -324,8 +331,6 @@ class FileRecorder:
         label: str = "",
         t: float | None = None,
         numbers: dict[str, float] | None = None,
-        task: str = "",
-        dot_speed: str = "",
     ) -> None:
         at = self._clock() if t is None else t
         self._put(
@@ -336,7 +341,6 @@ class FileRecorder:
                 (name, signal, step, status, label),
                 dict(numbers or {}),
                 reason,
-                (task, dot_speed),
             )
         )
 
@@ -453,24 +457,63 @@ class FileRecorder:
         prune(self._root, self._limit - self._part_limit, keep=self._folder.path)
 
     def _write_raw(
-        self, signal: str, fs: float, t: float, volts: Floats, marks: PacketMarks | None
+        self,
+        signal: str,
+        fs: float,
+        t: float,
+        volts: Floats,
+        marks: PacketMarks | None,
+        labels: tuple[str, ...],
+        stamps: Floats | None,
     ) -> None:
-        columns = len(EEG_CHANNELS) if signal == "eeg" else 1
-        if volts.ndim != 2 or volts.shape[1] != columns or len(volts) == 0 or fs <= 0:
+        if volts.ndim != 2 or len(volts) == 0 or fs <= 0:
+            return
+        if signal == "eeg":  # все каналы потока; имена не из ASCII в EDF не пишутся
+            names = tuple(
+                name.encode("ascii", "replace").decode() or f"Ch{i + 1}"
+                for i, name in enumerate(labels)
+            )
+            if len(names) != volts.shape[1]:
+                names = tuple(f"Ch{i + 1}" for i in range(volts.shape[1]))
+        elif volts.shape[1] == 1:
+            names = (signal,)
+        else:
             return
         losses = self._losses.get(signal)
         if losses is None:
-            kind: DeviceKind = "brainbit" if signal == "eeg" else "callibri"
-            losses = self._losses[signal] = _Losses(PacketTracker(PACKET_MODULUS[kind]), t)
-        parts = _parts(losses, fs, t, volts, marks)
+            modulus = PACKET_MODULUS["callibri"]  # у ЭЭГ номеров пакетов нет
+            losses = self._losses[signal] = _Losses(PacketTracker(modulus), t)
+        parts = (
+            _parts(losses, fs, t, volts, marks)
+            if stamps is None or len(stamps) != len(volts)
+            else self._stamped_parts(signal, fs, volts, stamps)
+        )
         for part in parts:
-            self._write_part(signal, fs, t - part.behind / fs, part)
+            self._write_part(signal, fs, t - part.behind / fs, part, names)
         if parts and parts[0].chunks[0][2] is not None:  # без номеров потери занизили бы частоту
             self._measure_rate(signal, fs, t, parts)
         if t - losses.since >= LOSS_EVENT_S:
             self._report_losses(signal, t)
 
-    def _write_part(self, signal: str, fs: float, t: float, part: _Part) -> None:
+    def _stamped_parts(self, signal: str, fs: float, volts: Floats, stamps: Floats) -> list[_Part]:
+        """Разрезать пачку по разрывам меток времени (поток LSL): пропавшее будет заполнено."""
+        previous = self._stamps.get(signal, float(stamps[0]))
+        self._stamps[signal] = float(stamps[-1])
+        steps = np.diff(stamps, prepend=previous)
+        chunks: list[tuple[int, Floats, int | None]] = []
+        start = hole = 0
+        for index in np.flatnonzero(steps > max(STAMP_GAP_S, 1.5 / fs)):
+            if index > start:
+                chunks.append((hole, volts[start:index], None))
+            hole = round(float(steps[index]) * fs) - 1
+            start = int(index)
+        chunks.append((hole, volts[start:], None))
+        longest = max(missing for missing, _, _ in chunks)
+        return [_Part(chunks, restart=longest > GAP_S * fs)]
+
+    def _write_part(
+        self, signal: str, fs: float, t: float, part: _Part, names: tuple[str, ...]
+    ) -> None:
         """`t` - момент последнего отсчёта куска. Новый файл только после настоящей паузы."""
         folder = self._folder
         stream = folder.streams.get(signal)
@@ -478,12 +521,13 @@ class FileRecorder:
         if (
             stream is None
             or stream.fs != fs
+            or stream.labels != names
             or part.restart
             or abs(t - stream.t0 - (stream.count + lead + part.span) / fs) > GAP_S
         ):
             start = t - part.span / fs
             wall = self._wall() - (self._clock() - start)
-            stream = folder.new_stream(signal, fs, start, wall)
+            stream = folder.new_stream(signal, fs, start, wall, names)
         lines: list[str] = []
         filled: list[Floats] = []
         numbered = part.chunks[0][2] is not None
@@ -501,7 +545,6 @@ class FileRecorder:
             filled.append(chunk)
             stream.count += len(chunk)
             stream.last = chunk[-1]
-        names = EEG_CHANNELS if signal == "eeg" else (signal,)
         header = ["t_s", *(f"{c}_V" for c in names), *(["pack"] if numbered else [])]
         folder.rows(f"{signal}.csv", ",".join(header), "".join(lines))
         folder.written += stream.edf.write(np.concatenate(filled) * VOLTS_TO_MICROVOLTS)
@@ -553,12 +596,11 @@ class FileRecorder:
         what: Sequence[str],
         numbers: dict[str, float],
         reason: str,
-        info: tuple[str, str] = ("", ""),
     ) -> None:
         line = io.StringIO()
         values = [f"{numbers[k]:.6g}" if k in numbers else "" for k in EVENT_NUMBERS]
         csv.writer(line, lineterminator="\n").writerow(
-            [_stamp(wall), f"{t - self._born:.4f}", *what, *values, *info, reason]
+            [_stamp(wall), f"{t - self._born:.4f}", *what, *values, reason]
         )
         self._folder.rows("events.csv", ",".join(EVENTS_HEADER), line.getvalue())
 

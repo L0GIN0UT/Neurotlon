@@ -15,14 +15,15 @@ from neurotlon_bridge.processing.contact import (
 )
 from neurotlon_contracts.electrodes import NO_DATA, Electrode
 
-FS = 250.0
+FS = 125.0
+NAMES = ("Fp1", "Fp2", "T3", "T4", "O1", "O2")
 CFG = ContactConfig()
 N = int(FS * CFG.window_s)
 
 
 def channel(
     *,
-    offset_v: float = 0.30,
+    offset_v: float = 0.0,
     drift_v_s: float = 0.0,
     eeg_uv: float = 7.0,
     mains_uv: float = 3.0,
@@ -47,7 +48,7 @@ def window(*columns: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def good_window(**changes: NDArray[np.float64]) -> NDArray[np.float64]:
-    columns = {name: channel(seed=i) for i, name in enumerate(("O1", "O2", "T3", "T4"))}
+    columns = {name: channel(seed=i) for i, name in enumerate(NAMES)}
     columns.update(changes)
     return window(*columns.values())
 
@@ -57,21 +58,21 @@ def graded(volts: NDArray[np.float64]) -> dict[str, tuple[str, str | None]]:
 
 
 def test_measure_separates_mains_from_the_filtered_signal() -> None:
-    m = measure(good_window(O2=channel(mains_uv=160, eeg_uv=7)), FS, CFG)[1]
+    m = measure(good_window(O2=channel(mains_uv=160, eeg_uv=7)), FS, CFG)[5]
+    assert m is not None
     assert m.mains_uv == pytest.approx(160, rel=0.05)
     assert m.band_uv == pytest.approx(7, rel=0.15)
-    assert m.offset_v == pytest.approx(0.30, abs=0.001)
-    assert m.rail_share == 0.0
 
 
 def test_offset_drift_is_not_taken_for_signal() -> None:
-    m = measure(good_window(O1=channel(drift_v_s=0.0006)), FS, CFG)[0]
+    m = measure(good_window(O1=channel(drift_v_s=0.0006)), FS, CFG)[4]
+    assert m is not None
     assert m.band_uv == pytest.approx(7, rel=0.2)
     assert m.mains_uv == pytest.approx(3, rel=0.2)
 
 
 def test_a_clean_signal_is_good_on_every_electrode() -> None:
-    assert graded(good_window()) == {n: ("good", None) for n in ("O1", "O2", "T3", "T4")}
+    assert graded(good_window()) == {n: ("good", None) for n in NAMES}
 
 
 @pytest.mark.parametrize(
@@ -81,11 +82,6 @@ def test_a_clean_signal_is_good_on_every_electrode() -> None:
         (channel(mains_uv=300), ("bad", "mains")),
         (channel(eeg_uv=70), ("unstable", "noise")),
         (channel(eeg_uv=400), ("bad", "noise")),
-        (channel(offset_v=0.38), ("unstable", "offset")),
-        (channel(offset_v=-0.38), ("unstable", "offset")),
-        (channel(offset_v=0.395), ("bad", "offset")),
-        (np.full(N, 0.4), ("bad", "rail")),
-        (np.full(N, -0.4), ("bad", "rail")),
         (np.full(N, 0.21), ("bad", "flat")),
         (np.zeros(N), ("bad", "flat")),
     ],
@@ -98,15 +94,15 @@ def test_one_failing_electrode_is_graded_alone(
     assert result["O1"] == ("good", None)
 
 
-def test_a_few_samples_on_the_rail_are_enough_for_saturation() -> None:
-    column = channel()
-    column[:20] = 0.4  # 4 % окна
-    assert graded(good_window(O2=column))["O2"] == ("bad", "rail")
-
-
 def test_grade_takes_the_worst_reason_first() -> None:
-    metrics = ElectrodeMetrics(offset_v=0.38, rail_share=0.0, raw_uv=100, mains_uv=400, band_uv=60)
+    metrics = ElectrodeMetrics(raw_uv=100, mains_uv=400, band_uv=60)
     assert grade(metrics, CFG) == ("bad", "mains")
+
+
+def test_a_channel_absent_from_the_stream_has_no_data() -> None:
+    result = graded(good_window(Fp1=np.full(N, np.nan)))
+    assert result["Fp1"] == ("none", None)
+    assert result["O1"] == ("good", None)
 
 
 def test_not_finite_samples_are_no_signal() -> None:
@@ -119,7 +115,6 @@ def test_not_finite_samples_are_no_signal() -> None:
     "changes",
     [
         {"mains_warn_uv": 200.0},  # выше порога «плохо»
-        {"offset_warn_v": 0.0},
         {"window_s": 0.1},
         {"worse_count": 0},
         {"band_high_hz": 1.0},
@@ -142,7 +137,7 @@ class Feed:
     def run(self, seconds: float, o2_mains: float = 3.0) -> tuple[Electrode, ...]:
         """Подавать пачки по 0,1 с и читать оценку, как это делает мост."""
         step = int(FS * 0.1)
-        volts = good_window(O2=channel(mains_uv=o2_mains, seed=1))
+        volts = good_window(O2=channel(mains_uv=o2_mains, seed=5))
         out = self.monitor.read()
         for i in range(round(seconds / 0.1)):
             start = (i * step) % (N - step + 1)
@@ -164,7 +159,7 @@ def test_monitor_has_no_data_before_a_full_window() -> None:
 
 def test_monitor_grades_once_the_window_is_full() -> None:
     feed = Feed()
-    assert [e.quality for e in feed.run(2.5)] == ["good"] * 4
+    assert [e.quality for e in feed.run(2.5)] == ["good"] * 6
 
 
 def test_monitor_needs_two_evaluations_to_show_a_worse_contact() -> None:

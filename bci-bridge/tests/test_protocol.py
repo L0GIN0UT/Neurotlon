@@ -12,21 +12,21 @@ VALIDATOR = Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-
 
 MESSAGES: list[protocol.Message] = [
     protocol.Hello((("eeg", "connected"), ("emg", "emulated"))),
-    protocol.Sample(120450, {"eeg": Reading(0.41), "emg": Reading(0.7)}),
+    protocol.Sample(120450, {"eeg": Reading(0.41, eyes_closed=False), "emg": Reading(0.7)}),
     protocol.Sample(1, {"eeg": Reading(0.0, False, "artifact")}),
     protocol.Sample(2, {"emg": Reading(1.7)}),  # обрезается до 1
     protocol.Sensor("emg", "disconnected"),
     protocol.Sensor("eeg", "connected", battery=80),
     protocol.Calibration("emg", "rest", "running", progress=0.4),
     protocol.Calibration("emg", "rest", "done"),
-    protocol.Calibration("eeg", "baseline", "failed", reason="нет контакта"),
+    protocol.Calibration("eeg", "blocks", "failed", reason="нет контакта", fallback=True),
     protocol.Calibrate("emg", "contract"),
     protocol.Reset(),
     protocol.Hello((("eeg", "connected"), ("emg", "emulated")), features=()),
     protocol.Hello(
         (("eeg", "connected"), ("emg", "emulated")),
-        features=("burst", "emg_cycle", "baseline_duration"),
-        eeg_method="alpha",
+        features=("burst", "emg_cycle", "eeg_blocks", "eyes_closed"),
+        focused=("eeg",),
     ),
     protocol.Calibration(
         "emg", "cycle", "running", 0.3, segment=2, phase="relax", phase_left_s=3.5
@@ -36,7 +36,8 @@ MESSAGES: list[protocol.Message] = [
     protocol.Burst("emg_left", 5, 12, rise=0.8),
     protocol.Calibrate("emg", "cycle"),
     protocol.Calibrate("emg", "cycle", segments=(Segment("tense", 4), Segment("relax", 2.5))),
-    protocol.Calibrate("eeg", "baseline", duration_s=15),
+    protocol.Calibrate("eeg", "blocks"),
+    protocol.Calibration("eeg", "blocks", "running", 0.1, None, 1, "open", 15.0, 2.5),
 ]
 
 
@@ -59,7 +60,7 @@ def test_sample_roundtrip_clamps_value() -> None:
 
 
 def test_encode_is_compact_utf8() -> None:
-    raw = protocol.encode(protocol.Calibration("eeg", "baseline", "failed", reason="ошибка"))
+    raw = protocol.encode(protocol.Calibration("eeg", "blocks", "failed", reason="ошибка"))
     assert b" " not in raw
     assert "ошибка".encode() in raw
 
@@ -93,3 +94,12 @@ def test_unknown_fields_ignored() -> None:
 def test_malformed_raises_value_error(line: str | bytes) -> None:
     with pytest.raises(ValueError):
         protocol.decode(line)
+
+
+def test_eyes_closed_is_sent_only_with_a_valid_reading() -> None:
+    sent = protocol.to_dict(protocol.Sample(1, {"eeg": Reading(0.9, eyes_closed=True)}))
+    assert sent["signals"]["eeg"] == {"value": 0.9, "valid": True, "eyes_closed": True}
+    broken = protocol.to_dict(protocol.Sample(1, {"eeg": Reading(0.9, False, "artifact", True)}))
+    assert "eyes_closed" not in broken["signals"]["eeg"]
+    line = protocol.encode(protocol.Sample(1, {"eeg": Reading(1.0, eyes_closed=True)}))
+    assert protocol.decode(line) == protocol.Sample(1, {"eeg": Reading(1.0, eyes_closed=True)})

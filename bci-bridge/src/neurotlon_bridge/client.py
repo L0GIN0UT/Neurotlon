@@ -8,9 +8,6 @@ import socket
 import threading
 import time
 from collections import deque
-from typing import Literal
-
-from neurotlon_contracts.eeg_blocks import EegTask
 
 from . import protocol
 from .source import (
@@ -19,7 +16,6 @@ from .source import (
     CalibrationProgress,
     CalibrationStep,
     Clock,
-    EegMethod,
     Feature,
     Reading,
     Segment,
@@ -31,7 +27,6 @@ log = logging.getLogger(__name__)
 STALE_AFTER_S = 0.5
 RECONNECT_S = 1.0
 MAX_LINE_BYTES = 64 * 1024
-MAX_PENDING_TRIALS = 16
 
 
 class BridgeClient:
@@ -51,11 +46,8 @@ class BridgeClient:
         self._states: dict[str, SensorState] = {}
         self._calibrations: dict[str, CalibrationProgress] = {}
         self._features: tuple[Feature, ...] = ()
-        self._eeg_method: EegMethod | None = None
         self._calibrated: frozenset[str] = frozenset()
         self._focused: frozenset[str] = frozenset()
-        self._eeg_task: EegTask | None = None
-        self._trials: deque[protocol.Trial] = deque(maxlen=MAX_PENDING_TRIALS)
         self._bursts: deque[protocol.Burst] = deque(maxlen=MAX_PENDING_BURSTS)
         self._strikes: deque[protocol.Strike] = deque(maxlen=MAX_PENDING_STRIKES)
         self._sock: socket.socket | None = None
@@ -94,12 +86,6 @@ class BridgeClient:
         with self._lock:
             return self._features
 
-    @property
-    def eeg_method(self) -> EegMethod | None:
-        """Метод ЭЭГ из `hello`; None, если мост не сообщил."""
-        with self._lock:
-            return self._eeg_method
-
     def calibrated(self, signal: str) -> bool:
         """Шкала сигнала готова по `hello.calibrated`; у старого моста всегда False.
 
@@ -109,25 +95,12 @@ class BridgeClient:
             return signal in self._calibrated
 
     def focused(self, signal: str) -> bool:
-        """Шкала с пройденной задачей по `hello.focused`; у старого моста всегда False.
+        """Шкала ЭЭГ, прошедшая приём, по `hello.focused`; у старого моста всегда False.
 
         Как и `calibrated`, обновляется только новым `hello`.
         """
         with self._lock:
             return signal in self._focused
-
-    @property
-    def eeg_task(self) -> EegTask | None:
-        """Задача действующей шкалы по блокам из `hello`."""
-        with self._lock:
-            return self._eeg_task
-
-    def trials(self) -> list[protocol.Trial]:
-        """Ответы на конец пробы (`applied`, `kept`) с прошлого вызова."""
-        with self._lock:
-            out = list(self._trials)
-            self._trials.clear()
-        return out
 
     def bursts(self) -> list[protocol.Burst]:
         """События резких сокращений с прошлого вызова, в порядке прихода."""
@@ -150,21 +123,14 @@ class BridgeClient:
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
-        task: EegTask | None = None,
     ) -> bool:
-        return self._send(protocol.Calibrate(signal, step, segments, duration_s, task))
-
-    def trial(self, event: Literal["start", "end"]) -> bool:
-        """Начало или конец пробы с ЭЭГ; только если мост объявил `eeg_trial`."""
-        return self._send(protocol.Trial("eeg", event))
+        return self._send(protocol.Calibrate(signal, step, segments))
 
     def reset(self) -> bool:
         with self._lock:
             self._calibrations.clear()
             self._calibrated = frozenset()
             self._focused = frozenset()
-            self._eeg_task = None
         return self._send(protocol.Reset())
 
     def close(self) -> None:
@@ -211,11 +177,8 @@ class BridgeClient:
                     self._states.clear()
                     self._calibrations.clear()
                     self._features = ()
-                    self._eeg_method = None
                     self._calibrated = frozenset()
                     self._focused = frozenset()
-                    self._eeg_task = None
-                    self._trials.clear()
                     self._bursts.clear()
                     self._strikes.clear()
                 sock.close()
@@ -254,11 +217,8 @@ class BridgeClient:
                 case protocol.Hello():
                     self._states = dict(msg.signals)
                     self._features = msg.features or ()
-                    self._eeg_method = msg.eeg_method
                     self._calibrated = frozenset(msg.calibrated or ())
                     self._focused = frozenset(msg.focused or ())
-                    self._eeg_task = msg.eeg_task
-                    self._trials.clear()
                     self._bursts.clear()
                     self._strikes.clear()
                 case protocol.Sample():
@@ -281,8 +241,6 @@ class BridgeClient:
                         msg.prep_left_s,
                         bool(msg.fallback),
                     )
-                case protocol.Trial():
-                    self._trials.append(msg)
                 case protocol.Burst():
                     self._bursts.append(msg)
                 case protocol.Strike():

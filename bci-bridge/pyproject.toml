@@ -1,13 +1,13 @@
 [project]
 name = "neurotlon_bridge"
 version = "0.1.0"
-description = "BrainBit / Callibri bridge"
+description = "LSL EEG / Callibri bridge"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "neurotlon_contracts",
     "numpy>=2.5.5",
-    "pyem-st-artifacts==1.0.5",
     "pygame-ce>=2.5.8",
+    "pylsl>=1.18.2",
     "pyneurosdk2==1.0.15",
     "scipy>=1.18.1",
 ]

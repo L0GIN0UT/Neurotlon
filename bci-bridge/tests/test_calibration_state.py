@@ -9,7 +9,6 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from neurotlon_bridge import hardware_source, protocol
@@ -26,13 +25,6 @@ from neurotlon_bridge.config import (
 )
 from neurotlon_bridge.devices.fakes import FakeBackend, FakeRawSensor
 from neurotlon_bridge.emulator import EmulatedSource
-from neurotlon_bridge.processing.alpha import AlphaConfig, AlphaEngine
-from neurotlon_bridge.processing.eeg import (
-    EegCalibration,
-    EegProcessor,
-    EegResult,
-    PersistentEngine,
-)
 from neurotlon_bridge.processing.emg import EmgConfig, EmgProcessor
 from neurotlon_bridge.server import FEATURES, BridgeServer, BridgeThread
 
@@ -56,7 +48,6 @@ def test_hello_calibrated_roundtrip() -> None:
     hello = protocol.Hello(
         (("eeg", "connected"), ("emg", "connected")),
         features=("calibration_state",),
-        eeg_method="alpha",
         calibrated=("emg",),
     )
     assert protocol.decode(protocol.encode(hello)) == hello
@@ -102,7 +93,7 @@ def test_server_announces_calibration_state() -> None:
 
 
 def test_emulator_hello_has_empty_calibrated_and_emulated_states() -> None:
-    server = BridgeServer(EmulatedSource("darts", time.monotonic), port=0, eeg_method="alpha")
+    server = BridgeServer(EmulatedSource("darts", time.monotonic), port=0)
     thread = BridgeThread(server)
     thread.start()
     try:
@@ -174,7 +165,6 @@ def client(server: OneShotServer) -> Iterator[BridgeClient]:
 HELLO = protocol.Hello(
     (("eeg", "connected"), ("emg", "connected")),
     features=("calibration_state",),
-    eeg_method="alpha",
     calibrated=("emg",),
 )
 
@@ -262,120 +252,6 @@ def test_emg_restored_scale_gives_levels() -> None:
     assert reading.valid and reading.value == pytest.approx(0.5)
 
 
-def eeg_values(m_rest: float, sd_rest: float = 0.2) -> EegCalibration:
-    return EegCalibration("attention", -1, m_rest, sd_rest, -0.5, 0.1, 2.0, 2.0, "task", 0.9)
-
-
-class _Engine:
-    """Движок с выгрузкой границ (как `AlphaEngine`)."""
-
-    def __init__(self) -> None:
-        self.bounds: EegCalibration | None = None
-        self.closed = False
-
-    @property
-    def calibrated(self) -> bool:
-        return self.bounds is not None
-
-    @property
-    def progress(self) -> float:
-        return 1.0 if self.bounds else 0.0
-
-    @property
-    def failure(self) -> str | None:
-        return None
-
-    def start_calibration(self, duration_s: float) -> None:
-        self.bounds = eeg_values(0.2)
-
-    def push(self, volts: np.ndarray) -> None:
-        pass
-
-    def result(self) -> EegResult:
-        return EegResult(0.5, True, False)
-
-    def close(self) -> None:
-        self.closed = True
-
-    def export_bounds(self) -> EegCalibration | None:
-        return self.bounds
-
-    def restore_bounds(self, bounds: EegCalibration) -> None:
-        self.bounds = bounds
-
-
-class _PlainEngine(_Engine):
-    """Без выгрузки (как `Pyem`)."""
-
-    export_bounds = None  # type: ignore[assignment]
-    restore_bounds = None  # type: ignore[assignment]
-
-
-def test_eeg_processor_exports_after_calibration_only() -> None:
-    proc = EegProcessor(_Engine)
-    assert proc.export_calibration() is None
-    assert not proc.calibrated
-    proc.start_calibration("baseline")
-    assert proc.calibrated
-    assert proc.export_calibration() == eeg_values(0.2)
-    proc.reset()
-    assert proc.export_calibration() is None
-
-
-def test_eeg_processor_restores_into_a_fresh_engine() -> None:
-    engines: list[_Engine] = []
-
-    def factory() -> _Engine:
-        engines.append(_Engine())
-        return engines[-1]
-
-    proc = EegProcessor(factory)
-    assert proc.restore_calibration(eeg_values(0.1))
-    assert proc.calibrated
-    assert proc.export_calibration() == eeg_values(0.1)
-    assert proc.calibration_status() is None
-    assert proc.reading().reason == "stale"  # данных ещё нет, но шкала есть
-    assert proc.restore_calibration(eeg_values(0.3))
-    assert engines[0].closed  # прежний движок освобождён
-
-
-def test_eeg_processor_refuses_when_engine_cannot_restore() -> None:
-    engines: list[_PlainEngine] = []
-
-    def factory() -> _PlainEngine:
-        engines.append(_PlainEngine())
-        return engines[-1]
-
-    proc = EegProcessor(factory)
-    assert not proc.restore_calibration(eeg_values(0.1))
-    assert not proc.calibrated
-    assert engines[0].closed
-    proc.start_calibration("baseline")
-    assert proc.calibrated
-    assert proc.export_calibration() is None  # метод без выгрузки не сохраняется
-
-
-def test_eeg_processor_refuses_bad_bounds_from_the_engine() -> None:
-    cfg = AlphaConfig()
-    proc = EegProcessor(lambda: AlphaEngine(cfg, 250, time.monotonic))
-    assert not proc.restore_calibration(eeg_values(0.5, 0.0))
-    assert not proc.calibrated
-
-
-def test_alpha_engine_is_persistent_and_restores_bounds() -> None:
-    engine = AlphaEngine(AlphaConfig(), 250, time.monotonic)
-    assert isinstance(engine, PersistentEngine)
-    assert engine.export_bounds() is None
-    engine.restore_bounds(eeg_values(0.1))
-    assert engine.calibrated
-    assert engine.progress == 1.0
-    assert engine.export_bounds() == eeg_values(0.1)
-    with pytest.raises(ValueError):
-        engine.restore_bounds(eeg_values(0.4, -0.1))
-    with pytest.raises(ValueError):
-        engine.restore_bounds(eeg_values(float("nan")))
-
-
 # --- --state-dir ---
 
 
@@ -405,7 +281,7 @@ def _run_hardware(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> Path:
             super().__init__(*a, **kwargs)
 
     monkeypatch.setattr(hardware_source, "HardwareSource", Recording)
-    backend = FakeBackend([FakeRawSensor("brainbit", "BB1"), FakeRawSensor("callibri", "C1")])
+    backend = FakeBackend([FakeRawSensor("lsl", "BB1"), FakeRawSensor("callibri", "C1")])
     assert main([*args, "--headless"], backend_factory=lambda _scan_s: backend) == 0
     return paths[0]
 

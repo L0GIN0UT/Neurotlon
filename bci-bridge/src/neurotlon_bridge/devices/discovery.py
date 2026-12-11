@@ -19,12 +19,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
-from neurotlon_contracts.electrodes import NO_DATA, to_items
+from neurotlon_contracts.electrodes import ELECTRODES, NO_DATA, to_items
 from neurotlon_contracts.sensor_devices import MAX_ADDRESS, MAX_NAME, clean_text
 
 from ..processing.contact import ContactConfig, ContactMonitor
 from ..processing.link import EegLink, EmgLink, LinkConfig
+from ..processing.montage import pick
 from ..source import Clock
 from .base import (
     DeviceError,
@@ -54,7 +56,7 @@ LEVEL_FULL_V = 3e-4  # RMS, которой соответствует урове
 LEVEL_WINDOW_S = 0.25
 DELIVERY_STEP = 0.05  # сдвиг доли дошедших пакетов, который считается изменением
 SAMPLE_BUFFER = 4000
-BRAINBIT_HZ = 250  # до ответа SDK о частоте
+EEG_HZ = 125  # до метаданных потока о частоте
 PROBE_STEP_S = 0.05
 CLOSE_TIMEOUT_S = 9.0  # лаунчер ждёт выхода поиска 10 с (`launcher/discovery.py`)
 
@@ -93,13 +95,12 @@ class _Link:
         self._battery: int | None = None
         self._contact: bool | None = None  # контакт Callibri, как его сообщает датчик
         self._contact_cfg = contact
-        self._electrodes = (
-            ContactMonitor(BRAINBIT_HZ, contact, clock) if kind == "brainbit" else None
-        )
+        self._electrodes: ContactMonitor | None = None  # только поток ЭЭГ, после подключения
+        self._labels: tuple[str, ...] = ()
         self._error = ""
         self._hz = 1000
         self._quality = EmgLink(LinkConfig(), clock)  # только Callibri
-        self._eeg_link = EegLink(LinkConfig(), clock, BRAINBIT_HZ)  # только BrainBit
+        self._eeg_link = EegLink(LinkConfig(), clock, EEG_HZ)  # только поток ЭЭГ
         self.raw: RawSensor | None = None
         self.cancelled = False
         self.abandoned = False
@@ -109,11 +110,15 @@ class _Link:
         return SensorHandlers(self._on_samples, self._on_state, self._on_battery, self._on_contact)
 
     def _on_samples(
-        self, rows: Sequence[Sequence[float]], packets: Sequence[tuple[int, int]] | None = None
+        self,
+        rows: Sequence[Sequence[float]],
+        packets: Sequence[tuple[int, int]] | None = None,
+        stamps: Sequence[float] | NDArray[np.float64] | None = None,
     ) -> None:
         try:
-            values = [float(row[0]) for row in rows]
-            block = None if self._electrodes is None else np.asarray(rows, dtype=float)
+            block = np.asarray(rows, dtype=float)
+            values = block[:, 0].tolist()
+            times = None if stamps is None else np.asarray(stamps, dtype=float)
             with self._lock:
                 now = self._clock()
                 self._samples.extend(values)
@@ -121,10 +126,10 @@ class _Link:
                 if self.kind == "callibri":
                     microvolts = np.asarray(values, dtype=float) * 1e6
                     self._quality.ingest(microvolts, packets, now, self._hz)
-                elif block is not None:
-                    self._eeg_link.ingest(block, packets, now)
-                if block is not None and self._electrodes is not None:
-                    self._electrodes.push(block)
+                else:
+                    self._eeg_link.ingest(block, times, now)
+                    if self._electrodes is not None:
+                        self._electrodes.push(pick(block, self._labels, ELECTRODES))
         except Exception:
             log.debug("битый пакет отсчётов", exc_info=True)
 
@@ -146,9 +151,11 @@ class _Link:
         hz = raw.sampling_hz  # вызовы SDK: не под замком, который берут колбэки
         serial = clean_text(raw.serial_number(), MAX_NAME)
         battery = raw.battery()
+        labels = raw.channel_labels
         with self._lock:
             self.raw = raw
-            if self._electrodes is not None and hz != BRAINBIT_HZ:
+            if self.kind == "lsl":
+                self._labels = labels
                 self._electrodes = ContactMonitor(hz, self._contact_cfg, self._clock)
                 self._eeg_link = EegLink(LinkConfig(), self._clock, hz)
             self._hz = hz
@@ -200,8 +207,9 @@ class _Link:
                         message["delivery"] = round(status.delivery, 2)
             if self._error:
                 message["error"] = self._error
-            if self._electrodes is not None and self._state in ("connected", "lost"):
-                found = self._electrodes.read() if self._state == "connected" else NO_DATA
+            monitor = self._electrodes
+            if monitor is not None and self._state in ("connected", "lost"):
+                found = monitor.read() if self._state == "connected" else NO_DATA
                 message["electrodes"] = to_items(found)
             return message
 
@@ -308,6 +316,7 @@ class DiscoveryService:
                     self._scanner.stop()
             except Exception as exc:
                 self._scan_failed(exc)
+            self._report_scanner()
 
     def poll(self) -> None:
         """Спросить у сканера список, если поиск включён и пора."""
@@ -327,6 +336,7 @@ class DiscoveryService:
             except Exception as exc:
                 self._scan_failed(exc)
                 return
+            self._report_scanner()
         with self._lock:
             self._remember(found, self._aged(now))
 
@@ -553,6 +563,12 @@ class DiscoveryService:
                 del self._seen[address]
                 self._serials.pop(address, None)
 
+    def _report_scanner(self) -> None:
+        """Сломалась только часть поиска (Bluetooth или LSL): сказать, остальное ищется."""
+        errors = [clean_text(text, 300) for text in self._scanner.take_errors()]
+        with self._lock:
+            self._outbox.extend({"type": "error", "message": text} for text in errors if text)
+
     def _scan_failed(self, exc: Exception) -> None:
         text = str(exc) if isinstance(exc, DeviceError) else f"{SCAN_FAILED}: {exc}"
         text = clean_text(text, 300) or SCAN_FAILED  # схема: от 1 до 300 знаков
@@ -581,6 +597,12 @@ class DiscoveryService:
                     "age_ms": age_ms,
                 }
             )
+            if info.host:
+                items[-1]["host"] = clean_text(info.host, MAX_NAME)
+            if info.channels is not None:
+                items[-1]["channels"] = info.channels
+            if info.rate_hz is not None:
+                items[-1]["rate_hz"] = info.rate_hz
         return items
 
     def _visible(self) -> list[tuple[str, _Seen]]:

@@ -13,19 +13,14 @@ from neurotlon_contracts.electrodes import Electrode
 
 from . import protocol
 from .source import (
-    BLOCKS_UNSUPPORTED_REASON,
-    FOCUS_REPLACED_REASON,
-    BlockRound,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
     Clock,
-    EegMethod,
     Feature,
     LinkQuality,
     SensorState,
     SignalSource,
-    TrialResult,
     steps_for,
 )
 
@@ -34,21 +29,19 @@ log = logging.getLogger(__name__)
 FEATURES: tuple[Feature, ...] = (
     "burst",
     "emg_cycle",
-    "baseline_duration",
     "calibration_state",
     "strike",
     "eeg_blocks",
-    "eeg_trial",
-    "eeg_rounds",
+    "eyes_closed",
 )
-EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eeg_trial", "eeg_rounds"})
+EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eyes_closed"})
 LINK_INTERVAL_S = 1.0  # как часто повторять `sensor`, когда меняется только доля дошедших пакетов
 MAX_OPEN_STRIKES = 16  # сколько сокращений ждут своей силы; отменённые вытесняются
 
 
-def features_for(signals: tuple[str, ...], eeg_method: EegMethod | None) -> tuple[Feature, ...]:
-    """Блоки и проба объявляются, только если есть ЭЭГ и метод `alpha`."""
-    if "eeg" in signals and eeg_method != "emotions":
+def features_for(signals: tuple[str, ...]) -> tuple[Feature, ...]:
+    """Калибровка по глазам и `eyes_closed` объявляются, только если есть ЭЭГ."""
+    if "eeg" in signals:
         return FEATURES
     return tuple(f for f in FEATURES if f not in EEG_FEATURES)
 
@@ -70,7 +63,7 @@ class _Tracking:
 
 
 def _default_step(signal: str) -> CalibrationStep:
-    return "baseline" if signal == "eeg" else "rest"
+    return "blocks" if signal == "eeg" else "rest"
 
 
 class BridgeServer:
@@ -83,10 +76,8 @@ class BridgeServer:
         clock: Clock = time.monotonic,
         calibration_interval_s: float = 0.1,
         write_timeout_s: float = 1.0,
-        eeg_method: EegMethod | None = None,
     ) -> None:
         self._source = source
-        self._eeg_method = eeg_method
         self._host = host
         self._port = port
         self._rate_hz = rate_hz
@@ -151,20 +142,15 @@ class BridgeServer:
             for name in names:  # события до подключения этой игры ей не нужны
                 await asyncio.to_thread(self._source.drain_strikes, name)
                 await asyncio.to_thread(self._source.drain_bursts, name)
-            features = features_for(names, self._eeg_method)
+            features = features_for(names)
             focused = None
             if "eeg_blocks" in features:
                 focused = await asyncio.to_thread(self._focused_signals, names)
-            eeg_task = None
-            if "eeg" in names:
-                eeg_task = await asyncio.to_thread(self._source.eeg_task)
             hello = protocol.Hello(
                 tuple((n, self._source.state(n)) for n in names),
                 features=features,
-                eeg_method=self._eeg_method if "eeg" in names else None,
                 calibrated=await asyncio.to_thread(self._calibrated_signals, names),
                 focused=focused,
-                eeg_task=eeg_task,
             )
             await self._write(writer, protocol.encode(hello))
             tracking = _Tracking(
@@ -186,7 +172,6 @@ class BridgeServer:
         except (ConnectionError, OSError):
             pass
         finally:
-            self._cancel_trial()  # игра ушла посреди пробы; до освобождения места для новой
             if self._current is writer:
                 self._current = None
             writer.close()
@@ -198,39 +183,8 @@ class BridgeServer:
         return tuple(n for n in names if self._source.is_calibrated(n))
 
     def _focused_signals(self, names: tuple[str, ...]) -> tuple[str, ...]:
-        """Сигналы со шкалой по задаче; блокирует, как `_calibrated_signals`."""
+        """Сигналы со шкалой, прошедшей приём; блокирует, как `_calibrated_signals`."""
         return tuple(n for n in names if self._source.is_focused(n))
-
-    def _cancel_trial(self) -> None:
-        try:
-            self._source.cancel_trial()
-        except Exception:
-            log.exception("ошибка отмены пробы")
-
-    def _trial(self, event: str) -> protocol.Trial | None:
-        """Начало или конец пробы; на конец - ровно один ответ.
-
-        Вызовы источника короткие и идут прямо в цикле событий: так начало, конец и отмена пробы
-        не обгоняют друг друга при отключении игры.
-        """
-        try:
-            if event == "start":
-                self._source.start_trial()
-                return None
-            if event != "end":
-                return None
-            if "eeg" not in self._source.signals():
-                result = TrialResult(False, "сигнала eeg нет в профиле")
-            else:
-                result = self._source.end_trial()
-        except Exception as exc:
-            log.exception("ошибка пробы (%s)", event)
-            if event != "end":
-                return None
-            result = TrialResult(False, f"внутренняя ошибка моста: {exc}"[:200])
-        if result.applied:
-            return protocol.Trial("eeg", "applied")
-        return protocol.Trial("eeg", "kept", result.reason or "шкала не изменилась")
 
     async def _receive_loop(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, tracking: _Tracking
@@ -270,10 +224,6 @@ class BridgeServer:
                     except Exception as exc:
                         log.exception("ошибка запуска калибровки %s", msg.signal)
                         await self._report_failure(writer, msg.signal, msg.step, exc)
-                case protocol.Trial():
-                    answer = self._trial(msg.event)
-                    if answer is not None:
-                        await self._write(writer, protocol.encode(answer))
                 case protocol.Reset():
                     try:
                         await asyncio.to_thread(self._source.reset)
@@ -289,22 +239,13 @@ class BridgeServer:
 
     def _start_calibration(self, msg: protocol.Calibrate) -> None:
         """Передать источнику только поля, относящиеся к шагу."""
-        if msg.step == "blocks":
-            circle = None if msg.round is None else BlockRound(msg.round, bool(msg.verify))
-            self._source.start_blocks(msg.task or "attention", msg.dot_speed, circle)
-            return
         segments = msg.segments if msg.step == "cycle" else None
-        duration_s = msg.duration_s if msg.step == "baseline" else None
-        self._source.start_calibration(msg.signal, msg.step, segments, duration_s)
+        self._source.start_calibration(msg.signal, msg.step, segments)
 
     def _request_problem(self, msg: protocol.Calibrate) -> str | None:
         """Почему запрос нельзя выполнить; ответ `failed` идущую калибровку не трогает."""
         if msg.signal not in self._source.signals():
             return f"сигнала {msg.signal} нет в профиле"
-        if (msg.signal, msg.step) == ("eeg", "focus"):
-            return FOCUS_REPLACED_REASON
-        if (msg.signal, msg.step) == ("eeg", "blocks") and self._eeg_method == "emotions":
-            return BLOCKS_UNSUPPORTED_REASON
         if msg.step not in steps_for(msg.signal):
             return f"шаг {msg.step} не подходит для {msg.signal}"
         return protocol.calibrate_problem(msg)
@@ -425,10 +366,6 @@ class BridgeServer:
                 cur.phase_left_s if running else None,
                 cur.prep_left_s if running else None,
                 True if cur.status == "failed" and cur.fallback else None,
-                cur.verdict,
-                cur.verify,
-                cur.auc,
-                cur.pooled_auc,
             )
             out.append(protocol.encode(message))
         return out

@@ -16,7 +16,7 @@ import pytest
 
 from neurotlon_bridge import protocol
 from neurotlon_bridge.config import BridgeConfig
-from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor, brainbit_rows
+from neurotlon_bridge.devices.fakes import FakeBackend, FakeClock, FakeRawSensor, headband_rows
 from neurotlon_bridge.devices.recovery import LinkRecovery, RecoveryConfig
 from neurotlon_bridge.devices.sdk_sensor import SdkSensor
 from neurotlon_bridge.hardware_source import HardwareSource
@@ -38,7 +38,7 @@ def wait_idle(sensor: SdkSensor) -> None:
 
 class Stand:
     def __init__(self, recorder: FileRecorder | None = None) -> None:
-        self.eeg = FakeRawSensor("brainbit", "BB-1")
+        self.eeg = FakeRawSensor("lsl", "BB-1")
         self.emg = FakeRawSensor("callibri", "CA-1")
         self.clock = FakeClock(10.0)
         devices = {"eeg": DeviceRef(serial="BB-1"), "emg": DeviceRef(serial="CA-1")}
@@ -67,7 +67,7 @@ class Stand:
             if data and self.sensor.state == "connected":
                 count = round(step_s * 250)
                 packets = [((self.sent + i) // 2 % 2048, 2) for i in range(0, count, 2)]
-                self.eeg.emit_samples(brainbit_rows(self.sent, count), packets)
+                self.eeg.emit_samples(headband_rows(self.sent, count), packets)
                 self.sent += count
             self.src.step()
             wait_idle(self.sensor)
@@ -122,7 +122,7 @@ def test_lost_sensor_gives_up_loudly_and_keeps_retrying(
     assert status is not None and status.gave_up
     assert link_reason(status, "ЭЭГ") == TEXT == GAVE_UP_REASON
     with pytest.raises(CalibrationRefused, match=TEXT):
-        rig.src.start_blocks("attention")
+        rig.src.start_calibration("eeg", "blocks")
     text = messages(caplog)
     assert [m for m in text if TEXT in m]
     for number in range(1, 5):
@@ -177,9 +177,9 @@ def test_policy_retries_slowly_after_giving_up() -> None:
 
 def test_stuck_sdk_command_does_not_stop_the_processing_thread() -> None:
     """На стенде перезапуск потока ждал SDK 6 с, и всё это время поток канала стоял."""
-    raw = FakeRawSensor("brainbit", "BB-1")
+    raw = FakeRawSensor("lsl", "BB-1")
     clock = FakeClock(10.0)
-    sensor = SdkSensor("BB-1", "brainbit", FakeBackend([raw]), clock)
+    sensor = SdkSensor("BB-1", "lsl", FakeBackend([raw]), clock)
     sensor.connect()
     gate = threading.Event()
     raw.on_start = partial(hold, gate)
@@ -196,9 +196,9 @@ def test_stuck_sdk_command_does_not_stop_the_processing_thread() -> None:
 
 
 def test_hanging_start_signal_from_poll_does_not_hold_the_caller() -> None:
-    raw = FakeRawSensor("brainbit", "BB-1")
+    raw = FakeRawSensor("lsl", "BB-1")
     clock = FakeClock(10.0)
-    sensor = SdkSensor("BB-1", "brainbit", FakeBackend([raw]), clock)
+    sensor = SdkSensor("BB-1", "lsl", FakeBackend([raw]), clock)
     sensor.connect()
     gate = threading.Event()
     raw.on_start = partial(hold, gate)

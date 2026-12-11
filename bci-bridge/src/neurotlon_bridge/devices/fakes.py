@@ -10,39 +10,38 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+import numpy as np
+from numpy.typing import NDArray
+
 from .base import DeviceError, DeviceInfo, DeviceKind, DeviceNotFoundError, SensorHandlers
 
-BRAINBIT_HZ = 250
+# `--discover --fake`: каналы поддельной повязки в порядке NeuroPlayPro
+FAKE_EEG_LABELS = ("O1", "T3", "Fp1", "Fp2", "T4", "O2")
 MAINS_HZ = 50.0
-FAKE_OFFSET_V = 0.3
-FAKE_NOISE_V = 6e-6
-# `--discover --fake`: сеть на O1, O2, T3, T4 (RMS, мкВ). Раз в `FAKE_POSE_S` посадка O2 и T4
-# меняется: так на экране настройки видны все состояния.
+# сеть по каналам (RMS, мкВ). Раз в `FAKE_POSE_S` посадка меняется: так на экране настройки видны
+# все состояния.
 FAKE_POSES_UV: tuple[tuple[float, ...], ...] = (
-    (3.0, 300.0, 3.0, 50.0),
-    (3.0, 50.0, 3.0, 3.0),
-    (3.0, 3.0, 3.0, 3.0),
+    (3.0, 3.0, 3.0, 3.0, 50.0, 300.0),
+    (3.0, 3.0, 3.0, 3.0, 3.0, 50.0),
+    (3.0, 3.0, 3.0, 3.0, 3.0, 3.0),
 )
 FAKE_POSE_S = 12.0
+FAKE_NOISE_V = 6e-6
 
 
-def brainbit_rows(
+def headband_rows(
     first: int,
     count: int,
     *,
-    mains_uv: Sequence[float] = (3.0, 3.0, 3.0, 3.0),
+    mains_uv: Sequence[float] = (3.0,) * 6,
     rng: random.Random | None = None,
 ) -> list[tuple[float, ...]]:
-    """Отсчёты O1, O2, T3, T4 в вольтах: смещение, шум и сеть; `first` - номер первого."""
+    """Отсчёты 6 каналов в вольтах: шум и сеть; `first` - номер первого."""
     noise = rng or random.Random(first)
     rows: list[tuple[float, ...]] = []
     for i in range(first, first + count):
-        wave = math.sqrt(2) * math.sin(2 * math.pi * MAINS_HZ * i / BRAINBIT_HZ + 0.3)
-        rows.append(
-            tuple(
-                FAKE_OFFSET_V + noise.gauss(0.0, FAKE_NOISE_V) + uv * 1e-6 * wave for uv in mains_uv
-            )
-        )
+        wave = math.sqrt(2) * math.sin(2 * math.pi * MAINS_HZ * i / EEG_FS + 0.3)
+        rows.append(tuple(noise.gauss(0.0, FAKE_NOISE_V) + uv * 1e-6 * wave for uv in mains_uv))
     return rows
 
 
@@ -63,7 +62,8 @@ class FakeRawSensor:
     def __init__(self, kind: DeviceKind, serial: str, sampling_hz: int | None = None) -> None:
         self.kind: DeviceKind = kind
         self.serial = serial
-        self._hz = sampling_hz or (1000 if kind == "callibri" else 250)
+        self._hz = sampling_hz or (1000 if kind == "callibri" else 125)
+        self.labels: tuple[str, ...] = () if kind == "callibri" else FAKE_EEG_LABELS
         self.handlers: SensorHandlers | None = None
         self.start_calls = 0
         self.stop_calls = 0
@@ -76,6 +76,10 @@ class FakeRawSensor:
     @property
     def sampling_hz(self) -> int:
         return self._hz
+
+    @property
+    def channel_labels(self) -> tuple[str, ...]:
+        return self.labels
 
     def start_signal(self) -> None:
         if self.fail_start:
@@ -100,10 +104,13 @@ class FakeRawSensor:
 
     # --- со стороны «SDK» ---
     def emit_samples(
-        self, rows: Sequence[Sequence[float]], packets: Sequence[tuple[int, int]] | None = None
+        self,
+        rows: Sequence[Sequence[float]],
+        packets: Sequence[tuple[int, int]] | None = None,
+        stamps: Sequence[float] | NDArray[np.float64] | None = None,
     ) -> None:
         assert self.handlers is not None
-        self.handlers.on_samples(rows, packets)
+        self.handlers.on_samples(rows, packets, stamps)
 
     def emit_state(self, in_range: bool) -> None:
         assert self.handlers is not None
@@ -139,7 +146,12 @@ class FakeBackend:
         ]
 
     def open_sensor(
-        self, serial: str, kind: DeviceKind, handlers: SensorHandlers, address: str = ""
+        self,
+        serial: str,
+        kind: DeviceKind,
+        handlers: SensorHandlers,
+        address: str = "",
+        name: str = "",
     ) -> FakeRawSensor:
         self.open_calls.append(serial)
         sensor = self.sensors.get(serial)
@@ -186,6 +198,7 @@ class FakeScanner:
         self._clock = clock
         self._stream = stream_samples
         self._wobble = rssi_wobble_db
+        self.errors: list[str] = []  # сломавшиеся части поиска (`take_errors`)
         self.start_error: Exception | None = None
         self.sensors_error: Exception | None = None
         self.connect_error: Exception | None = None  # для любого устройства
@@ -250,6 +263,10 @@ class FakeScanner:
             self.on_connected(raw)
         return raw
 
+    def take_errors(self) -> list[str]:
+        out, self.errors = self.errors, []
+        return out
+
     def close(self) -> None:
         self.events.append("close")
         self.closed = True
@@ -293,8 +310,8 @@ class _StreamingRawSensor(FakeRawSensor):
             if self.kind == "callibri":
                 rows = [(self._rng.gauss(0.0, amplitude),) for _ in range(rows_per_tick)]
             else:
-                pose = int(self._sent / BRAINBIT_HZ / FAKE_POSE_S) % len(FAKE_POSES_UV)
-                rows = brainbit_rows(
+                pose = int(self._sent / EEG_FS / FAKE_POSE_S) % len(FAKE_POSES_UV)
+                rows = headband_rows(
                     self._sent, rows_per_tick, mains_uv=FAKE_POSES_UV[pose], rng=self._rng
                 )
                 self._sent += rows_per_tick
@@ -303,8 +320,13 @@ class _StreamingRawSensor(FakeRawSensor):
 
 def demo_devices() -> list[FakeDevice]:
     """Сценарий `--discover --fake`: устройства появляются по одному, одно не подключается."""
+
+    def headband(number: str, address: str) -> DeviceInfo:
+        name = f"NeuroPlay-6C ({number})"
+        return DeviceInfo("lsl", name, f"{name}EEG", address, None, "STAND-DEMO", 6, EEG_FS)
+
     return [
-        FakeDevice(DeviceInfo("brainbit", "BrainBit", "BB-DEMO-01", "DE:MO:00:00:00:01", -52), 1.0),
+        FakeDevice(headband("0001", "NeuroPlay-6C (0001)EEG"), 1.0),
         FakeDevice(
             DeviceInfo("callibri", "Callibri_Red", "", "DE:MO:00:00:00:02", -63),
             2.5,
@@ -320,7 +342,30 @@ def demo_devices() -> list[FakeDevice]:
             6.0,
             connect_error="Не удалось подключиться: устройство занято или вне зоны",
         ),
-        FakeDevice(
-            DeviceInfo("brainbit", "BrainBit", "BB-DEMO-05", "DE:MO:00:00:00:05", -90), 8.0, 20.0
-        ),
+        FakeDevice(headband("0005", "NeuroPlay-6C (0005)EEG"), 8.0, 20.0),
     ]
+
+
+# --- синтетическая ЭЭГ затылка (тесты и `--discover --fake`) ---
+EEG_FS = 125.0
+EEG_OPEN_UV = 3.0  # амплитуда альфы с открытыми глазами
+EEG_CLOSED_UV = 12.0
+
+
+def synthetic_eeg_uv(
+    seconds: float,
+    closed: bool,
+    *,
+    fs: float = EEG_FS,
+    alpha_uv: float | None = None,
+    noise_uv: float = 3.0,
+    start: int = 0,
+    seed: int = 1,
+) -> NDArray[np.float64]:
+    """(n, 2) O1 и O2 в мкВ: белый шум и альфа 10 Гц, сильная при закрытых глазах."""
+    n = round(seconds * fs)
+    rng = np.random.default_rng(seed + start)
+    t = (np.arange(n) + start) / fs
+    amplitude = alpha_uv if alpha_uv is not None else (EEG_CLOSED_UV if closed else EEG_OPEN_UV)
+    wave = amplitude * np.sin(2 * np.pi * 10.0 * t)
+    return np.stack([wave, wave], axis=1) + rng.normal(0.0, noise_uv, (n, 2))
