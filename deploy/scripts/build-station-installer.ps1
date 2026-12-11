@@ -147,7 +147,7 @@ if (Test-Path $NeuroPlaySetup) {
     Copy-Item $NeuroPlaySetup (Join-Path $electron 'dist') -Force
     Write-Host "Рядом положен установщик NeuroPlayPro: $(Split-Path $NeuroPlaySetup -Leaf)"
 } else {
-    Write-Warning "Нет $NeuroPlaySetup: NeuroPlayPro на стенд дартса поставьте отдельно"
+    Write-Warning "Нет ${NeuroPlaySetup}: NeuroPlayPro на стенд дартса поставьте отдельно"
 }
 
 Write-Host ''
