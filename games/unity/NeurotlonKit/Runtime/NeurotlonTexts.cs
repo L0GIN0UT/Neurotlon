@@ -11,10 +11,6 @@ namespace Neurotlon
         public const string RelaxShort = "Расслабьте";
         public const string TenseThenRelax = "Напрягите мышцу с датчиком, затем расслабьте";
         public const string RelaxBeforeNext = "Расслабьте мышцу с датчиком, чтобы подготовить следующий раз";
-        // ЭЭГ: что делать игроку, зависит от задачи калибровки (hello.eeg_task); название полоски сигнала eeg.
-        public const string EegHintAttention = "Внимательно следите глазами за точкой прицела: круг сужается";
-        public const string EegHintCount = "Считайте в уме, как на калибровке: круг сужается";
-        public const string AttentionBar = "ВНИМАНИЕ";
         public const string TenseSharply = "Резко напрягите мышцу с датчиком";      // бросок и удар по рывку
 
         // Два датчика (футбол): какой ведёт в какую сторону.
@@ -35,12 +31,6 @@ namespace Neurotlon
         public const string TestTitle = "ПРОВЕРКА";
         public const string TutorialRepeat = "Попробуйте ещё раз";
         public const string CallVolunteer = "Позовите волонтёра";
-
-        // eegTask: hello.eeg_task; нет поля (null): attention.
-        public static string EegHint(string eegTask)
-        {
-            return eegTask == NeurotlonProtocol.EegTaskCount ? EegHintCount : EegHintAttention;
-        }
 
         // Вместо TrialEndHint, пока волонтёру рано заканчивать (с ЭЭГ).
         public static string TrialEndWait(float seconds)

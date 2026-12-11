@@ -393,41 +393,43 @@ def test_the_reach_force_is_normalized(value: object, expected: float) -> None:
     assert LaunchRules(reach_force=value).reach_force == expected  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("value", [1.0, 1.25, 1.5])
-def test_launch_reads_the_aim_speed(value: float) -> None:
-    info = LaunchInfo.from_dict(launch_dict("darts", rules={"aim_speed": value}))
-    assert info.rules.aim_speed == value
+@pytest.mark.parametrize(("hold", "expand"), [(0.0, 1.0), (1.0, 3.0), (2.5, 4.5), (5.0, 10.0)])
+def test_launch_reads_the_circle_times(hold: float, expand: float) -> None:
+    rules = {"circle_hold_s": hold, "circle_expand_s": expand}
+    info = LaunchInfo.from_dict(launch_dict("darts", rules=rules))
+    assert (info.rules.circle_hold_s, info.rules.circle_expand_s) == (hold, expand)
 
 
 @pytest.mark.parametrize("extra", [{}, {"rules": {}}])
-def test_launch_without_the_aim_speed_uses_the_default(extra: dict[str, object]) -> None:
-    assert LaunchInfo.from_dict(launch_dict("darts", **extra)).rules.aim_speed == 1.0
+def test_launch_without_the_circle_times_uses_the_defaults(extra: dict[str, object]) -> None:
+    rules = LaunchInfo.from_dict(launch_dict("darts", **extra)).rules
+    assert (rules.circle_hold_s, rules.circle_expand_s) == (1.0, 3.0)
 
 
-def test_only_darts_reads_the_aim_speed() -> None:
-    info = LaunchInfo.from_dict(launch_dict("football", rules={"aim_speed": 1.5}))
-    assert info.rules.aim_speed == 1.0
+def test_only_darts_reads_the_circle_times() -> None:
+    info = LaunchInfo.from_dict(launch_dict("football", rules={"circle_hold_s": 4}))
+    assert info.rules.circle_hold_s == 1.0
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"),
+    ("value", "hold", "expand"),
     [
-        (0, 1.0),
-        (-1, 1.0),
-        (0.99, 1.0),
-        (1.51, 1.5),
-        (45, 1.5),
-        (float("inf"), 1.5),
-        (float("-inf"), 1.0),
-        (float("nan"), 1.0),
-        (None, 1.0),
-        ("1.4", 1.0),
-        (True, 1.0),
-        ([1.4], 1.0),
+        (-1, 0.0, 1.0),
+        (0, 0.0, 1.0),
+        (7, 5.0, 7.0),
+        (45, 5.0, 10.0),
+        (float("inf"), 5.0, 10.0),
+        (float("-inf"), 0.0, 1.0),
+        (float("nan"), 1.0, 3.0),
+        (None, 1.0, 3.0),
+        ("2", 1.0, 3.0),
+        (True, 1.0, 3.0),
+        ([2], 1.0, 3.0),
     ],
 )
-def test_the_aim_speed_is_normalized(value: object, expected: float) -> None:
-    assert LaunchRules(aim_speed=value).aim_speed == expected  # type: ignore[arg-type]
+def test_the_circle_times_are_normalized(value: object, hold: float, expand: float) -> None:
+    rules = LaunchRules(circle_hold_s=value, circle_expand_s=value)  # type: ignore[arg-type]
+    assert (rules.circle_hold_s, rules.circle_expand_s) == (hold, expand)
 
 
 # --- подробности результата и strike ---

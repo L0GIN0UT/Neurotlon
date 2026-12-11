@@ -194,7 +194,7 @@ namespace Neurotlon
         // --- проба возможностей ---
 
         // Есть ли проба после обучения: игрок свободно пробует игру TrialSeconds, очки не идут. Волонтёр заканчивает её
-        // раньше клавишей Enter (с ЭЭГ не раньше NeurotlonTrial.EegMinSeconds; начало и конец кит сообщает мосту).
+        // раньше клавишей Enter (с ЭЭГ не раньше NeurotlonTrial.EegMinSeconds).
         // Служебный параметр --trial-seconds N меняет длительность (0: без пробы).
         protected virtual bool HasTrial { get { return true; } }
 
@@ -388,7 +388,7 @@ namespace Neurotlon
                 return;
             }
             bool usesEeg = System.Array.IndexOf(Launch.Signals, NeurotlonProtocol.SignalEeg) >= 0;
-            trial = new NeurotlonTrial(seconds, usesEeg, Bridge.SendEegTrial);
+            trial = new NeurotlonTrial(seconds, usesEeg);
             OnTrialStart();
             CurrentStage = Stage.Trial;
         }

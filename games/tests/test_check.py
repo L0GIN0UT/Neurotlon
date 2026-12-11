@@ -61,7 +61,8 @@ def test_resolve_command_replaces_python() -> None:
 def test_scripted_input_moves_signals() -> None:
     held = [keys_at("darts", t / 10) for t in range(0, 70)]
     assert any("emg" in k for k in held) and any("emg" not in k for k in held)
-    assert {"eeg_up", "eeg_down"} <= {k for keys in held for k in keys}
+    eyes = ["eeg_hold_closed" in k for k in held]
+    assert any(eyes) and not all(eyes)
     pong = [keys_at("pong", t / 10) for t in range(0, 32)]
     assert any("emg_left" in k and "emg_right" not in k for k in pong)
     assert any("emg_right" in k and "emg_left" not in k for k in pong)
@@ -586,7 +587,7 @@ def test_cli_parses_signals_and_rules() -> None:
     assert parse_rule("throws=10") == ("throws", 10)
     assert parse_rule("single_sensor=true") == ("single_sensor", True)
     assert parse_rule("reach_force=0.35") == ("reach_force", 0.35)
-    assert parse_rule("aim_speed=1.5") == ("aim_speed", 1.5)
+    assert parse_rule("circle_hold_s=2.5") == ("circle_hold_s", 2.5)
     for bad in ("throws", "throws=много", "=1", "reach_force=nan", "reach_force=inf"):
         with pytest.raises(argparse.ArgumentTypeError):
             parse_rule(bad)

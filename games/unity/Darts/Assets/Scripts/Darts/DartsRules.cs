@@ -30,12 +30,16 @@ namespace Neurotlon.Games.Darts
         public float OnePointRadius = 0.1712f;      // оранжевое кольцо: граница 1 очка
         public float BoardRadius = 0.3608f;         // вся мишень
 
-        public float CircleMaxFactor = 1.10f;       // окружность прицела без сосредоточения: во столько раз больше мишени
-        public float CircleMinRadius = 0.12f;       // и при полном сосредоточении
+        public float CircleMaxFactor = 1.10f;       // самая большая окружность прицела: во столько раз больше мишени
+        // самая маленькая: край зелёной зоны, при ней любой долетевший бросок даёт 2 очка
+        public float CircleMinRadius { get { return TwoPointRadius; } }
+        public float FullValue = 0.95f;             // eeg не ниже этого при закрытых глазах считается максимумом
+        public float CircleHoldSeconds = NeurotlonProtocol.CircleHoldDefault;       // launch.rules.circle_hold_s
+        public float CircleExpandSeconds = NeurotlonProtocol.CircleExpandDefault;   // launch.rules.circle_expand_s
+        public float NarrowFrom = 0.6f;             // круг «узкий»: сузился не меньше чем на эту долю диапазона
         public float AimSegmentSeconds = 0.7f;      // как часто точка прицела получает новое направление
-        public float AimSpeed = NeurotlonProtocol.AimSpeedDefault;   // launch.rules.aim_speed: во столько раз быстрее ходит точка
         public float AimControlInner = 0.6f;        // 0..1: чем больше, тем дальше от центра окружности гуляет точка
-        public float EegSmoothSeconds = 0.6f;       // сглаживание сигнала ЭЭГ
+        public float EegSmoothSeconds = 0.6f;       // с этой постоянной круг идёт к цели при закрытых глазах
 
         public float MinForce = NeurotlonProtocol.ReachForceDefault;   // launch.rules.reach_force: слабее дротик не долетает
         public float StrikeOnLevel = NeurotlonStrike.DefaultOnLevel;    // мост без burst: рывок это подъём уровня мышцы до этого
@@ -80,7 +84,7 @@ namespace Neurotlon.Games.Darts
         public float AimX { get { return aim.X; } }
         public float AimZ { get { return aim.Z; } }
         public float Radius { get { return aim.Radius; } }
-        public float Concentration { get { return aim.Concentration; } }
+        public DartsEyesCircle Circle { get { return aim.Eyes; } }
         public float Progress { get; private set; }         // ход полёта 0..1
         public DartsTuning Tuning { get { return t; } }
 
@@ -111,11 +115,11 @@ namespace Neurotlon.Games.Darts
             return maxPoints > 0 ? Math.Min(Score, maxPoints) : Score;
         }
 
-        // eeg: текущее значение 0..1 или null, если сигнала сейчас нет (артефакт, нет контакта).
-        public void Step(float dt, float? eeg)
+        // eeg: текущее значение 0..1 или null, если сигнала сейчас нет (артефакт, нет контакта). eyesClosed: из того же отсчёта.
+        public void Step(float dt, float? eeg, bool eyesClosed = false)
         {
             if (Phase == DartsPhase.Over) return;
-            aim.Step(dt, eeg);
+            aim.Step(dt, eeg, eyesClosed);
             if (Phase == DartsPhase.Flying)
             {
                 phaseTimer -= dt;

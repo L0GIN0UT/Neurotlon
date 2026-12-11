@@ -12,16 +12,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from jsonschema import Draft202012Validator
 
 from neurotlon_bridge import client as bridge_client
 from neurotlon_contracts.contract import result_problem
-from neurotlon_contracts.eeg_blocks import TRIAL_MIN_S
 from neurotlon_games.sdk import app
 from neurotlon_games.sdk.launch import (
-    AIM_SPEED_DEFAULT,
-    AIM_SPEED_MAX,
-    AIM_SPEED_MIN,
+    CIRCLE_EXPAND_DEFAULT,
+    CIRCLE_EXPAND_MAX,
+    CIRCLE_EXPAND_MIN,
+    CIRCLE_HOLD_DEFAULT,
+    CIRCLE_HOLD_MAX,
+    CIRCLE_HOLD_MIN,
     REACH_FORCE_DEFAULT,
     REACH_FORCE_MAX,
     REACH_FORCE_MIN,
@@ -79,7 +80,7 @@ CLASS_TO_SCHEMA: dict[str, tuple[dict[str, set[str]], set[str]]] = {
     "BridgeEnvelope": (BRIDGE_CS, {"type"}),
     "HelloMessage": (BRIDGE_CS, props(BD["Hello"])),
     "HelloSignal": (BRIDGE_CS, props(BD["Hello"]["properties"]["signals"]["items"])),
-    "ReadingData": (BRIDGE_CS, props(BD["Reading"])),
+    "ReadingData": (BRIDGE_CS, props(BD["Reading"])),  # eyes_closed только у eeg
     "SampleSignals": (BRIDGE_CS, set(BD["SignalName"]["enum"])),
     "SampleMessage": (BRIDGE_CS, props(BD["Sample"])),
     "SensorMessage": (BRIDGE_CS, props(BD["Sensor"])),
@@ -135,9 +136,6 @@ ENUM_PREFIXES: list[tuple[str, set[str]]] = [
     ("Step", set(BD["CalibrationStep"]["enum"])),
     ("Invalid", set(BD["InvalidReason"]["enum"])),
     ("Phase", set(BD["Phase"]["enum"])),
-    ("EegMethod", set(BD["EegMethod"]["enum"])),
-    ("EegTask", set(BD["EegTask"]["enum"])),
-    ("TrialEvent", set(BD["Trial"]["properties"]["event"]["enum"])),
     ("Feature", set(BD["Feature"]["enum"])),
     ("CalibStatus", set(BD["Calibration"]["properties"]["status"]["enum"])),
     ("Discipline", set(LD["Discipline"]["enum"])),
@@ -408,22 +406,6 @@ def test_result_json_written_by_unity_passes_the_contract(
     )
 
 
-@pytest.mark.parametrize("constant", ["ExpectedTrialStartJson", "ExpectedTrialEndJson"])
-def test_trial_line_sent_by_unity_matches_the_schema(constant: str) -> None:
-    """EditMode-тест кита сверяет с этой строкой то, что реально уходит в сокет."""
-    tests = ROOT / "games" / "unity" / "Darts" / "Assets" / "Tests" / "EditMode"
-    code = (tests / "NeurotlonBridgeTrialTests.cs").read_text("utf-8")
-    literal = re.search(rf'const string {constant} = ("(?:[^"\\]|\\.)*");', code)
-    assert literal is not None
-    line = json.loads(json.loads(literal.group(1)))
-    Draft202012Validator({"$ref": "#/$defs/Trial", "$defs": BD}).validate(line)
-
-
-def test_the_eeg_trial_minimum_matches_the_shared_constant() -> None:
-    floats = consts(source("NeurotlonTrial.cs"), "float")
-    assert number(floats, "EegMinSeconds") == TRIAL_MIN_S
-
-
 def test_unity_result_does_not_truncate_set_rows() -> None:
     text = source("NeurotlonResult.cs")
     writer = text[text.index("static void AppendSets") : text.index("public static string Quote")]
@@ -475,23 +457,54 @@ def test_games_take_the_reach_force_from_the_launch(tuning: str, game: str) -> N
     assert number(consts(source("NeurotlonStrike.cs"), "float"), "DefaultOnLevel") == 0.25
 
 
-def test_aim_speed_limits_match_the_contract_and_the_python_sdk() -> None:
-    schema = LD["AimSpeed"]
-    assert LD["DartsRules"]["properties"]["aim_speed"] == {"$ref": "#/$defs/AimSpeed"}
+@pytest.mark.parametrize(
+    ("field", "definition", "prefix", "limits"),
+    [
+        (
+            "circle_hold_s",
+            "CircleHold",
+            "CircleHold",
+            (CIRCLE_HOLD_MIN, CIRCLE_HOLD_MAX, CIRCLE_HOLD_DEFAULT),
+        ),
+        (
+            "circle_expand_s",
+            "CircleExpand",
+            "CircleExpand",
+            (CIRCLE_EXPAND_MIN, CIRCLE_EXPAND_MAX, CIRCLE_EXPAND_DEFAULT),
+        ),
+    ],
+)
+def test_circle_limits_match_the_contract_and_the_python_sdk(
+    field: str, definition: str, prefix: str, limits: tuple[float, float, float]
+) -> None:
+    schema = LD[definition]
+    assert LD["DartsRules"]["properties"][field] == {"$ref": f"#/$defs/{definition}"}
     floats = consts(source("NeurotlonProtocol.cs"), "float")
     launch = source("NeurotlonLaunch.cs")
-    for name, python, key in (
-        ("Min", AIM_SPEED_MIN, "minimum"),
-        ("Max", AIM_SPEED_MAX, "maximum"),
-        ("Default", AIM_SPEED_DEFAULT, "default"),
+    for name, python, key in zip(
+        ("Min", "Max", "Default"), limits, ("minimum", "maximum", "default"), strict=True
     ):
-        assert number(floats, f"AimSpeed{name}") == python == schema[key], key
-        assert f"NeurotlonProtocol.AimSpeed{name}" in launch
+        assert number(floats, f"{prefix}{name}") == python == schema[key], key
+        assert f"NeurotlonProtocol.{prefix}{name}" in launch
 
 
-def test_darts_takes_the_aim_speed_from_the_launch() -> None:
+def test_darts_takes_the_circle_times_and_the_eyes_from_the_kit() -> None:
     darts = ROOT / "games" / "unity" / "Darts" / "Assets" / "Scripts" / "Darts"
-    assert "tuning.AimSpeed = Launch.AimSpeed;" in (darts / "DartsGame.cs").read_text("utf-8")
+    game = (darts / "DartsGame.cs").read_text("utf-8")
+    assert "tuning.CircleHoldSeconds = Launch.CircleHoldSeconds;" in game
+    assert "tuning.CircleExpandSeconds = Launch.CircleExpandSeconds;" in game
+    assert "IgnoreWithEyesClosed = true" in game
+    assert "Bridge.EyesClosed" in game
+
+
+def test_unity_player_texts_do_not_name_what_the_player_cannot_control() -> None:
+    games = ROOT / "games" / "unity"
+    files = [*RUNTIME.glob("*.cs"), *games.glob("*/Assets/Scripts/**/*.cs")]
+    for path in files:
+        code = re.sub(r"//[^\n]*", "", path.read_text("utf-8-sig"))
+        for text in re.findall(r'"((?:[^"\\\n]|\\.)*)"', code):
+            for word in ("мозг", "рука", "руку", "вниман", "сосредоточ"):
+                assert word not in text.lower(), f"{path.name}: {text}"
 
 
 @pytest.mark.parametrize(("game", "shows"), [("Darts", True), ("Football", True), ("Pong", False)])
