@@ -78,9 +78,9 @@ def test_a_clean_signal_is_good_on_every_electrode() -> None:
 @pytest.mark.parametrize(
     ("column", "expected"),
     [
-        (channel(mains_uv=60), ("unstable", "mains")),
+        (channel(mains_uv=100), ("unstable", "mains")),
         (channel(mains_uv=300), ("bad", "mains")),
-        (channel(eeg_uv=70), ("unstable", "noise")),
+        (channel(eeg_uv=100), ("unstable", "noise")),
         (channel(eeg_uv=400), ("bad", "noise")),
         (np.full(N, 0.21), ("bad", "flat")),
         (np.zeros(N), ("bad", "flat")),
@@ -162,23 +162,24 @@ def test_monitor_grades_once_the_window_is_full() -> None:
     assert [e.quality for e in feed.run(2.5)] == ["good"] * 6
 
 
-def test_monitor_needs_two_evaluations_to_show_a_worse_contact() -> None:
+def test_monitor_needs_several_evaluations_to_show_a_worse_contact() -> None:
     feed = Feed()
     feed.run(4.0)
     bad = good_window(O2=channel(mains_uv=400))
-    feed.clock.advance(CFG.step_s)
-    feed.monitor.push(bad)
-    assert quality(feed.monitor.read(), "O2") == "good"  # одна оценка ничего не меняет
+    for _ in range(CFG.worse_count - 1):
+        feed.clock.advance(CFG.step_s)
+        feed.monitor.push(bad)
+        assert quality(feed.monitor.read(), "O2") == "good"
     feed.clock.advance(CFG.step_s)
     feed.monitor.push(bad)
     assert quality(feed.monitor.read(), "O2") == "bad"
 
 
-def test_monitor_worsens_quickly_and_improves_slowly() -> None:
+def test_monitor_worsens_slowly_and_improves_quickly() -> None:
     feed = Feed()
     feed.run(4.0)
-    assert quality(feed.run(4.0, o2_mains=400), "O2") == "bad"
-    # окно 2 с ещё содержит помеху, затем четыре оценки подряд
+    assert quality(feed.run(8.0, o2_mains=400), "O2") == "bad"
+    # окно 2 с ещё содержит помеху, затем две оценки подряд
     assert quality(feed.run(2.5), "O2") != "good"
     assert quality(feed.run(4.0), "O2") == "good"
 

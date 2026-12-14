@@ -220,7 +220,7 @@ class SetupStation(LiveState):
                     "roles": list(self._roles()),
                     "roles_hint": self._roles_hint(),
                     "roles_known": self._discipline is not None,
-                    "sensors": self._frozen_sensors or self._session.view(),
+                    "sensors": self._rate_contact(self._frozen_sensors or self._session.view()),
                     "neuroplay": self._neuroplay.view() if self._neuroplay else None,
                     "scan": {
                         "seconds": SCAN_SECONDS,
@@ -231,6 +231,26 @@ class SetupStation(LiveState):
                 },
             }
         )
+
+    def _rate_contact(self, sensors: dict[str, Any]) -> dict[str, Any]:
+        """Посадка повязки в строке ЭЭГ: по оценке NeuroPlayPro, если она про этот поток."""
+        control = self._neuroplay
+        if control is None:
+            return sensors
+        rows = [
+            {
+                **row,
+                "electrodes": control.contact.rate(
+                    row["electrodes"],
+                    stream=f"{row['name']} {row['serial']} {row['address']}",
+                    host=str(row.get("host") or ""),
+                ),
+            }
+            if row["role"] == "eeg" and row["electrodes"]
+            else row
+            for row in sensors["devices"]
+        ]
+        return {**sensors, "devices": rows}
 
     # --- жизнь ----------------------------------------------------------------------------
 
