@@ -59,7 +59,7 @@ function Slot({
       {taken ? (
         <span className="slot-name">
           <i style={{ background: teamColor(taken) }} />
-          {playerName(taken)}
+          <span>{playerName(taken)}</span>
         </span>
       ) : (
         <span className="slot-wait">{t.SLOT_WAITING}</span>
