@@ -3324,3 +3324,10 @@ body:has(.station) {
 .eeg-timer .phase-count small {
   font-size: 2.2rem;
 }
+
+.sensor-buttons {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}

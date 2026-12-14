@@ -252,3 +252,46 @@ describe('SensorList review fixes', () => {
     expect(screen.queryByText(/Поиск остановится через минуту/)).toBeNull()
   })
 })
+
+describe('SensorList: failed connection', () => {
+  const failed = callibri({ role: 'emg_left', link: 'failed', error: 'Не удалось подключить Callibri' })
+
+  it('retries the same sensor from its row', () => {
+    const send = vi.fn()
+    render(<SensorList sensors={view('scanning', [failed])} roles={PONG} send={send} />)
+    fireEvent.click(within(screen.getByTestId('role-emg_left')).getByRole('button', { name: 'Повторить' }))
+    expect(send).toHaveBeenCalledWith({ action: 'sensors_assign', value: { role: 'emg_left', id: 'AA:02' } })
+  })
+
+  it('has no retry button for a connected sensor', () => {
+    const ok = callibri({ role: 'emg_left', link: 'connected' })
+    render(<SensorList sensors={view('scanning', [ok])} roles={PONG} send={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull()
+  })
+
+  it('says that the search was restarted', () => {
+    const sensors = { ...view('scanning', [failed]), note: 'Red завис: поиск перезапущен' }
+    render(<SensorList sensors={sensors} roles={PONG} send={vi.fn()} />)
+    expect(screen.getByText('Red завис: поиск перезапущен')).toBeTruthy()
+  })
+})
+
+describe('SensorList: order of sections', () => {
+  const titles = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+  const two = [callibri(), callibri({ id: 'AA:03', address: 'AA:03' })]
+
+  it('puts found sensors first while a role waits for one of them', () => {
+    render(<SensorList sensors={view('scanning', two)} roles={PONG} send={vi.fn()} />)
+    expect(titles()).toEqual(['Найденные устройства', 'Назначены'])
+  })
+
+  it('puts the assigned roles first once they are filled', () => {
+    const filled = [
+      callibri({ role: 'emg_left', link: 'connected' }),
+      callibri({ id: 'AA:03', address: 'AA:03', role: 'emg_right', link: 'connected' }),
+      callibri({ id: 'AA:04', address: 'AA:04' }),
+    ]
+    render(<SensorList sensors={view('scanning', filled)} roles={PONG} send={vi.fn()} />)
+    expect(titles()).toEqual(['Назначены', 'Найденные устройства'])
+  })
+})
