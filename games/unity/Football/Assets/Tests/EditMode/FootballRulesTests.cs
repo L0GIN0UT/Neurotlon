@@ -136,15 +136,35 @@ namespace Neurotlon.Games.Football.Tests
         }
 
         [Test]
-        public void WithOneSensorRelaxingLeadsLeftAndTensingRight()
+        public void WithOneSensorInactivityLeavesTheBallInTheMiddle()
         {
             var t = new FootballTuning();
             var steering = new OneSensorSteering(t);
             float x = 0f;
-            for (int i = 0; i < 200; i++) x = steering.Step(x, Dt, new Muscles(0f));
-            Assert.AreEqual(-t.LateralMax, x, 1e-3f);
+            foreach (float level in new[] { 0f, 0.1f, OneSensorSteering.TenseLevel - 0.05f, 0f })
+                for (int i = 0; i < 100; i++) x = steering.Step(x, Dt, new Muscles(level));
+            Assert.AreEqual(0f, x);
+        }
+
+        [Test]
+        public void AnIdlePlayerWithOneSensorScoresNoConeInTheSnake()
+        {
+            var t = new FootballTuning();
+            var snake = new SnakeElement(t, Steering.Create(SensorMode.One, t));
+            while (!snake.Finished) snake.Step(Dt, new Muscles(0.05f), null);
+            Assert.AreEqual(0, snake.Points);
+        }
+
+        [Test]
+        public void WithOneSensorTensingLeadsRightAndRelaxingAfterItLeft()
+        {
+            var t = new FootballTuning();
+            var steering = new OneSensorSteering(t);
+            float x = 0f;
             for (int i = 0; i < 200; i++) x = steering.Step(x, Dt, new Muscles(1f));
             Assert.AreEqual(t.LateralMax, x, 1e-3f);
+            for (int i = 0; i < 200; i++) x = steering.Step(x, Dt, new Muscles(0f));
+            Assert.AreEqual(-t.LateralMax, x, 1e-3f);
             Assert.AreEqual(x, steering.Step(x, Dt, new Muscles(null)), 1e-6f, "нет сигнала: мяч не рулится");
         }
 
@@ -168,7 +188,7 @@ namespace Neurotlon.Games.Football.Tests
                 {
                     int cone = 0;
                     while (cone < t.ConeY.Length - 1 && snake.Y > t.ConeY[cone] + 0.4f) cone++;
-                    float target = cone % 2 == 0 ? -0.7f : 0.7f;
+                    float target = cone % 2 == 0 ? 0.7f : -0.7f;          // с одним датчиком первое действие: напрячь
                     Muscles muscles = mode == SensorMode.One
                         ? new Muscles(target / (2f * t.LateralMax) + 0.5f)
                         : new Muscles(snake.X > target + 0.05f ? 1f : 0f, snake.X < target - 0.05f ? 1f : 0f);

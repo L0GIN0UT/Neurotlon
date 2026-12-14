@@ -15,8 +15,8 @@ namespace Neurotlon.Games.Football
         const float ResultSeconds = 1.8f;
         const float RetryShowSeconds = 1.5f;
         const float CameraHeight = 1.6f;
-        const float CameraBack = 2.3f;
-        const float CameraBackAimed = 1.7f;               // у ворот камера стоит ближе к мячу: ворота крупнее
+        const float CameraBack = 2.6f;                    // отметка целиком выше нижней плашки
+        const float CameraBackAimed = 2.5f;               // у ворот камера ближе к мячу: ворота крупнее, мяч выше нижней плашки
         const float CameraSmoothSeconds = 0.55f;
         const float RetryNoticeHeight = 0.22f;            // над подсказкой обучения, не на ней
         const float TrialPopupShift = 0.12f;              // в пробе надписи ниже плашки кита
@@ -55,6 +55,8 @@ namespace Neurotlon.Games.Football
         GatesElement lastGates;                           // чей манекен на поле (ходит и после конца элемента)
         float keeperIdle;                                 // сколько он ходит после конца своего элемента
         Vector3 coast;                                    // скорость мяча после змейки
+        FootballAimView aim;                              // стрелки предполагаемого пути мяча перед ударом
+        readonly List<AimArrow> aimArrows = new List<AimArrow>();
         bool worldReady;                                  // сцена и физика мяча подготовлены (один раз: для обучения и для игры)
         bool tutorialActive;                              // идёт обучение: песочница на отдельных правилах, очки в результат не идут
         bool tutorialPlay;                                // идёт попытка шага: правила песочницы работают (пока читают подсказку, стоят)
@@ -93,6 +95,7 @@ namespace Neurotlon.Games.Football
             public Vector3 pos, vel;
             public bool entered;                       // мяч влетел в ворота через проём
             public bool resting;
+            public bool weak;                          // не докатился: лежит до следующего удара
             public int netMask;                         // с какими поверхностями сетки мяч сейчас в контакте (биты: задняя стенка, боковина, крыша)
             public float lastBumpTime = -1f;           // когда мяч в последний раз ударился о другой мяч (чтобы звук не стрекотал)
             public int contactId;
@@ -166,6 +169,15 @@ namespace Neurotlon.Games.Football
                     if (cones[i] != null) coneBodies[i] = cones[i].GetComponent<FootballCone>();
             }
             CreateBallProxy();
+            aim = FootballAimView.Build(transform);
+        }
+
+        // После всех Update: на паузе и в отсчёте картинка не обновляется, а стрелки всё равно должны пропасть.
+        void LateUpdate()
+        {
+            if (aim == null || rules == null) return;
+            FootballAim.Plan(rules.Tuning, rules.Current, ControlAllowed, keeperOffset, aimArrows);
+            aim.Show(aimArrows);
         }
 
         // Запустить правила (песочницы обучения, пробы или игры) с чистого листа: очки, надписи и физика прошлого прогона не переходят.
@@ -268,7 +280,7 @@ namespace Neurotlon.Games.Football
         // Подсказка обучения стоит слева (там свободно), чтобы не закрывать ворота и мяч.
         protected override Rect TutorialHintArea
         {
-            get { return new Rect(Screen.width * 0.02f, Screen.height * 0.34f, Screen.width * 0.28f, 0f); }
+            get { return new Rect(Screen.width * 0.01f, Screen.height * 0.34f, Screen.width * 0.37f, 0f); }
         }
 
         // вверху: внизу мяч и конус
@@ -434,6 +446,7 @@ namespace Neurotlon.Games.Football
             switch (e.Kind)
             {
                 case FootballEventKind.Kick:
+                    RemoveWeakBalls();                  // недокатившиеся не копятся на пути следующего мяча
                     if (gates != null) lastForce = gates.LastShot.Force;
                     break;
                 case FootballEventKind.Goal:
@@ -509,7 +522,7 @@ namespace Neurotlon.Games.Football
             if (kind == FootballElement.Gates)
             {
                 pose.pos = new Vector3(start.x - CameraBackAimed, CameraHeight, start.z);
-                pose.look = new Vector3(FootballLayout.GoalMouth.x, 0.6f, FootballLayout.GoalMouth.z);
+                pose.look = new Vector3(FootballLayout.GoalMouth.x, 0.25f, FootballLayout.GoalMouth.z);
                 return pose;
             }
             Vector3 at = phase == Phase.Intro ? start : ballPos;                 // змейка: камера едет за мячом
@@ -584,7 +597,7 @@ namespace Neurotlon.Games.Football
             bool rolling = shot.Outcome == ShotOutcome.Short;
             float travelled = shot.Distance * (rolling ? 1f - (1f - progress) * (1f - progress) : progress);
             float lift = shot.HeightAt(rules.Tuning, travelled) - rules.Tuning.BallRadius;
-            return StartPosition(FootballElement.Gates) + new Vector3(travelled, lift, 0f);
+            return FootballAim.Point(travelled, FootballLayout.BallRadius + lift);
         }
 
         void VisualsKeeper(float dt)
@@ -683,6 +696,17 @@ namespace Neurotlon.Games.Football
             AddSpent(at, v, shot.Outcome == ShotOutcome.Short);
         }
 
+        void RemoveWeakBalls()
+        {
+            for (int i = spentBalls.Count - 1; i >= 0; i--)
+            {
+                if (!spentBalls[i].weak) continue;
+                ReleaseContacts(spentBalls[i]);
+                if (spentBalls[i].body != null) Destroy(spentBalls[i].body.gameObject);
+                spentBalls.RemoveAt(i);
+            }
+        }
+
         // Копия мяча, которая дальше живёт по физике.
         void AddSpent(Vector3 at, Vector3 v, bool resting)
         {
@@ -692,7 +716,7 @@ namespace Neurotlon.Games.Football
             body.position = at;
             body.rotation = ball.rotation;
             body.gameObject.SetActive(true);
-            spentBalls.Add(new SpentBall { body = body, pos = at, vel = v, resting = resting, contactId = ++contactSeq });
+            spentBalls.Add(new SpentBall { body = body, pos = at, vel = v, resting = resting, weak = resting, contactId = ++contactSeq });
         }
 
         void UpdateSpent(float dt)
@@ -899,10 +923,9 @@ namespace Neurotlon.Games.Football
 
             var top = new Rect(px, 20f * s, plaqueW, 88f * s);
             Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 36f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
+            DrawName(top, s);
             DrawElementPips(top, s);
-            if (!Practice)
+            if (!Practice && phase != Phase.Result)               // на итоге элемента не показывать время следующего
             {
                 scoreStyle.alignment = TextAnchor.MiddleLeft;
                 OutlinedLabel(FootballHud.TimerRect(top, s), TimerText(), scoreStyle);
@@ -920,6 +943,17 @@ namespace Neurotlon.Games.Football
             else if (phase == Phase.Result && shotText != null && resultTime < tuning.OutroShotSeconds) DrawFinalShot(s);
             else if (phase == Phase.Result) DrawResultPopup(s);                 // надпись удара в итоге не нужна: наложилась бы на итог
             else if (popupTimer > 0f) DrawShotPopup(s);
+        }
+
+        // Имя в одну строку слева от плиток элементов: длинное уменьшается, а не рвётся посреди слова.
+        void DrawName(Rect top, float s)
+        {
+            string name = PlayerName();
+            float room = top.width * 0.5f - 100f * s;
+            nameStyle.alignment = TextAnchor.MiddleLeft;
+            NeurotlonHud.SingleLine(nameStyle);
+            nameStyle.fontSize = FootballHud.FittedFontSize(nameStyle.fontSize, nameStyle.CalcSize(new GUIContent(name)).x, room);
+            OutlinedLabel(new Rect(top.x + 36f * s, top.y, room, top.height), name, nameStyle);
         }
 
         void DrawIntro(float s)
@@ -978,10 +1012,10 @@ namespace Neurotlon.Games.Football
             float w = Screen.width, h = Screen.height;
             popupStyle.alignment = TextAnchor.MiddleCenter;
             int old = popupStyle.fontSize;
-            popupStyle.fontSize = Mathf.RoundToInt(58f * s);
+            popupStyle.fontSize = Mathf.RoundToInt(92f * s);
             popupStyle.normal.textColor = popupGood ? Good : Bad;
             float shift = trialActive ? TrialPopupShift : 0f;
-            OutlinedLabel(new Rect(0f, h * (0.25f + shift), w, 90f * s), popupText, popupStyle);                 // под плашкой и выше ворот
+            OutcomeLabel(new Rect(0f, h * (0.24f + shift) - 60f * s, w, 120f * s), popupText);                 // под плашкой и у верха ворот
             popupStyle.fontSize = old;
         }
 
@@ -994,7 +1028,7 @@ namespace Neurotlon.Games.Football
             int old = popupStyle.fontSize;
             popupStyle.fontSize = Mathf.RoundToInt((shotGood ? 150f : 96f) * s);
             float shift = trialActive ? TrialPopupShift : 0f;
-            OutlinedLabel(new Rect(0f, h * (0.17f + shift), w, 180f * s), shotText, popupStyle);
+            OutcomeLabel(new Rect(0f, h * (0.17f + shift), w, 180f * s), shotText);
             popupStyle.fontSize = old;
         }
 
@@ -1005,7 +1039,18 @@ namespace Neurotlon.Games.Football
             popupStyle.normal.textColor = PointsColor(resultPoints, resultMax);
             float shift = trialActive ? TrialPopupShift : 0f;
             // в верхней части экрана, под плашкой игрока: ниже летает мяч, надпись его не закрывает
-            OutlinedLabel(new Rect(0f, h * (0.19f + shift), w, 150f * s), ResultText(resultElement, resultPoints, resultMax), popupStyle);
+            OutcomeLabel(new Rect(0f, h * (0.19f + shift), w, 150f * s), ResultText(resultElement, resultPoints, resultMax));
+        }
+
+        // Исход на тёмной подложке по ширине надписи: читается и на трибунах, и на светлых щитах.
+        void OutcomeLabel(Rect area, string text)
+        {
+            Vector2 size = popupStyle.CalcSize(new GUIContent(text));
+            float width = size.x + popupStyle.fontSize * 0.8f, height = popupStyle.fontSize * 1.3f;
+            GUI.color = PlaqueFill;
+            GUI.DrawTexture(new Rect(area.center.x - width * 0.5f, area.center.y - height * 0.5f, width, height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            OutlinedLabel(area, text, popupStyle);
         }
 
         static Color PointsColor(int points, int max)

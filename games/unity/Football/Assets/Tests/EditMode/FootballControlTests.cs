@@ -147,6 +147,13 @@ namespace Neurotlon.Games.Football.Tests
             Assert.AreNotEqual(GatesElement.PhaseKind.Aiming, Gates.Phase, "новый рывок бьёт");
         }
 
+        [TestCase(120, 400f, 500f, 120)]
+        [TestCase(38, 600f, 480f, 30)]
+        public void ALongNameShrinksToOneLine(int size, float textWidth, float room, int expected)
+        {
+            Assert.AreEqual(expected, FootballHud.FittedFontSize(size, textWidth, room));
+        }
+
         [TestCase(true, 0f, false)]
         [TestCase(false, 0f, true)]
         [TestCase(true, 1f, true)]

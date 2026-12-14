@@ -194,6 +194,25 @@ namespace Neurotlon.Games.Football
             return t.BallRadius + (0.1f + 0.35f * Power) * (float)Math.Sin(Math.PI * travelled / t.ShotDistance);
         }
 
+        // Первое касание щита на прямом пути от отметки. offsetAt и heightAt: отклонение манекена и высота центра мяча
+        // в зависимости от пройденного мячом пути. false: мяч проходит мимо или манекена нет.
+        public static bool FindContact(FootballTuning t, Func<float, float> offsetAt, Func<float, float> heightAt,
+            out float distance, out KeeperContact contact)
+        {
+            distance = 0f;
+            contact = new KeeperContact();
+            if (!t.KeeperEnabled) return false;
+            float plane = t.KeeperPlaneDistance, around = t.BallRadius + KeeperShape.Thickness;
+            for (float s = Math.Max(0f, plane - around); s <= plane + around; s += SweepStep)
+            {
+                // мяч летит в середину ворот: от середины фигуры он в стороне на минус отклонение манекена
+                if (!KeeperShape.Touches(t, -offsetAt(s), heightAt(s), s - plane, out contact)) continue;
+                distance = s;
+                return true;
+            }
+            return false;
+        }
+
         // clock: секунды хода манекена в момент удара.
         public static Shot Plan(FootballTuning t, float force, float clock)
         {
@@ -217,19 +236,14 @@ namespace Neurotlon.Games.Football
             shot.Speed = t.MinShotSpeed + (t.MaxShotSpeed - t.MinShotSpeed) * shot.Power;
             shot.Outcome = ShotOutcome.Goal;
             shot.Distance = t.ShotDistance;
-            if (t.KeeperEnabled)
+            var planned = shot;
+            float touch;
+            KeeperContact contact;
+            if (FindContact(t, s => keeperAt(s / planned.Speed), s => planned.HeightAt(t, s), out touch, out contact))
             {
-                float plane = t.KeeperPlaneDistance, around = t.BallRadius + KeeperShape.Thickness;
-                for (float s = Math.Max(0f, plane - around); s <= plane + around; s += SweepStep)
-                {
-                    KeeperContact contact;
-                    // мяч летит в середину ворот: от середины фигуры он в стороне на минус отклонение манекена
-                    if (!KeeperShape.Touches(t, -keeperAt(s / shot.Speed), shot.HeightAt(t, s), s - plane, out contact)) continue;
-                    shot.Outcome = ShotOutcome.Saved;
-                    shot.Distance = s;
-                    shot.Contact = contact;
-                    break;
-                }
+                shot.Outcome = ShotOutcome.Saved;
+                shot.Distance = touch;
+                shot.Contact = contact;
             }
             shot.Duration = shot.Distance / shot.Speed;
             return shot;

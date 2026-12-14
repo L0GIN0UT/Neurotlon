@@ -66,6 +66,38 @@ namespace Neurotlon.Games.Football.Tests
             Assert.IsTrue(tutorial.Done);
         }
 
+        // Ход шага руления с настоящим рулением: мышца держится на level, мяч едет, шаг смотрит на мяч.
+        static float HoldMuscle(FootballTutorial tutorial, ISteering steering, float x, float level)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                x = steering.Step(x, 0.02f, new Muscles(level));
+                tutorial.ObserveBall(x);
+            }
+            return x;
+        }
+
+        [Test]
+        public void WithOneSensorInactivityCountsNeitherSide()
+        {
+            var tutorial = At(TutorialStep.Steer);
+            HoldMuscle(tutorial, new OneSensorSteering(new FootballTuning()), 0f, 0f);
+            Assert.IsFalse(tutorial.WentLeft);
+            Assert.IsFalse(tutorial.WentRight);
+        }
+
+        [Test]
+        public void WithOneSensorTensingThenRelaxingCountsBothSides()
+        {
+            var tutorial = At(TutorialStep.Steer);
+            var steering = new OneSensorSteering(new FootballTuning());
+            float x = HoldMuscle(tutorial, steering, 0f, 1f);
+            Assert.IsTrue(tutorial.WentRight);
+            Assert.IsFalse(tutorial.WentLeft);
+            HoldMuscle(tutorial, steering, x, 0f);
+            Assert.IsTrue(tutorial.Done);
+        }
+
         [Test]
         public void SmallWobblesAreNotSteering()
         {
