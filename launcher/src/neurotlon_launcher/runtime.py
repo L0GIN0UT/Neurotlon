@@ -92,6 +92,9 @@ class StationRuntime:
         self.neuroplay: NeuroPlayControl | None = None
         if neuroplay and discipline == "darts" and config.bridge_mode != "emulate":
             self.neuroplay = neuroplay(Path(config.neuroplay_path))
+            saved = SensorService(config.token_file.parent, bridge_exe).saved_devices()
+            if eeg := saved.get("eeg"):
+                self.neuroplay.contact.expect_stream(f"{eeg.name} {eeg.serial} {eeg.address}")
         self.heartbeat = HeartbeatLoop(
             self.api, self.machine.heartbeat_view, self.outbox.pending_count
         )

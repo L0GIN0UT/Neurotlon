@@ -7,14 +7,15 @@ import time
 import tomllib
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from neurotlon_contracts.electrodes import Electrode, to_items
 from neurotlon_contracts.sensor_devices import DeviceRef
 from neurotlon_launcher import setup, setup_station, texts
 from neurotlon_launcher.api import DisciplineConfig, Offline, Unauthorized
-from neurotlon_launcher.neuroplay import DEFAULT_EXE
+from neurotlon_launcher.neuroplay import DEFAULT_EXE, NeuroPlayControl
 from neurotlon_launcher.sensor_session import SCAN_AUTO_STOP_S, SensorSession
 from neurotlon_launcher.sensors import SCAN_JSON_MARK, SensorService
 from neurotlon_launcher.setup import SENSORS_DUPLICATE, SetupService
@@ -840,3 +841,25 @@ def test_a_failure_while_releasing_for_the_emulator_does_not_stick_on_checking(r
     wait_until(lambda: rig.state()["phase"] != "checking")
     assert rig.state()["phase"] == "form" and rig.state()["error"]
     rig.session.halt = real_halt  # type: ignore[method-assign]
+
+
+def test_the_headband_row_shows_the_grades_of_neuroplaypro(rig: Rig, tmp_path: Path) -> None:
+    control = NeuroPlayControl(tmp_path / "NeuroPlayPro.exe", cast(Any, None), cast(Any, None))
+    control.contact.update(
+        {"result": True, "currentChannelsNames": ["O1", "O2"], "quality": [95, 10]}
+    )
+    rig.station._neuroplay = control
+    rig.start()
+    rig.check()
+    assert rig.assign("eeg", BB)
+    ours = to_items((Electrode("O1", "unstable", "noise"), Electrode("O2", "good")))
+
+    def shows(expected: list[str]) -> bool:
+        items = rig.row(BB)["electrodes"] or []
+        return [i["quality"] for i in items] == expected
+
+    # имя потока не NeuroPlay: остаётся оценка моста
+    rig.spawner.last.feed({**link(BB, signal=True), "electrodes": ours})
+    wait_until(lambda: shows(["unstable", "good"]))
+    rig.spawner.last.feed(devices(item(BB, "lsl", "NeuroPlay-6C (0212)", "BB-1")))
+    wait_until(lambda: shows(["good", "bad"]))

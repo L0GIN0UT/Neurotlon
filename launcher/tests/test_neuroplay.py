@@ -25,6 +25,7 @@ class FakeApi:
         self.stuck = False  # настройка не меняется
         self.accepts = True  # что отвечает setsettings
         self.connected = False
+        self.info: dict[str, Any] = {}  # что ещё в currentdeviceinfo
         self.devices: list[str] = []
         self.searching = False
         self.calls: list[tuple[str, dict[str, str]]] = []
@@ -48,7 +49,7 @@ class FakeApi:
                         self.filtered = False
                 return {"result": self.accepts}
             case "currentdeviceinfo":
-                return {"result": self.connected, "searching": self.searching}
+                return {"result": self.connected, "searching": self.searching, **self.info}
             case "listdevices":
                 return {"devices": [{"serialNumber": s, "name": s} for s in self.devices]}
             case "startsearch":
@@ -261,3 +262,18 @@ def test_filtering_that_cannot_be_switched_off_is_reported_once(
     api.filtered = False  # выключили руками
     control.step()
     assert control.view()["filtered"] is False
+
+
+def test_the_device_info_rates_the_electrodes_until_the_program_goes_silent(
+    tmp_path: Path,
+) -> None:
+    control, api, _, _ = make(tmp_path)
+    api.connected = True
+    api.info = {"currentChannelsNames": ["O1", "O2"], "quality": [99, 99]}
+    ours = [{"name": "O1", "quality": "unstable", "reason": "noise"}]
+    control.contact.expect_stream("NeuroPlay-6C (0212)")
+    control.step()
+    assert control.contact.rate(ours) == [{"name": "O1", "quality": "good"}]
+    api.up = False
+    control.step()
+    assert control.contact.rate(ours) == ours

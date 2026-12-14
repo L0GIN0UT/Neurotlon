@@ -23,6 +23,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
+from .vendor_contact import VendorContact
+
 log = logging.getLogger(__name__)
 
 NEUROPLAY_OPEN = "neuroplay_open"  # команда окна
@@ -143,6 +145,7 @@ class NeuroPlayControl:
         self._api = api
         self._program = program
         self._clock = clock
+        self.contact = VendorContact()  # оценка посадки от самой программы
         self._lock = threading.Lock()
         self._phase = "starting"
         self._launched = False  # сами запускаем один раз
@@ -187,10 +190,12 @@ class NeuroPlayControl:
     def _advance(self) -> str:
         version = self._api.get("version")
         if version is None:
+            self.contact.update(None)
             return self._without_api()
         self._silent_since = None
         self._set_up_lsl()
         info = self._api.get("currentdeviceinfo")
+        self.contact.update(info)
         if info is None:
             return "manual"
         if info.get("result") is True:

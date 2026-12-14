@@ -139,9 +139,11 @@ class Station(LiveState):
         # Ушёл с экрана, сменился игрок, сброс: его фото больше не хранится.
         self._photos.keep(self._machine.photo_codes())
         program = self._neuroplay.view() if self._neuroplay else None
-        self.publish(
-            snapshot(self._machine, self._status(), self._camera, self._sensors(), program)
-        )
+        view = snapshot(self._machine, self._status(), self._camera, self._sensors(), program)
+        state = view["state"]
+        if self._neuroplay and state.get("electrodes"):
+            state["electrodes"] = self._neuroplay.contact.rate(state["electrodes"])
+        self.publish(view)
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="station-tick", daemon=True)
