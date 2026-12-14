@@ -53,6 +53,7 @@ namespace Neurotlon
         bool aborted;
         string startupError;
         readonly NeurotlonCalibrationWatch calibrationWatch = new NeurotlonCalibrationWatch();
+        readonly NeurotlonControl control = new NeurotlonControl();
         List<string> lostNames = new List<string>();
         GUIStyle big, medium, small, tutorialStyle;
 
@@ -121,6 +122,29 @@ namespace Neurotlon
                 case Stage.SensorLost: TickLost(dt); break;
                 case Stage.Finished: TickFinished(dt); break;
             }
+            SyncControl();
+        }
+
+        // --- управление ---
+
+        // Действует ли управление игрока сейчас (правило в NeurotlonControl). Всё, что зависит от игрока (ракетки, мяч,
+        // бросок, удар, условия шага), игра делает только при true; картинка и камера живут всегда.
+        protected bool ControlAllowed
+        {
+            get
+            {
+                var phase = tutorial != null ? tutorial.State : NeurotlonTutorial.Phase.Finished;
+                return NeurotlonControl.Allows(CurrentStage, phase, InGameTransition);
+            }
+        }
+
+        // Переход внутри самой игры (карточка, объявление), когда управление тоже не действует.
+        protected virtual bool InGameTransition { get { return false; } }
+
+        // Зовётся перед игровыми методами кадра и в конце кадра: рывки из запрещённого времени не доживают до разрешённого.
+        void SyncControl()
+        {
+            if (control.Sync(CurrentStage, TutorialIndex, ControlAllowed)) Bridge.ResetControl(Launch.Signals);
         }
 
         // --- что реализует игра ---
@@ -131,7 +155,8 @@ namespace Neurotlon
 
         protected virtual void OnGameStart() { }
 
-        // Механика: dt в секундах, значения сигналов — Bridge.Value(имя) (null, пока значение недействительно).
+        // Механика: dt в секундах, значения сигналов — Bridge.Value(имя) (null, пока значение недействительно). Зовётся и в
+        // переходах игры (InGameTransition): тогда ControlAllowed == false.
         protected virtual void OnGameUpdate(float dt)
         {
             foreach (var signal in Launch.Signals)
@@ -155,8 +180,8 @@ namespace Neurotlon
         protected virtual void OnTutorialStepStart(int index) { }
 
         // Каждый кадр обучения, в том числе пока подсказку читают и пока показано «Готово» (картинка и камера живут всегда):
-        // двигайте песочницу и верните true, когда механика шага сработала. Результат учитывается только в попытке
-        // (TutorialInPlay); пока читают, подавайте в правила emg = null, чтобы игрок не успел «сделать» шаг заранее.
+        // двигайте песочницу и верните true, когда механика шага сработала. Результат учитывается только в попытке; пока
+        // ControlAllowed == false, от игрока в песочнице ничего не зависит и условия шага не копятся.
         protected virtual bool OnTutorialUpdate(int index, float dt) { return false; }
 
         // Началась попытка шага (чтение закончилось или повтор): сбросьте счётчики условия шага.
@@ -179,9 +204,6 @@ namespace Neurotlon
         // Где стоит «Позовите волонтёра»: доля высоты экрана, где центр надписи, выше нижних шкал (игра уводит её с мяча).
         protected virtual float VolunteerCallHeight { get { return 0.70f; } }
 
-        // Идёт попытка шага (не чтение подсказки): механика засчитывается.
-        protected bool TutorialInPlay { get { return tutorial != null && tutorial.InPlay; } }
-
         // Нарисовать игровые элементы шага (шкалы и т. п.) под подсказкой. Фон не затемняется: сцена остаётся видна.
         protected virtual void DrawTutorial(int index) { }
 
@@ -201,7 +223,7 @@ namespace Neurotlon
         // Проба началась: заведите отдельные правила (не те, что пойдут в результат).
         protected virtual void OnTrialStart() { }
 
-        // Каждый кадр пробы (на паузе не зовётся): читайте сигналы, двигайте песочницу.
+        // Каждый кадр пробы (на паузе не зовётся): читайте сигналы, двигайте песочницу (с учётом ControlAllowed).
         protected virtual void OnTrialUpdate(float dt) { }
 
         // Нарисовать игровые элементы пробы. Плашку с остатком времени и подсказкой про Enter кит рисует поверх.
@@ -368,7 +390,8 @@ namespace Neurotlon
             if (Input.GetKeyDown(KeyCode.Return)) tutorial.PressEnter();
             if (tutorial.State != NeurotlonTutorial.Phase.Finished)
             {
-                // картинка живёт и при чтении подсказки, но механика засчитывается только в попытке
+                // картинка живёт и при чтении подсказки, но управление действует только в попытке
+                SyncControl();
                 bool worked = OnTutorialUpdate(tutorial.Index, dt);
                 tutorial.Update(dt, worked && tutorial.State == NeurotlonTutorial.Phase.Trying);
             }
@@ -398,6 +421,7 @@ namespace Neurotlon
             if (EnterLostIfNeeded(Stage.Trial)) return;
             if (!(Input.GetKeyDown(KeyCode.Return) && trial.End()))
             {
+                SyncControl();
                 OnTrialUpdate(dt);
                 trial.Update(dt);
             }
@@ -446,6 +470,7 @@ namespace Neurotlon
         {
             if (EnterLostIfNeeded(Stage.Playing)) return;
             TimeLeft = Mathf.Max(0f, TimeLeft - dt);
+            SyncControl();
             OnGameUpdate(dt);
             if (TimeLeft <= 0f && !ExtendBeyondTime()) Finish();
         }

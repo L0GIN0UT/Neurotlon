@@ -193,6 +193,14 @@ namespace Neurotlon.Games.Football
             return texts;
         }
 
+        // Переходы футбола: заставка и итог элемента, «Попробуйте ещё раз».
+        protected override bool InGameTransition { get { return IsTransition(phase == Phase.Playing, retryTimer); } }
+
+        public static bool IsTransition(bool elementRunning, float retryLeft)
+        {
+            return !elementRunning || retryLeft > 0f;
+        }
+
         // Шаг начался (первый раз или повтор после неудачи за таймаут): песочница заводится заново и ждёт. Пока подсказку читают,
         // камера доезжает, сцена видна, а правила стоят.
         protected override void OnTutorialStepStart(int index)
@@ -329,7 +337,7 @@ namespace Neurotlon.Games.Football
         void StepGame(float dt)
         {
             muscles = new Muscles(Bridge.Value(muscleSignals[0]), muscleSignals.Length > 1 ? Bridge.Value(muscleSignals[1]) : null);
-            bool running = phase == Phase.Playing && (!tutorialActive || tutorialPlay);          // пока читают подсказку, правила песочницы стоят
+            bool running = ControlAllowed;          // карточка шага, «Готово», переходы: правила стоят, рывки выбрасываются
             float? strike = strikes.Poll(dt, running && rules.Current.ReadyForStrike);
             phaseTimer -= dt;
             popupTimer -= dt;

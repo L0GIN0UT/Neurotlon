@@ -40,8 +40,8 @@ namespace Neurotlon.Games.Pong
         LaunchParticipant playerRight;
         string signalLeft;
         string signalRight;
-        float targetLeft = 0.5f;
-        float targetRight = 0.5f;
+        float levelLeft = 0.5f;                  // последний сигнал игрока: шкала мышцы и цель ракетки
+        float levelRight = 0.5f;
         float zLeft;
         float zRight;
         float zLeftVelocity;
@@ -91,9 +91,15 @@ namespace Neurotlon.Games.Pong
             pulseRight = 0f;
             zLeft = 0f;
             zRight = 0f;
-            targetLeft = 0.5f;
-            targetRight = 0.5f;
+            levelLeft = 0.5f;
+            levelRight = 0.5f;
             matchIntroLeft = MatchIntroSeconds;                 // «официальное» начало: карточка матча, розыгрыш ещё не идёт
+        }
+
+        // Переходы понга: карточка матча, объявление сета, конец матча.
+        protected override bool InGameTransition
+        {
+            get { return matchIntroLeft > 0f || (rules != null && rules.BetweenSets); }
         }
 
         // Обучение: механики понга по очереди, у обоих игроков одновременно. Шаг засчитан, когда механика сработала у обоих.
@@ -124,7 +130,7 @@ namespace Neurotlon.Games.Pong
         {
             float? l = Bridge.Value(signalLeft);
             float? r = Bridge.Value(signalRight);
-            tutorialState.StepSignals(l, r);
+            if (ControlAllowed) tutorialState.StepSignals(l, r);     // карточка и «Готово» в шаг не засчитываются
             Advance(l, r, dt);
             return tutorialState.IsDone(index);
         }
@@ -176,11 +182,23 @@ namespace Neurotlon.Games.Pong
             PlaceObjects();
         }
 
-        // Кадр игры на любом этапе: ракетки за сигналом, шаг правил (если есть), картинка.
+        // Кадр игры на любом этапе: ракетки за сигналом, шаг правил (если есть), картинка. Пока управление не действует,
+        // ракетки стоят, мяч не подаётся и не летит в розыгрыше (шкалы показывают сигнал).
         void Advance(float? l, float? r, float dt)
         {
-            FollowSignals(l, r, dt);
-            if (rules != null) rules.Step(dt, zLeft, zRight);
+            if (l.HasValue) levelLeft = Mathf.Clamp01(l.Value);      // сигнала нет: ракетка стоит на месте
+            if (r.HasValue) levelRight = Mathf.Clamp01(r.Value);
+            if (ControlAllowed)
+            {
+                MovePaddles(dt);
+                if (rules != null) rules.Step(dt, zLeft, zRight);
+            }
+            else
+            {
+                zLeftVelocity = 0f;
+                zRightVelocity = 0f;
+                if (rules != null) rules.StepIdle(dt);
+            }
             pulseLeft = Mathf.Max(0f, pulseLeft - dt);
             pulseRight = Mathf.Max(0f, pulseRight - dt);
             PlaceObjects(dt);
@@ -199,13 +217,11 @@ namespace Neurotlon.Games.Pong
         }
 
         // Ракетки идут за сигналом: в обучении, пробе и матче одинаково.
-        void FollowSignals(float? l, float? r, float dt)
+        void MovePaddles(float dt)
         {
-            if (l.HasValue) targetLeft = Mathf.Clamp01(l.Value);      // сигнала нет: ракетка стоит на месте
-            if (r.HasValue) targetRight = Mathf.Clamp01(r.Value);
             // критическое затухание: плавно и без дрожи даже при шумном сигнале
-            zLeft = Mathf.SmoothDamp(zLeft, PongRules.PaddleZ(Side.Left, targetLeft, tuning.PaddleRange), ref zLeftVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
-            zRight = Mathf.SmoothDamp(zRight, PongRules.PaddleZ(Side.Right, targetRight, tuning.PaddleRange), ref zRightVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
+            zLeft = Mathf.SmoothDamp(zLeft, PongRules.PaddleZ(Side.Left, levelLeft, tuning.PaddleRange), ref zLeftVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
+            zRight = Mathf.SmoothDamp(zRight, PongRules.PaddleZ(Side.Right, levelRight, tuning.PaddleRange), ref zRightVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
         }
 
         protected override void OnGameUpdate(float dt)
@@ -214,9 +230,8 @@ namespace Neurotlon.Games.Pong
             float? r = Bridge.Value(signalRight);
             if (matchIntroLeft > 0f)
             {
-                matchIntroLeft -= dt;                           // ракетки уже двигаются, а мяч и счёт ждут конца карточки
-                FollowSignals(l, r, dt);
-                PlaceObjects(dt);
+                Advance(l, r, dt);                              // карточка матча: ракетки, мяч и счёт ждут её конца
+                matchIntroLeft -= dt;
                 return;
             }
             Advance(l, r, dt);
@@ -392,8 +407,8 @@ namespace Neurotlon.Games.Pong
             const float barH = 30f, margin = PongScoreLayout.BarMargin, nameTop = 26f, nameHeight = 44f;           // по высоте строки имён (DrawScoreHeader)
             float barW = PongScoreLayout.TensionBarWidth(area.width);
             float top = area.y + nameTop + (nameHeight - barH) * 0.5f;
-            DrawTensionBar(new Rect(area.x + margin, top, barW, barH), targetLeft, new Color(0.85f, 0.10f, 0.10f), false);
-            DrawTensionBar(new Rect(area.xMax - margin - barW, top, barW, barH), targetRight, new Color(0.12f, 0.38f, 0.90f), true);
+            DrawTensionBar(new Rect(area.x + margin, top, barW, barH), levelLeft, new Color(0.85f, 0.10f, 0.10f), false);
+            DrawTensionBar(new Rect(area.xMax - margin - barW, top, barW, barH), levelRight, new Color(0.12f, 0.38f, 0.90f), true);
         }
 
         // fromRight: шкала растёт справа налево (у правого игрока), иначе слева направо.
@@ -577,7 +592,9 @@ namespace Neurotlon.Games.Pong
             {
                 ballY = Mathf.MoveTowards(ballY, FloorBallHeight, 2.5f * dt);     // мяч пролетел мимо и падает
             }
-            ball.position = new Vector3(x, ballY, rules.BallZ);
+            // на подаче мяч над ракеткой подающего, в том числе пока правила стоят
+            float z = rules.Phase == PongPhase.Serving ? (rules.Server == Side.Left ? zLeft : zRight) : rules.BallZ;
+            ball.position = new Vector3(x, ballY, z);
         }
     }
 }

@@ -192,6 +192,16 @@ namespace Neurotlon
         // Растёт при каждом hello и обрыве связи: seq событий начинается заново, ждать strike прежнего burst незачем.
         public int BurstGeneration { get { return burstGeneration; } }
 
+        // Растёт при каждом ResetControl: источники рывка забывают начатый рывок и взвод порога.
+        public int ControlEpoch { get; private set; }
+
+        // Управление не действует или только что разрешено (NeurotlonControl): события сигналов выбрасываются.
+        public void ResetControl(string[] signals)
+        {
+            foreach (var signal in signals) DiscardBursts(signal);
+            ControlEpoch++;
+        }
+
         // Шкала сигнала готова по hello.calibrated; у старого моста (нет calibration_state) всегда false.
         // Эмулируемый сигнал здесь не числится: его состояние датчика emulated.
         public bool Calibrated(string signal)

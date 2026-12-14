@@ -143,15 +143,8 @@ namespace Neurotlon.Games.Darts
 
         protected override bool OnTutorialUpdate(int index, float dt)
         {
-            if (!TutorialInPlay)
-            {
-                TickPopup(dt);
-                strikes.Poll(dt, false);        // чтение подсказки: рывки выбрасываются, правила стоят
-                UpdateVisuals();
-                return false;
-            }
             Play(dt, index != DartsTutorial.EyesStep);      // на шаге про глаза бросков нет
-            return dartsTutorial.Update(index, rules.Circle.IsNarrow);
+            return ControlAllowed && dartsTutorial.Update(index, rules.Circle.IsNarrow);
         }
 
         // Под подсказкой: на шагах с бросками верхняя плашка тренировки, везде нижняя плашка с двумя шкалами.
@@ -213,14 +206,16 @@ namespace Neurotlon.Games.Darts
             if (heldDart != null) heldDart.gameObject.SetActive(false);
         }
 
-        // Один кадр с живыми сигналами: прицел, рывок, картинка.
+        // Один кадр с живыми сигналами: прицел, рывок, картинка. Пока управление не действует (карточка, «Готово»), глаза
+        // не меняют круг и бросить нельзя; долетает только уже брошенный дротик.
         void Play(float dt, bool throwsAllowed)
         {
             TickPopup(dt);
             float? emg = Bridge.Value(NeurotlonProtocol.SignalEmg);
             if (emg.HasValue) lastEmg = emg.Value;
-            rules.Step(dt, Bridge.Value(NeurotlonProtocol.SignalEeg), Bridge.EyesClosed);
-            float? force = strikes.Poll(dt, throwsAllowed && rules.ReadyToThrow);
+            if (ControlAllowed) rules.Step(dt, Bridge.Value(NeurotlonProtocol.SignalEeg), Bridge.EyesClosed);
+            else rules.StepIdle(dt);
+            float? force = strikes.Poll(dt, ControlAllowed && throwsAllowed && rules.ReadyToThrow);
             if (force.HasValue) rules.Throw(force.Value, strikes.LagSeconds);
             UpdateVisuals();
         }

@@ -30,6 +30,7 @@ namespace Neurotlon
         int generation;
         float elapsed;
         double polledAt = double.NegativeInfinity;
+        int controlEpoch;
 
         // Сколько ждать strike после рывка; задаёт игра.
         public float StrikeTimeoutSeconds { get; set; }
@@ -58,14 +59,15 @@ namespace Neurotlon
 
         public float? Poll(float dt, bool ready)
         {
-            // перерыв в опросе (пауза игры): начатый до него рывок и взвод порога недействительны
+            // перерыв в опросе (пауза игры) и запрет управления: начатый до них рывок и взвод порога недействительны
             double now = bridge.ClockSeconds;
-            if (now - polledAt > NeurotlonBridge.StaleSeconds)
+            if (now - polledAt > NeurotlonBridge.StaleSeconds || controlEpoch != bridge.ControlEpoch)
             {
                 collecting = false;
                 Array.Clear(armed, 0, armed.Length);
             }
             polledAt = now;
+            controlEpoch = bridge.ControlEpoch;
             if (!ready)
             {
                 collecting = false;

@@ -133,6 +133,12 @@ namespace Neurotlon.Games.Darts
             }
         }
 
+        // Кадр без управления: брошенный дротик долетает и показывается, а прицел и круг стоят, глаза их не меняют.
+        public void StepIdle(float dt)
+        {
+            if (Phase == DartsPhase.Flying || Phase == DartsPhase.Showing) Step(dt, null);
+        }
+
         // Очки за попадание в точку (x, z) на плоскости мишени относительно центра.
         public static int PointsFor(DartsTuning t, float x, float z)
         {
