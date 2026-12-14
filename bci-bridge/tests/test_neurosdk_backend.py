@@ -13,6 +13,7 @@ import pytest
 from neurotlon_bridge.config import BridgeConfig
 from neurotlon_bridge.devices.base import (
     BluetoothUnavailableError,
+    ConnectHungError,
     DeviceError,
     DeviceNotFoundError,
     SdkUnavailableError,
@@ -250,7 +251,7 @@ def test_out_of_range_sensor_is_error(sdk: type[SdkScanner]) -> None:
     sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "BB1", "A1")]
     sensor = SdkSensor("BB1", in_range=False)
     sdk.sensors_by_address = {"A1": sensor}
-    with pytest.raises(Exception, match="не на связи"):
+    with pytest.raises(DeviceError, match="Не удалось подключить"):
         make_backend().open_sensor("BB1", "callibri", Collector().handlers())
     assert "disconnect" in sensor.log
 
@@ -592,3 +593,133 @@ def test_the_bridge_stops_quickly_while_the_second_sensor_is_still_searched(
     source.close()
     assert time.monotonic() - started < 3
     assert "disconnect" in found.log
+
+
+# --- зависший и неудачный create_sensor ---
+
+CONNECT_FAILED = "Не удалось подключить Red: выключите и включите его и нажмите «Повторить»"
+
+
+class Gated(SdkScanner):
+    """`create_sensor` по адресам из `gates` ждёт события, из `errors` бросает по очереди."""
+
+    gates: ClassVar[dict[str, threading.Event]] = {}
+    errors: ClassVar[dict[str, list[Exception]]] = {}
+    calls: ClassVar[list[str]] = []
+
+    def create_sensor(self, info: SdkInfo) -> SdkSensor:
+        self.calls.append(info.Address)
+        if gate := self.gates.get(info.Address):
+            gate.wait(5)
+        if self.errors.get(info.Address):
+            raise self.errors[info.Address].pop(0)
+        return super().create_sensor(info)
+
+
+@pytest.fixture
+def gated(sdk: type[SdkScanner], monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(sys.modules["neurosdk.scanner"], "Scanner", Gated)
+    Gated.gates, Gated.errors, Gated.calls = {}, {}, []
+    sdk.infos = [
+        SdkInfo(Family.LECallibri, "Red", "", "A1"),
+        SdkInfo(Family.LECallibri, "Blue", "", "A2"),
+        SdkInfo(Family.LECallibri, "Green", "", "A3"),
+    ]
+    sdk.sensors_by_address = {f"A{i}": SdkSensor(f"CA-{i}") for i in (1, 2, 3)}
+    yield Gated
+    for gate in Gated.gates.values():
+        gate.set()
+
+
+def quick_backend(**kwargs: Any) -> tuple[NeuroSdkBackend, list[float]]:
+    pauses: list[float] = []
+    backend = NeuroSdkBackend(0.0, sleep=pauses.append, **kwargs)
+    backend.sensors()
+    return backend, pauses
+
+
+def wait_for(condition: Any) -> None:
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
+
+
+def test_hung_create_sensor_does_not_block_the_other_sensor(gated: type[Gated]) -> None:
+    gated.gates["A1"] = threading.Event()
+    backend, _ = quick_backend(create_timeout_s=0.05)
+    with pytest.raises(ConnectHungError, match="Red"):
+        backend.connect("A1", "callibri", Collector().handlers())
+    raw = backend.connect("A2", "callibri", Collector().handlers())
+    assert raw.serial_number() == "CA-2"
+
+
+def test_late_sensor_of_a_hung_call_is_released_and_can_be_connected(gated: type[Gated]) -> None:
+    gate = gated.gates["A1"] = threading.Event()
+    backend, _ = quick_backend(create_timeout_s=0.05)
+    with pytest.raises(ConnectHungError):
+        backend.connect("A1", "callibri", Collector().handlers())
+    late = SdkScanner.sensors_by_address["A1"]
+    gate.set()
+    wait_for(lambda: "__del__" in late.log)
+    del gated.gates["A1"]
+    SdkScanner.sensors_by_address["A1"] = SdkSensor("CA-1")
+    wait_for(lambda: not backend.hung)
+    assert backend.connect("A1", "callibri", Collector().handlers()).serial_number() == "CA-1"
+
+
+def test_hung_calls_are_limited(gated: type[Gated]) -> None:
+    for address in ("A1", "A2"):
+        gated.gates[address] = threading.Event()
+    backend, _ = quick_backend(create_timeout_s=0.05)
+    for address in ("A1", "A2"):
+        with pytest.raises(ConnectHungError):
+            backend.connect(address, "callibri", Collector().handlers())
+    for address in ("A1", "A3"):  # тот же датчик и третий: новых потоков нет
+        with pytest.raises(ConnectHungError):
+            backend.connect(address, "callibri", Collector().handlers())
+    assert gated.calls == ["A1", "A2"]
+
+
+def test_failed_create_is_retried_after_a_pause(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Code 108. Message:Cannot create BLE device")]
+    backend, pauses = quick_backend()
+    raw = backend.connect("A1", "callibri", Collector().handlers())
+    assert raw.serial_number() == "CA-1"
+    assert gated.calls == ["A1", "A1"]
+    assert pauses == [1.0]
+
+
+def test_create_error_becomes_a_clear_text_and_the_reason_is_logged(
+    gated: type[Gated], caplog: pytest.LogCaptureFixture
+) -> None:
+    error = "Code 108. Message:Cannot create BLE device"
+    gated.errors["A1"] = [RuntimeError(error)] * 3
+    backend, pauses = quick_backend()
+    with pytest.raises(DeviceError) as caught:
+        backend.connect("A1", "callibri", Collector().handlers())
+    assert str(caught.value) == CONNECT_FAILED
+    assert pauses == [1.0, 2.0]
+    assert "Red" in caplog.text and "A1" in caplog.text and error in caplog.text
+
+
+def test_missing_adapter_is_not_retried(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Bluetooth adapter not found")]
+    backend, pauses = quick_backend()
+    with pytest.raises(BluetoothUnavailableError):
+        backend.connect("A1", "callibri", Collector().handlers())
+    assert pauses == []
+
+
+def test_working_mode_retries_too(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Code 108")]
+    backend, _ = quick_backend()
+    raw = backend.open_sensor("", "callibri", Collector().handlers(), address="A1")
+    assert raw.serial_number() == "CA-1"
+
+
+def test_broken_unnamed_device_does_not_stop_probing_the_others(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Code 108")] * 3
+    backend, _ = quick_backend()
+    raw = backend.open_sensor("CA-2", "callibri", Collector().handlers(), address="OLD")
+    assert raw.serial_number() == "CA-2"

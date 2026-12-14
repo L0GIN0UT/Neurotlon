@@ -463,7 +463,6 @@ def test_hanging_connect_times_out_and_the_late_sensor_is_released() -> None:
     rig.pull()
     link = rig.last("link")
     assert link["state"] == "failed" and "не завершилось" in link["error"]
-    assert rig.scanner.events[-1] == "start"  # поиск вернулся, хотя SDK ещё висит
     gate.set()
     deadline = time.monotonic() + 5
     while CA1 not in rig.scanner.raws and time.monotonic() < deadline:
@@ -631,3 +630,41 @@ def test_a_broken_part_of_the_search_is_reported_and_the_rest_goes_on() -> None:
     assert {"type": "error", "message": "Bluetooth-адаптер не найден или выключен"} in sent
     assert rig.service.scanning
     rig.service.close()
+
+
+def test_hung_callibri_reports_stuck_and_leaves_the_sdk_alone() -> None:
+    rig = connected_rig(callibri(CA1), callibri(CA2), connect_timeout_s=0.05)
+    gate = rig.scanner.connect_gate = threading.Event()
+    rig.service.connect(CA1, "callibri")
+    rig.pull()
+    assert rig.last("stuck") == {"type": "stuck", "id": CA1}
+    assert rig.last("link")["state"] == "failed"
+    calls = list(rig.scanner.events)
+    rig.service.connect(CA2, "callibri")  # процесс перезапустят: SDK больше не трогаем
+    rig.service.set_scan(True)
+    rig.step(2)
+    assert rig.scanner.events == calls and calls[-1] == f"connect:{CA1}"
+    gate.set()
+
+
+def test_hung_lsl_stream_does_not_ask_for_a_restart() -> None:
+    rig = connected_rig(headband(), connect_timeout_s=0.05)
+    gate = rig.scanner.connect_gate = threading.Event()
+    rig.service.connect(BB, "lsl")
+    rig.pull()
+    assert not rig.of("stuck") and rig.scanner.events[-1] == "start"
+    gate.set()
+
+
+def test_connect_is_logged_with_duration(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    rig = connected_rig(callibri(CA1))
+    connect(rig, CA1)
+    assert f"подключаем Callibri_Red {CA1}" in caplog.text
+    assert f"подключён Callibri_Red {CA1} за" in caplog.text
+
+
+def test_failed_connect_is_logged_with_the_reason(caplog: pytest.LogCaptureFixture) -> None:
+    rig = connected_rig(callibri(CA1, error="Code 108"))
+    rig.service.connect(CA1, "callibri")
+    assert f"не подключён Callibri_Red {CA1}" in caplog.text and "Code 108" in caplog.text

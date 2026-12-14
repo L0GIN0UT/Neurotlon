@@ -29,6 +29,7 @@ from ..processing.link import EegLink, EmgLink, LinkConfig
 from ..processing.montage import pick
 from ..source import Clock
 from .base import (
+    ConnectHungError,
     DeviceError,
     DeviceInfo,
     DeviceKind,
@@ -285,6 +286,7 @@ class DiscoveryService:
         self._outbox: list[Message] = []
         self._scanning = False  # поиск включён лаунчером (может быть на паузе)
         self._paused = 0  # сколько подключений идут сейчас
+        self._stuck = False  # SDK не вернулся из подключения: ждём перезапуска процесса
         self._last_poll: float | None = None
         self._sent = _Sent()
         # Время «старения» стоит, пока поиск выключен или на паузе: список замирает, а не
@@ -299,7 +301,7 @@ class DiscoveryService:
 
     def set_scan(self, on: bool) -> None:
         with self._lock:
-            if self._scanning == on:
+            if self._scanning == on or (on and self._stuck):
                 return
             self._scanning = on
             paused = self._paused > 0
@@ -343,8 +345,8 @@ class DiscoveryService:
     def connect(self, device_id: str, kind: DeviceKind) -> None:
         """Подключиться и держать соединение (блокирует до 20 с). Результат — сообщения `link`."""
         with self._lock:
-            if device_id in self._links:
-                return  # уже подключаемся или подключены
+            if self._stuck or device_id in self._links:
+                return  # уже подключаемся или подключены; зависший процесс перезапустят
             seen = self._seen.get(device_id)
             problem = NOT_SEEN if seen is None else WRONG_KIND if seen.info.kind != kind else None
             if problem is not None:
@@ -357,15 +359,27 @@ class DiscoveryService:
             first = self._link_message(link, self._clock(), force=True)
             assert first is not None
             self._outbox.append(first)
+            name = seen.info.name if seen is not None else kind
+        log.info("подключаем %s %s", name, device_id)
+        started = self._clock()
         try:
             self._pause_scanning()
             self._open(link)
+            if not link.cancelled:
+                took = self._clock() - started
+                log.info("подключён %s %s за %.1f с", name, device_id, took)
         except Exception as exc:
+            cause = exc.__cause__ or exc
+            log.warning(
+                "не подключён %s %s за %.1f с: %s", name, device_id, self._clock() - started, cause
+            )
             self._drop_link(link)
             link.close()
             if not link.cancelled:
                 with self._lock:
                     self._outbox.append(link.fail(_reason(exc)))
+                    if kind == "callibri" and isinstance(exc, ConnectHungError):
+                        self._give_up(device_id)
         finally:
             with self._lock:
                 self._paused -= 1
@@ -375,6 +389,16 @@ class DiscoveryService:
                 self._resume_scanning()
         if link.cancelled:
             link.close()
+
+    def _give_up(self, device_id: str) -> None:
+        """SDK завис на `device_id`: его больше не трогаем, лаунчер перезапустит процесс.
+
+        Позволяет ли NeuroSDK второе подключение после зависания, без железа не проверить:
+        перезапуск надёжен в обоих случаях. Вызывать под `_lock`.
+        """
+        self._stuck = True
+        self._scanning = False
+        self._outbox.append({"type": "stuck", "id": device_id})
 
     def release(self, device_id: str) -> None:
         with self._lock:
@@ -517,11 +541,9 @@ class DiscoveryService:
                 with guard:
                     if not outcome:
                         link.abandoned = True
-                        raise DeviceError(
-                            TIMEOUT_TEXT.format(seconds=self._connect_timeout_s)
-                            if expired
-                            else CANCELLED_TEXT
-                        )
+                        if not expired:
+                            raise DeviceError(CANCELLED_TEXT)
+                        raise ConnectHungError(TIMEOUT_TEXT.format(seconds=self._connect_timeout_s))
                 break
         result = outcome[0]
         if isinstance(result, BaseException):

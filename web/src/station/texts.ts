@@ -127,7 +127,7 @@ export const SETUP = {
   ],
   sensorsAssigned: 'Назначены',
   sensorsFoundTitle: 'Найденные устройства',
-  sensorsRoleEmpty: 'Не выбран: нажмите «Подключить» у датчика ниже',
+  sensorsRoleEmpty: 'Не выбран: нажмите «Подключить» у найденного датчика',
   sensorsDisconnect: 'Отключить',
   sensorsConnect: 'Подключить',
   sensorsReplace: 'Заменить',

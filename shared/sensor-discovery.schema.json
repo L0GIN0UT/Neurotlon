@@ -94,12 +94,22 @@
         "message": { "type": "string", "minLength": 1, "maxLength": 300 }
       }
     },
+    "Stuck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "const": "stuck" },
+        "id": { "$ref": "#/$defs/DeviceId" }
+      }
+    },
     "BridgeMessage": {
       "oneOf": [
         { "$ref": "#/$defs/Hello" },
         { "$ref": "#/$defs/Devices" },
         { "$ref": "#/$defs/Link" },
-        { "$ref": "#/$defs/Error" }
+        { "$ref": "#/$defs/Error" },
+        { "$ref": "#/$defs/Stuck" }
       ]
     },
     "ScanCommand": {

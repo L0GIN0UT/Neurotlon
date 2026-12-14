@@ -90,6 +90,8 @@ export interface SensorEntry {
 export interface SensorsView {
   phase: 'idle' | 'scanning' | 'stopped' | 'error'
   error: string | null
+  /** Что ядро сделало само, например перезапустило зависший поиск. */
+  note?: string
   devices: SensorEntry[]
 }
 
