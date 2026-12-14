@@ -32,6 +32,10 @@ class DeviceNotFoundError(DeviceError):
     """Датчик с нужным серийным номером не найден поиском."""
 
 
+class ConnectHungError(DeviceError):
+    """SDK не вернулся из подключения: вызов брошен, поток с ним ещё жив."""
+
+
 @dataclass(frozen=True)
 class DeviceInfo:
     kind: DeviceKind
