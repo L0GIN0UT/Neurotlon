@@ -90,7 +90,7 @@ describe('calibration screen', () => {
     expect(document.querySelectorAll('.segment')).toHaveLength(4)
     expect(screen.getByText('НАПРЯГИТЕ').closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite')
     expect(screen.getByText('Ожидает')).toBeTruthy()
-    expect(screen.getByText('Датчик ЭМГ: подключён, 61 %')).toBeTruthy()
+    expect(screen.getByText('Датчик ЭМГ: заряд 61 %')).toBeTruthy()
     expect(screen.queryByText(/Метод ЭЭГ/)).toBeNull()
   })
 
@@ -115,8 +115,8 @@ describe('calibration screen', () => {
         ready: true,
       }),
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭМГ' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭЭГ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить ЭМГ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить ЭЭГ' }))
     expect(sent(fetchMock)).toEqual([
       { action: 'calibration_retry', value: 'muscle' },
       { action: 'calibration_retry', value: 'brain' },
@@ -145,10 +145,10 @@ describe('calibration screen', () => {
     expect(panel.textContent).toContain('Датчик ЭЭГ')
     expect(panel.textContent).toContain('Датчик ЭМГ игрока 1 (слева)')
     expect(panel.textContent).toContain('подключаем')
-    expect(panel.textContent).toContain('подключён')
+    expect(panel.textContent).toContain('заряд 61 %')
     expect(panel.textContent).toContain('не найден')
     expect(screen.queryByText('НАПРЯГИТЕ')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Перекалибровать/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Повторить(:| Э)/ })).toBeNull()
     expect(screen.queryByTestId('big-digit')).toBeNull()
   })
 
@@ -224,8 +224,8 @@ describe('calibration screen', () => {
     const primary = screen.getByRole('button', { name: 'Дальше к игре' })
     expect(document.activeElement).toBe(primary)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭМГ' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭЭГ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить ЭМГ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить ЭЭГ' }))
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
     fireEvent.click(primary)
     expect(sent(fetchMock)).toEqual([
@@ -307,7 +307,7 @@ describe('calibration screen', () => {
 
   it('says the bridge does not answer and offers retry and back', async () => {
     await show(calibrating({ link: 'lost', steps: [step({ status: 'running' })] }))
-    expect(screen.getAllByText('Мост датчиков не отвечает').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Нет связи с датчиками').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
     fireEvent.click(screen.getByRole('button', { name: 'Назад' }))
     expect(sent(fetchMock)).toEqual([{ action: 'calibration_restart' }, { action: 'back' }])
@@ -315,7 +315,7 @@ describe('calibration screen', () => {
 
   it('shows a spinner while the bridge has not sent the steps yet', async () => {
     await show(calibrating({ link: 'connecting', steps: [], current: null, sensors: [] }))
-    expect(screen.getByText('Подключаем мост датчиков…')).toBeTruthy()
+    expect(screen.getByText('Ищем датчики…')).toBeTruthy()
   })
 
   it('shows the connecting screen with the sensors when the steps are not there yet', async () => {
@@ -397,7 +397,7 @@ describe('calibration screen', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Повторить: игрок 1' }))
     fireEvent.click(screen.getByRole('button', { name: 'Повторить: игрок 2' }))
-    expect(screen.queryByRole('button', { name: 'Перекалибровать ЭЭГ' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Повторить ЭЭГ' })).toBeNull()
     expect(sent(fetchMock)).toEqual([
       { action: 'calibration_retry', value: 'emg_left' },
       { action: 'calibration_retry', value: 'emg_right' },
@@ -423,7 +423,7 @@ describe('calibration screen', () => {
 
   it('does not turn Enter on a secondary button into "continue"', async () => {
     await show(calibrating({ steps: [step({ status: 'done' }), eegStep({ status: 'done' })], ready: true }))
-    const secondary = screen.getByRole('button', { name: 'Перекалибровать ЭМГ' })
+    const secondary = screen.getByRole('button', { name: 'Повторить ЭМГ' })
     secondary.focus()
     fireEvent.keyDown(secondary, { key: 'Enter' })
     expect(sent(fetchMock)).toEqual([])

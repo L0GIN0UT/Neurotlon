@@ -149,7 +149,7 @@ describe('steps', () => {
   })
 
   it('writes the sensor chip with its state and battery', () => {
-    expect(sensorText({ signal: 'emg', state: 'connected', battery: 61.4 })).toBe('Датчик ЭМГ: подключён, 61 %')
+    expect(sensorText({ signal: 'emg', state: 'connected', battery: 61.4 })).toBe('Датчик ЭМГ: заряд 61 %')
     expect(sensorText({ signal: 'eeg', state: 'disconnected', battery: null })).toBe('Датчик ЭЭГ: отключён')
   })
 })

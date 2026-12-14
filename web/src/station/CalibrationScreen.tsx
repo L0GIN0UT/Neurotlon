@@ -23,7 +23,6 @@ import {
   segmentFills,
   sensorBrief,
   sensorName,
-  sensorStateText,
   sensorText,
   sensorTone,
   statusText,
@@ -39,17 +38,24 @@ import type { CalibratingState } from './calibration.ts'
 import { EyesPanel, IntroPanel } from './EegPanels.tsx'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
+import type { IconName } from './Icon.tsx'
 import { NeuroPlayStatus } from './NeuroPlayStatus.tsx'
 import { playerName } from './model.ts'
 import { signalWarning, streamTitle } from './sensorModel.ts'
 import { SignalChart } from './SignalChart.tsx'
 import * as t from './texts.ts'
-import type { CalibrationStepView, CandidateView, Command, NeuroPlayView } from './types.ts'
+import type { CalibrationStepView, CandidateView, Command, NeuroPlayView, SensorView } from './types.ts'
 import { useSignalStream } from './useSignalStream.ts'
 
 type Send = (command: Command) => void
 
 const RING = 2 * Math.PI * 9
+
+/** Значок плашки датчика: состояние читается не только по цвету. */
+function sensorIcon(sensor: SensorView): IconName | 'dot' {
+  const tone = sensorTone(sensor)
+  return tone === 'good' ? 'check' : tone === 'bad' ? 'warning' : 'dot'
+}
 
 /** Кольцо прогресса шага: идёт, готово (галочка) или сбой (крест). */
 function StepRing({ step }: { step: CalibrationStepView }) {
@@ -203,7 +209,7 @@ function PlayerLane({
         ) : (
           sensor && (
             // игрок и сторона уже названы выше: на плашке только состояние и заряд
-            <Chip tone={sensorTone(sensor)} icon="dot">
+            <Chip tone={sensorTone(sensor)} icon={sensorIcon(sensor)}>
               {sensorBrief(sensor)}
             </Chip>
           )
@@ -258,16 +264,17 @@ function ConnectingPanel({
       {/* место кольца занято и при ошибке: верх экрана не прыгает */}
       <div className={`spinner${state.connect_error ? ' spinner-off' : ''}`} aria-hidden />
       <h2 className="calib-big-title" aria-live="polite">
-        {t.CALIB.connectingTitle}
+        {state.connect_error ? t.CALIB.connectFailedTitle : t.CALIB.connectingTitle}
       </h2>
-      <p className="lead">{t.CALIB.connectingLead}</p>
+      {/* при ошибке строка не видна, но место держит: список датчиков не прыгает */}
+      <p className={`lead${state.connect_error ? ' lead-off' : ''}`}>{t.CALIB.connectingLead}</p>
       {state.sensors.length > 0 && (
         <ul className="connect-list">
           {state.sensors.map((sensor) => (
             <li key={sensor.signal} className="connect-row card">
               <strong>{sensorName(sensor)}</strong>
-              <Chip tone={sensorTone(sensor)} icon="dot">
-                {sensorStateText(sensor)}
+              <Chip tone={sensorTone(sensor)} icon={sensorIcon(sensor)}>
+                {sensorBrief(sensor)}
               </Chip>
             </li>
           ))}
@@ -485,7 +492,9 @@ function Strikes({
   names,
   strikes,
   reach,
+  discipline,
 }: {
+  discipline: string
   tracks: readonly string[]
   names: Record<string, string>
   strikes: Record<string, number>
@@ -494,7 +503,9 @@ function Strikes({
 }) {
   return (
     <ul className="strikes" aria-label={t.CALIB.strikeTitle} aria-live="polite">
-      <li className="strikes-title">{t.CALIB.strikeTitleReach(forceText(reach))}</li>
+      <li className="strikes-title">
+        {(discipline === 'football' ? t.CALIB.footballStrikeTitle : t.CALIB.strikeTitleReach)(forceText(reach))}
+      </li>
       {tracks.map((signal) => {
         const force = strikes[signal]
         const reaches = force !== undefined && force >= reach
@@ -505,7 +516,7 @@ function Strikes({
             className={`strike card${force === undefined ? '' : reaches ? ' strike-good' : ' strike-short'}`}
           >
             <span>{trackLabel(signal, names)}</span>
-            <b>{force === undefined ? t.CALIB.strikeNone : `${forceText(force)}: ${strikeText(force, reach)}`}</b>
+            <b>{force === undefined ? t.CALIB.strikeNone : `${forceText(force)}: ${strikeText(force, reach, discipline)}`}</b>
           </li>
         )
       })}
@@ -545,7 +556,13 @@ function CheckPanel({
         <SignalChart store={store} tracks={tracks} names={names} label={t.CALIB.checkTitle} />
       </div>
       {thrown.length > 0 && (
-        <Strikes tracks={thrown} names={names} strikes={strikes} reach={state.reach_force ?? DEFAULT_REACH_FORCE} />
+        <Strikes
+          tracks={thrown}
+          names={names}
+          strikes={strikes}
+          reach={state.reach_force ?? DEFAULT_REACH_FORCE}
+          discipline={discipline}
+        />
       )}
       <ul className="check-tips">
         {checkTips(discipline, state).map((tip) => (
@@ -585,7 +602,7 @@ function TopChips({ state }: { state: CalibratingState }) {
   return (
     <div className="calib-chips">
       {state.sensors.map((sensor) => (
-        <Chip key={sensor.signal} tone={sensorTone(sensor)} icon="dot">
+        <Chip key={sensor.signal} tone={sensorTone(sensor)} icon={sensorIcon(sensor)}>
           {sensorText(sensor)}
         </Chip>
       ))}

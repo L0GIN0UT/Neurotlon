@@ -52,6 +52,7 @@ from .disciplines import (
     with_circle,
 )
 from .game import (
+    DETAIL_START_FAILED,
     Aborted,
     Crashed,
     Finished,
@@ -231,6 +232,16 @@ def _error_name(exc: Exception) -> str:
 
 def _now() -> datetime:
     return datetime.now().astimezone()
+
+
+def _crash_text(crash: Crashed) -> str:
+    """Что увидит участник; подробности сбоя идут только в журнал."""
+    log.warning("game failed: %s", crash.detail)
+    if crash.detail.startswith(DETAIL_START_FAILED):
+        return texts.LAUNCH_FAILED
+    if crash.detail == texts.RESTARTED:
+        return texts.RESTARTED
+    return texts.GAME_CRASHED
 
 
 class StationMachine:
@@ -424,7 +435,7 @@ class StationMachine:
         if isinstance(outcome, Finished):
             self._finish(sid, outcome, self._clock())
         else:
-            reason = outcome.reason if isinstance(outcome, Aborted) else outcome.detail
+            reason = outcome.reason if isinstance(outcome, Aborted) else _crash_text(outcome)
             self.state = TechnicalProblem(sid, players, reason)
 
     def block(self, message: str) -> None:
@@ -746,8 +757,8 @@ class StationMachine:
                 self._finish(state.session_id, outcome, finished_at)
             case Aborted(reason=reason):
                 self.state = TechnicalProblem(state.session_id, state.players, reason)
-            case Crashed(detail=detail):
-                self.state = TechnicalProblem(state.session_id, state.players, detail)
+            case Crashed():
+                self.state = TechnicalProblem(state.session_id, state.players, _crash_text(outcome))
 
     def _finish(self, session_id: uuid.UUID, outcome: Finished, finished_at: datetime) -> None:
         entries = outcome.entries

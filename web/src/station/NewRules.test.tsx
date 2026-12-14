@@ -75,7 +75,7 @@ describe('football with two sensors', () => {
     await show(state({ steps: [left({ status: 'running', phase: 'tense', phase_left_s: 3 }), right()] }), 'football')
     expect(await screen.findByText('НАПРЯГИТЕ')).toBeTruthy()
     expect(screen.getAllByText('Датчик 1 (влево)').length).toBeGreaterThan(0)
-    expect(screen.getByText('Датчик 1 (влево): подключён, 90 %')).toBeTruthy()
+    expect(screen.getByText('Датчик 1 (влево): заряд 90 %')).toBeTruthy()
     expect(document.querySelector('.pong-lanes')).toBeNull()
     expect(document.body.textContent).not.toContain('Игрок')
   })
@@ -104,9 +104,9 @@ describe('football with two sensors', () => {
         ],
       }),
     )
-    expect(screen.getByTestId('strike-emg_left').textContent).toBe('Датчик 1 (влево)0,64: долетит')
-    expect(screen.getByTestId('strike-emg_right').textContent).toBe('Датчик 2 (вправо)0,31: не долетит')
-    fireEvent.click(screen.getByRole('button', { name: 'Датчик 2 заново' }))
+    expect(screen.getByTestId('strike-emg_left').textContent).toBe('Датчик 1 (влево)0,64: достаточно')
+    expect(screen.getByTestId('strike-emg_right').textContent).toBe('Датчик 2 (вправо)0,31: слабо')
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить: датчик 2' }))
     expect(sent()).toEqual([{ action: 'calibration_retry', value: 'emg_right' }])
     expect(screen.queryByRole('button', { name: /ЭЭГ/ })).toBeNull()
     expect(document.body.textContent).not.toMatch(/мозг/i)
@@ -114,7 +114,7 @@ describe('football with two sensors', () => {
 
   it('has one muscle button in the single sensor mode', async () => {
     await show(state({ steps: [step(done)], ready: true, current: null, sensors: [] }), 'football')
-    expect(await screen.findByRole('button', { name: 'Перекалибровать ЭМГ' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Повторить ЭМГ' })).toBeTruthy()
     expect(screen.getByTestId('strike-emg')).toBeTruthy()
   })
 })
@@ -302,9 +302,9 @@ describe('station settings on the setup screen', () => {
 
   it('sets the aim circle of darts and has no EEG task or dot speed', async () => {
     await show(darts(), '')
-    await screen.findByRole('combobox', { name: 'Круг держится после открытия глаз, с' })
+    await screen.findByRole('combobox', { name: 'Круг держится, с' })
     expect(screen.queryByRole('combobox', { name: 'Задача ЭЭГ' })).toBeNull()
-    choose('Круг держится после открытия глаз, с', '2')
+    choose('Круг держится, с', '2')
     choose('Круг расходится, с', '5')
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
     expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { circle_hold_s: 2, circle_expand_s: 5 } })
@@ -314,7 +314,7 @@ describe('station settings on the setup screen', () => {
   it('shows NeuroPlayPro and the missing stream on a darts stand with real sensors', async () => {
     const state = { ...darts(), neuroplay: { phase: 'manual', can_open: true } }
     await show(state, '')
-    expect((await screen.findByTestId('neuroplay')).textContent).toContain('Поток не найден')
+    expect((await screen.findByTestId('neuroplay')).textContent).toContain('включите LSL')
     expect(screen.getByRole('button', { name: 'Открыть NeuroPlayPro' })).toBeTruthy()
   })
 

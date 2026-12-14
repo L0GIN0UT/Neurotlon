@@ -33,8 +33,8 @@ describe('signalWarning', () => {
   })
 
   it('asks to check the electrodes for a flat signal and stays quiet otherwise', () => {
-    expect(signalWarning('flat', 0.5)).toMatch(/^Сигнал ЭМГ плоский: .*электроды/)
-    expect(signalWarning('rail', null)).toMatch(/^Сигнал ЭМГ упирается в предел: .*подождите 10 секунд$/)
+    expect(signalWarning('flat', 0.5)).toMatch(/^Нет сигнала с датчика\. .*замените электроды$/)
+    expect(signalWarning('rail', null)).toMatch(/^Плохой сигнал датчика\. .*замените электроды$/)
     expect(signalWarning('ok', 1)).toBeNull()
     expect(signalWarning(undefined, undefined)).toBeNull()
     expect(signalWarning('something new', 0.1)).toBeNull()
@@ -79,7 +79,7 @@ describe('calibration screen', () => {
       emg({ signal: 'emg_left', title: 'левый' }),
       emg({ signal: 'emg_right', title: 'правый', quality: 'flat', delivery: null }),
     ])
-    expect(screen.getByTestId('signal-warnings').textContent).toMatch(/^Датчик правый\. Сигнал ЭМГ плоский: /)
+    expect(screen.getByTestId('signal-warnings').textContent).toMatch(/^Датчик правый\. Нет сигнала с датчика\. /)
   })
 
   it('shows nothing while the signal is fine', () => {

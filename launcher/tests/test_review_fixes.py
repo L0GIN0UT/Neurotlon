@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from neurotlon_bridge.processing import emg as bridge_emg
-from neurotlon_launcher import calibration, game, web_bridge
+from neurotlon_launcher import calibration, game, texts, web_bridge
 from neurotlon_launcher.bridge_link import (
     BridgeLink,
     SocketBridgeLink,
@@ -234,7 +234,7 @@ def test_launch_failure_leads_to_a_problem_screen_not_a_stuck_station() -> None:
     rig.link.go_live({"eeg": "emulated", "emg": "emulated"})
     rig.machine.tick()
     state = rig.machine.state
-    assert isinstance(state, TechnicalProblem) and "игру" in state.reason
+    assert isinstance(state, TechnicalProblem) and state.reason == texts.LAUNCH_FAILED
     rig.machine.back()
     assert isinstance(rig.machine.state, Checking)
 

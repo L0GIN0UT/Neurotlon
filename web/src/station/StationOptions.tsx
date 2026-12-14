@@ -55,7 +55,6 @@ export function ReachOption({ state, fields, setFields }: OptionProps) {
         options={percents.map((p) => ({ value: String(p), label: `${p} %` }))}
         onChange={(value) => setFields((f) => ({ ...f, reach_force: Number(value) / 100 }))}
       />
-      <span className="setup-hint">{t.SETUP.reachForceHint}</span>
     </div>
   )
 }
@@ -66,14 +65,12 @@ const EXPAND_SECONDS = [1, 2, 3, 4, 5, 7, 10]
 function SecondsOption({
   id,
   label,
-  hint,
   value,
   list,
   onChange,
 }: {
   id: string
   label: string
-  hint: string
   value: number
   list: readonly number[]
   onChange: (value: number) => void
@@ -91,7 +88,6 @@ function SecondsOption({
         options={values.map((v) => ({ value: String(v), label: String(v).replace('.', ',') }))}
         onChange={(next) => onChange(Number(next))}
       />
-      <span className="setup-hint">{hint}</span>
     </div>
   )
 }
@@ -103,7 +99,6 @@ function CircleOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
       <SecondsOption
         id="circle-hold"
         label={t.SETUP.circleHold}
-        hint={t.SETUP.circleHoldHint}
         value={fields.circle_hold_s ?? 1}
         list={HOLD_SECONDS}
         onChange={(circle_hold_s) => setFields((f) => ({ ...f, circle_hold_s }))}
@@ -111,7 +106,6 @@ function CircleOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
       <SecondsOption
         id="circle-expand"
         label={t.SETUP.circleExpand}
-        hint={t.SETUP.circleExpandHint}
         value={fields.circle_expand_s ?? 3}
         list={EXPAND_SECONDS}
         onChange={(circle_expand_s) => setFields((f) => ({ ...f, circle_expand_s }))}
@@ -137,7 +131,6 @@ export function StationOptions({ state, fields, setFields }: OptionProps) {
         />
         <span>{t.SETUP.singleSensor}</span>
       </label>
-      <span className="setup-hint">{t.SETUP.singleSensorHint}</span>
       {state.roles_hint && !fields.single_sensor && (
         <Notice tone="warn" testId="roles-hint">
           {state.roles_hint}

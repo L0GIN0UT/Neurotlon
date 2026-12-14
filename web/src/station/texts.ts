@@ -88,18 +88,16 @@ export const SETUP = {
   server: 'Адрес сервера',
   serverHint: 'https://192.168.1.10',
   token: 'Токен станции',
-  tokenHint:
-    'Его выдаёт админка при создании станции. По токену сервер узнаёт дисциплину стенда и принимает результаты именно от него.',
-  tokenSaved: 'Сохранён. Оставьте пустым, чтобы не менять',
+  tokenHint: 'Выдаёт админка',
+  tokenSaved: 'Сохранён: пусто — без изменений',
   show: 'Показать',
   hide: 'Скрыть',
   game: 'Игра (файл .exe)',
   gameHint: 'C:/Neurotlon/games/Darts/Darts.exe',
   gameAuto: 'Подбирается по станции',
-  gameAutoHint: 'Игры входят в установщик: нужная выбирается по токену станции. Файл можно указать вручную.',
   gameWillRun: 'Будет запущена игра',
   cert: 'Сертификат зала',
-  certHint: 'Необязательно. Корневой сертификат, если сервер с самоподписанным',
+  certHint: 'Необязательно',
   browse: 'Выбрать…',
   sensors: 'Датчики',
   sensorsHardware: 'Настоящие датчики',
@@ -156,18 +154,13 @@ export const SETUP = {
     signal: 'Сигнал есть',
   },
   neuroplayPath: 'Файл NeuroPlayPro.exe',
-  circleHold: 'Круг держится после открытия глаз, с',
-  circleHoldHint: 'Дартс: столько круг прицела остаётся узким, когда участник открыл глаза.',
+  circleHold: 'Круг держится, с',
   circleExpand: 'Круг расходится, с',
-  circleExpandHint: 'Дартс: за это время круг прицела возвращается к исходному размеру.',
   recordSignals: 'Записывать сигналы (для отладки)',
   recordSignalsWarning: 'Файлы содержат биосигналы участников: после отладки удалите',
   recordSignalsFolder: 'Папка записей',
   reachForce: 'Порог долёта',
-  reachForceHint:
-    'С этой силы рывка (от личного максимума) дротик долетает, а мяч докатывается. Порог срабатывания рывка не меняется.',
   singleSensor: 'Один датчик (запасной режим)',
-  singleSensorHint: 'Вместо датчиков «влево» и «вправо» один: расслабление и напряжение.',
   footballRoles: {
     emg_left: 'Датчик 1 (влево)',
     emg_right: 'Датчик 2 (вправо)',
@@ -205,8 +198,8 @@ export const SIGNAL_WARNING = {
     percent === null ? `Плохая связь с датчиком ${title}` : `Плохая связь с датчиком ${title}: доходит ${percent} %`,
   recovering: (title: string): string => `Восстанавливаем связь с датчиком ${title}…`,
   gaveUp: 'Связь с датчиком не восстановилась: выключите и включите датчик',
-  flat: 'Сигнал ЭМГ плоский: датчик не передаёт сигнал. Проверьте, что электроды подключены к датчику и прилегают к коже',
-  rail: 'Сигнал ЭМГ упирается в предел: электрод отходит или пересох. Прижмите датчик плотнее или замените электроды и подождите 10 секунд',
+  flat: 'Нет сигнала с датчика. Прижмите электроды к коже. Не помогло: замените электроды',
+  rail: 'Плохой сигнал датчика. Прижмите электроды к коже. Не помогло: замените электроды',
 }
 
 /** Посадка электродов повязки: схема головы и подсказки волонтёру. */
@@ -234,7 +227,7 @@ export const CONTACT = {
 export const CALIB = {
   title: 'Калибровка датчиков',
   steps: 'Шаги калибровки',
-  link: { connecting: 'Подключаем мост датчиков…', lost: 'Мост датчиков не отвечает' },
+  link: { connecting: 'Ищем датчики…', lost: 'Нет связи с датчиками' },
   linkLostHint: 'Проверьте, что датчики включены, и повторите. Если не помогает, позовите волонтёра.',
   getReady: 'Приготовьтесь',
   tense: 'НАПРЯГИТЕ',
@@ -243,11 +236,11 @@ export const CALIB = {
   relaxHint: 'Расслабьте мышцу с датчиком',
   readyHint: 'Ждём сигнал от датчика',
   eeg: {
-    introTitle: 'Объясните участнику',
+    introTitle: 'Перед началом',
     intro: [
-      'Участник сидит спокойно, лицо расслаблено.',
-      'Вы четыре раза по 15 секунд говорите: «Откройте глаза» и «Закройте глаза». Звуков не будет.',
-      'С открытыми глазами участник смотрит на точку.',
+      'Калибровка идёт около минуты: четыре части по 15 секунд.',
+      'По очереди говорите участнику: «Откройте глаза», потом «Закройте глаза», и ещё раз так же.',
+      'Экран подскажет, когда что сказать.',
     ],
     begin: 'Начать',
     say: { open: 'Скажите: откройте глаза', closed: 'Скажите: закройте глаза' },
@@ -286,6 +279,7 @@ export const CALIB = {
   } as Record<string, string>,
   stepBoth: 'Калибровка ЭМГ',
   connectingTitle: 'Подключаем датчики…',
+  connectFailedTitle: 'Датчики не подключились',
   connectingLead: 'Калибровка начнётся, когда все датчики будут подключены.',
   titleHead: 'Калибровка',
   countdownCalibration: (what: string): string => `скоро начнётся калибровка ${what}`,
@@ -318,9 +312,13 @@ export const CALIB = {
   strikeNone: 'ждём рывок',
   strikeReaches: 'долетит',
   strikeShort: 'не долетит',
-  recalibrateEmg: 'Перекалибровать ЭМГ',
-  recalibrateEeg: 'Перекалибровать ЭЭГ',
-  recalibrateSensor: (n: number): string => `Датчик ${n} заново`,
+  footballStrikeTitle: (reach: string): string => `Сила последнего рывка, порог ${reach}`,
+  footballStrikeEnough: 'достаточно',
+  footballStrikeWeak: 'слабо',
+  battery: (percent: number): string => `заряд ${percent} %`,
+  recalibrateEmg: 'Повторить ЭМГ',
+  recalibrateEeg: 'Повторить ЭЭГ',
+  recalibrateSensor: (n: number): string => `Повторить: датчик ${n}`,
   recalibratePlayer: (n: number): string => `Повторить: игрок ${n}`,
   proceed: 'Дальше к игре',
   noSignal: 'Ждём сигнал…',
@@ -361,19 +359,21 @@ export const REASONS: Record<string, string> = {
 }
 export const REASON_UNKNOWN = 'нет данных'
 
+const NEUROPLAY_INSTRUCTION = 'Включите повязку. В NeuroPlayPro подключите её и включите LSL'
+
 /** Программа повязки на стенде дартса: что с ней и что сделать. */
 export const NEUROPLAY = {
   title: 'NeuroPlayPro',
   open: 'Открыть NeuroPlayPro',
   filtered: 'В NeuroPlayPro выключите фильтрацию данных в LSL',
-  noStream: 'Поток не найден: в NeuroPlayPro подключите повязку и включите передачу LSL',
+  instruction: NEUROPLAY_INSTRUCTION,
   phase: {
     not_installed:
       'NeuroPlayPro не установлена на этом компьютере. Запустите установщик стенда ещё раз или поставьте программу вручную.',
     starting: 'Запускаем NeuroPlayPro',
     stopped: 'NeuroPlayPro закрыта',
-    manual: 'Подключите повязку и включите передачу LSL в самой NeuroPlayPro',
-    searching: 'NeuroPlayPro ищет повязку: включите её',
+    manual: NEUROPLAY_INSTRUCTION,
+    searching: NEUROPLAY_INSTRUCTION,
     choose: 'Найдено несколько повязок: выберите нужную в NeuroPlayPro',
     connecting: 'Подключаем повязку',
     connected: 'Повязка подключена',

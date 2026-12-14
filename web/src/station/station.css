@@ -1218,16 +1218,43 @@ body:has(.station) {
   scrollbar-gutter: stable;
 }
 
-/* полоса заметная: тонкая сливалась с карточкой */
+/* тонкая серая полоса: видно, что колонка листается, и не спорит с кнопками */
 .station .setup-col {
-  scrollbar-width: auto;
-  scrollbar-color: var(--accent) var(--surface-hi);
+  scrollbar-width: thin;
+  scrollbar-color: #6f7894 transparent;
 }
 
 .setup-col-content {
   display: flex;
   flex-direction: column;
+  gap: 0.8rem;
+}
+
+/* круг прицела и порог долёта — одним рядом */
+.setup-options {
+  display: flex;
+  flex-wrap: wrap;
   gap: 1.2rem;
+}
+
+.setup-options > [data-testid='circle-hold'],
+.setup-options > [data-testid='circle-expand'],
+.setup-options > [data-testid='reach-force'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.setup-options > [data-testid='single-sensor'] {
+  flex: 1 1 100%;
+}
+
+.setup-col-content .setup-input input,
+.setup-col-content .select-button {
+  height: 3.8rem;
+}
+
+.setup-col-content .setup-preview {
+  width: 11rem;
 }
 
 /* ниже есть ещё: тень у края колонки */
@@ -1831,7 +1858,33 @@ body:has(.station) {
 
 /* состояния программы повязки и поиска разной длины: место занято заранее */
 .setup-sensors > .notice {
-  min-height: 11rem;
+  min-height: 9rem;
+}
+
+/* программа повязки: слева что с ней и что сделать, справа кнопка обычного размера */
+.neuroplay {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  font-size: 1.6rem;
+  line-height: 1.45;
+}
+
+.neuroplay-text {
+  flex: 1 1 24rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.neuroplay-open {
+  flex: none;
+  height: 4.4rem;
+  font-size: 1.6rem;
+  color: var(--text);
 }
 
 .setup-actions .play,
@@ -2307,7 +2360,12 @@ body:has(.station) {
 }
 
 .calib-connecting > .notice {
-  width: min(100% - 8rem, 56rem);
+  width: min(100% - 4rem, 66rem);
+  padding: 1.2rem 1.6rem;
+}
+
+.lead-off {
+  visibility: hidden;
 }
 
 .calib-connecting .connect-row {

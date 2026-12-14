@@ -47,8 +47,7 @@ afterEach(() => {
 describe('the explanation', () => {
   it('says what the volunteer will say, without jargon, and starts by the button or Enter', () => {
     render(view(intro))
-    expect(text()).toContain('«Откройте глаза» и «Закройте глаза»')
-    expect(text()).toContain('смотрит на точку')
+    expect(text()).toContain('«Откройте глаза», потом «Закройте глаза»')
     expect(text()).not.toMatch(/мозг|рук|альфа|круг|счит/i)
     fireEvent.click(screen.getByRole('button', { name: 'Начать' }))
     expect(send).toHaveBeenCalledWith({ action: 'calibration_begin' })
@@ -118,7 +117,7 @@ describe('after the blocks', () => {
     render(view(calibrating({ ready: true, current: null, steps: [step(done), eegStep(done)] })))
     expect(screen.getByTestId('open-eyes').textContent).toBe('Сначала скажите участнику: откройте глаза')
     expect(screen.getByText('Закройте глаза: линия ЭЭГ растёт. Откройте: падает')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭЭГ' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить ЭЭГ' }))
     expect(send).toHaveBeenCalledWith({ action: 'calibration_retry', value: 'eeg' })
   })
 })
@@ -134,7 +133,7 @@ describe('NeuroPlayPro while the sensors connect', () => {
     const stepAside = vi.fn(async () => {})
     window.stationShell = { pickFile: async () => null, stepAside }
     render(view(connecting, { phase: 'manual', can_open: true }))
-    expect(screen.getByTestId('neuroplay').textContent).toContain('включите передачу LSL')
+    expect(screen.getByTestId('neuroplay').textContent).toContain('подключите её и включите LSL')
     fireEvent.click(screen.getByRole('button', { name: 'Открыть NeuroPlayPro' }))
     expect(stepAside).toHaveBeenCalled()
     expect(send).toHaveBeenCalledWith({ action: 'neuroplay_open' })
@@ -143,7 +142,7 @@ describe('NeuroPlayPro while the sensors connect', () => {
   it('says it is starting and nothing more', () => {
     render(view(connecting, { phase: 'starting', can_open: true }))
     expect(screen.getByTestId('neuroplay').textContent).toContain('Запускаем NeuroPlayPro')
-    expect(screen.getByTestId('neuroplay').textContent).not.toContain('Поток не найден')
+    expect(screen.getByTestId('neuroplay').textContent).not.toContain('включите LSL')
   })
 
   it('has no button when the program is not installed', () => {

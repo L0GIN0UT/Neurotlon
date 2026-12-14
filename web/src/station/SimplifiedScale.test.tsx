@@ -127,8 +127,8 @@ describe('simplified EEG scale', () => {
     const cards = [...document.querySelectorAll('.calib-steps li')]
     expect(cards.at(-1)?.querySelector('.step-card-status')?.textContent).toBe('Пропущен')
     expect(document.body.textContent).not.toMatch(/упрощ/i) // экран может видеть участник
-    expect(screen.queryByRole('button', { name: 'Перекалибровать ЭЭГ' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Перекалибровать ЭМГ' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Повторить ЭЭГ' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Повторить ЭМГ' })).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/мозг/i)
     fireEvent.click(screen.getByRole('button', { name: 'Дальше к игре' }))
     expect(sent()).toEqual([{ action: 'calibration_continue' }])

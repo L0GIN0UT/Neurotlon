@@ -252,8 +252,11 @@ export function checkTips(discipline: string, state: CalibratingState): string[]
 }
 
 /** Долетит ли бросок или удар такой силы. */
-export const strikeText = (force: number, reach: number = DEFAULT_REACH_FORCE): string =>
-  force >= reach ? t.CALIB.strikeReaches : t.CALIB.strikeShort
+export function strikeText(force: number, reach: number = DEFAULT_REACH_FORCE, discipline = 'darts'): string {
+  const enough = force >= reach
+  if (discipline === 'football') return enough ? t.CALIB.footballStrikeEnough : t.CALIB.footballStrikeWeak
+  return enough ? t.CALIB.strikeReaches : t.CALIB.strikeShort
+}
 
 export const forceText = (force: number): string => force.toFixed(2).replace('.', ',')
 
@@ -284,11 +287,12 @@ export function sensorTone(sensor: SensorView): SensorTone {
   }
 }
 
-/** «подключён, 85 %» */
+/** «заряд 85 %» у подключённого (состояние видно по цвету и значку), иначе слово состояния. */
 export function sensorBrief(sensor: SensorView): string {
-  const battery =
-    sensor.battery !== null && Number.isFinite(sensor.battery) ? `, ${Math.round(sensor.battery)} %` : ''
-  return `${sensorStateText(sensor)}${battery}`
+  const connected = ['connected', 'ok', 'live'].includes(sensorKey(sensor)) && !sensor.gave_up
+  return connected && sensor.battery !== null && Number.isFinite(sensor.battery)
+    ? t.CALIB.battery(Math.round(sensor.battery))
+    : sensorStateText(sensor)
 }
 
 /** «Датчик мышцы: подключён, 85 %» */

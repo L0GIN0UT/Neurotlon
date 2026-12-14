@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { cameraConstraints, listCameras } from './camera.ts'
 import type { CameraInfo } from './camera.ts'
 import { Icon } from './Icon.tsx'
-import { BreakablePath, Notice } from './Notice.tsx'
+import { Notice } from './Notice.tsx'
 import { ScrollColumn } from './ScrollColumn.tsx'
 import { Select } from './Select.tsx'
 import { SensorsSection } from './SensorsSection.tsx'
@@ -220,37 +220,31 @@ export function SetupScreen({
               />
               <Field
                 label={t.SETUP.token}
-                hint={state.has_token ? t.SETUP.tokenSaved : t.SETUP.tokenHint}
                 value={fields.token}
-                placeholder={state.has_token ? '••••••••••••' : ''}
+                placeholder={state.has_token ? t.SETUP.tokenSaved : t.SETUP.tokenHint}
                 type={showToken ? 'text' : 'password'}
                 onChange={set('token')}
                 action={{ label: showToken ? t.SETUP.hide : t.SETUP.show, onClick: () => setShowToken((v) => !v) }}
               />
               <Field
                 label={t.SETUP.game}
-                hint={state.games_bundled ? t.SETUP.gameAutoHint : undefined}
                 value={fields.game_path}
                 placeholder={state.games_bundled ? t.SETUP.gameAuto : t.SETUP.gameHint}
                 onChange={set('game_path')}
                 action={pick('game', 'game_path')}
               />
-              {ready && state.game && (
-                <span className="setup-hint">
-                  {t.SETUP.gameWillRun}: <BreakablePath path={state.game} />
-                </span>
-              )}
               <Field
                 label={t.SETUP.cert}
-                hint={t.SETUP.certHint}
                 value={fields.ca_file}
-                placeholder=""
+                placeholder={t.SETUP.certHint}
                 onChange={set('ca_file')}
                 action={pick('cert', 'ca_file')}
               />
               <CameraPicker value={fields.camera} onChange={set('camera')} />
-              <StationOptions state={state} fields={fields} setFields={setFields} />
-              <ReachOption state={state} fields={fields} setFields={setFields} />
+              <div className="setup-options">
+                <StationOptions state={state} fields={fields} setFields={setFields} />
+                <ReachOption state={state} fields={fields} setFields={setFields} />
+              </div>
             </ScrollColumn>
             {state.sensors_available && (
               <ScrollColumn>
