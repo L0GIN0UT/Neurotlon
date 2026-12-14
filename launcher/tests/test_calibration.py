@@ -24,6 +24,7 @@ from neurotlon_launcher.calibration import (
     PlanStep,
     Reset,
     reason_text,
+    station_plan,
 )
 from neurotlon_launcher.testing import FakeLink, default_plan
 
@@ -301,6 +302,48 @@ def test_new_participant_and_restart_start_progress_from_zero() -> None:
     # новый участник: мост ещё помнит прежнюю калибровку, экран её не показывает
     fresh = CalibrationRun(default_plan("pong"))
     assert fresh.view(link.view()).steps[0].progress == 0.0
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure"])
+@pytest.mark.parametrize(
+    ("discipline", "step_id"),
+    [("darts", "emg"), ("darts", "eeg"), ("football", "emg_left"), ("football", "emg_right")],
+)
+def test_repeating_any_step_starts_its_progress_from_zero(
+    discipline: str, step_id: str, outcome: str
+) -> None:
+    signals = ("eeg", "emg") if discipline == "darts" else ("emg_left", "emg_right")
+    kind = "blocks" if step_id == "eeg" else "cycle"
+    link = live(dict.fromkeys(signals, "connected"))
+    run = CalibrationRun(station_plan(discipline, signals), fresh=False)
+    now = 0.0
+    for step in run.plan:  # до нужного шага включительно всё проходит успешно
+        drive(run, link, now)
+        run.begin(link.view(), now)
+        drive(run, link, now + CD)
+        now += 30.0
+        if step.id == step_id:
+            break
+        link.finish(step.signals[0], step.kind)
+        drive(run, link, now)
+    link.running(step_id, kind, 0.7)
+    drive(run, link, now)
+    if outcome == "success":
+        link.finish(step_id, kind)
+    else:
+        link.fail(step_id, kind, "нет данных в покое")
+    drive(run, link, now + 1.0)
+
+    def shown() -> float:
+        return next(s for s in run.view(link.view()).steps if s.id == step_id).progress
+
+    run.retry(step_id, link.view(), now + 2.0)
+    drive(run, link, now + 2.0)
+    assert shown() == 0.0
+    drive(run, link, now + 2.0 + CD)
+    assert shown() == 0.0  # шаг ушёл в мост, прежний прогресс забыт
+    link.running(step_id, kind, 0.05)
+    assert shown() == pytest.approx(0.05)
 
 
 def test_failed_step_waits_for_a_retry_and_blocks_the_next() -> None:
