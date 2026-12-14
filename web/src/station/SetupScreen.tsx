@@ -210,7 +210,7 @@ export function SetupScreen({
 
         <div className="setup-columns">
           <fieldset className="setup-fields" disabled={saved}>
-            <ScrollColumn>
+            <ScrollColumn className="setup-col-left">
               <Field
                 label={t.SETUP.server}
                 value={fields.server_url}

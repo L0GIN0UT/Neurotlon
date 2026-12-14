@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 /** Колонка со своей прокруткой. Пока ниже есть ещё содержимое, у нижнего края лежит тень. */
-export function ScrollColumn({ children }: { children: ReactNode }) {
+export function ScrollColumn({ children, className = '' }: { children: ReactNode; className?: string }) {
   const column = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState(false)
@@ -21,7 +21,7 @@ export function ScrollColumn({ children }: { children: ReactNode }) {
   }, [update])
 
   return (
-    <div className="setup-col-wrap" data-more={more || undefined}>
+    <div className={`setup-col-wrap ${className}`} data-more={more || undefined}>
       <div className="setup-col" ref={column} onScroll={update}>
         <div className="setup-col-content" ref={content}>
           {children}

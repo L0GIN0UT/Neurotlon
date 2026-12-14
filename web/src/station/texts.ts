@@ -89,7 +89,7 @@ export const SETUP = {
   serverHint: 'https://192.168.1.10',
   token: 'Токен станции',
   tokenHint: 'Выдаёт админка',
-  tokenSaved: 'Сохранён: пусто — без изменений',
+  tokenSaved: 'Уже сохранён',
   show: 'Показать',
   hide: 'Скрыть',
   game: 'Игра (файл .exe)',
