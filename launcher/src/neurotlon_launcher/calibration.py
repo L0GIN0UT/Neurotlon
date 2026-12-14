@@ -315,6 +315,7 @@ class CalibrationRun:
         self._countdown: dict[str, float] = {}  # шаг -> начало отсчёта «Приготовьтесь»
         self._redo: set[Key] = set()  # части на повтор: прежняя калибровка шага не в счёт
         self._armed: set[str] = set()  # шаги `blocks`, которые волонтёр велел начать
+        self._cohort: dict[str, tuple[str, ...]] = {}  # шаг -> сигналы его последнего запуска
         self._now = 0.0  # время последнего `update`: по нему вид считает отсчёт
 
     @property
@@ -536,6 +537,7 @@ class CalibrationRun:
         self._armed.discard(step.id)
         if signals:
             self._countdown.pop(step.id, None)
+        self._cohort[step.id] = signals
         for signal in signals:
             key = (step.id, signal)
             self._failed.pop(key, None)
@@ -728,6 +730,17 @@ class CalibrationRun:
         left = COUNTDOWN_S - (self._now - began)
         return None if left <= 0 else min(COUNTDOWN_S, max(1, math.ceil(left)))
 
+    def _progress(self, step: PlanStep, status: StepStatus, parts: tuple[PartView, ...]) -> float:
+        """Ход шага на экране: среднее по сигналам последнего запуска. Готовое раньше не в
+        счёт, иначе повтор одного игрока понга начинался бы с середины полосы."""
+        if status == "done":
+            return 1.0
+        if status == "pending":
+            return 0.0
+        cohort = self._cohort.get(step.id, step.signals)
+        counted = [p.progress for p in parts if p.signal in cohort]
+        return sum(counted) / len(counted)
+
     def _step_view(self, step: PlanStep, link: LinkView, scales: _Scales) -> StepView:
         parts = tuple(self._part(step, s, link, scales) for s in step.signals)
         statuses = {p.status for p in parts}
@@ -749,7 +762,7 @@ class CalibrationRun:
             and (found := _progress_of(link, p.signal, step.kind)) is not None
         ]
         lead: StepProgress | None = running[0] if running else None
-        progress = sum(p.progress for p in parts) / len(parts)
+        progress = self._progress(step, status, parts)
         phase_left = lead.phase_left_s if lead else None
         countdown_s = self._countdown_s(step) if status == "pending" else None
         stage: str = status if status != "pending" else "waiting"

@@ -248,6 +248,61 @@ def test_pong_retry_of_one_player_keeps_the_other_and_counts_down_first() -> Non
     assert run.view(link.view()).steps[0].parts[1].status == "running"
 
 
+def repeat_progress(run: CalibrationRun, link: FakeLink, key: str, now: float) -> float:
+    """Повтор, отсчёт и первый ответ моста: прогресс шага на экране."""
+    run.retry(key, link.view(), now)
+    drive(run, link, now)
+    assert run.view(link.view()).steps[0].progress == 0.0  # отсчёт перед повтором
+    drive(run, link, now + CD)
+    assert run.view(link.view()).steps[0].progress == 0.0  # шаг ушёл, мост ещё молчит
+    link.running("emg_right", "cycle", 0.1, segment=1, phase="relax", phase_left_s=3.0)
+    drive(run, link, now + CD + 1.0)
+    return run.view(link.view()).steps[0].progress
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure"])
+def test_pong_repeat_of_one_player_starts_progress_from_zero(outcome: str) -> None:
+    link = live(PONG)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
+    begin(run, link)
+    link.finish("emg_left", "cycle")
+    if outcome == "success":
+        link.finish("emg_right", "cycle")
+    else:
+        link.fail("emg_right", "cycle", "нет данных в покое")
+    drive(run, link, 30.0)
+    assert repeat_progress(run, link, "emg_right", 31.0) == pytest.approx(0.1)
+
+
+def test_pong_progress_of_both_players_is_their_mean_and_never_goes_back() -> None:
+    link = live(PONG)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
+    begin(run, link)
+    link.running("emg_left", "cycle", 0.9)
+    link.running("emg_right", "cycle", 0.8)
+    drive(run, link, CD + 1.0)
+    assert run.view(link.view()).steps[0].progress == pytest.approx(0.85)
+    link.finish("emg_left", "cycle")
+    drive(run, link, CD + 2.0)
+    assert run.view(link.view()).steps[0].progress == pytest.approx(0.9)
+
+
+def test_new_participant_and_restart_start_progress_from_zero() -> None:
+    link = live(PONG)
+    run = CalibrationRun(default_plan("pong"), fresh=False)
+    begin(run, link)
+    link.finish("emg_left", "cycle")
+    link.finish("emg_right", "cycle")
+    drive(run, link, 30.0)
+    run.restart(link.view(), 31.0)
+    link.reset()
+    drive(run, link, 31.0)
+    assert run.view(link.view()).steps[0].progress == 0.0
+    # новый участник: мост ещё помнит прежнюю калибровку, экран её не показывает
+    fresh = CalibrationRun(default_plan("pong"))
+    assert fresh.view(link.view()).steps[0].progress == 0.0
+
+
 def test_failed_step_waits_for_a_retry_and_blocks_the_next() -> None:
     link = live(DARTS)
     run = CalibrationRun(default_plan("darts"), fresh=False)
