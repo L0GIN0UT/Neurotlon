@@ -945,6 +945,7 @@ body:has(.station) {
 
 .warnings .chip {
   font-size: 2rem;
+  line-height: 1.35;
 }
 
 /* ---------- ожидание, игра, итог ---------- */
