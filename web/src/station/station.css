@@ -585,8 +585,8 @@ body:has(.station) {
   display: flex;
   align-items: center;
   gap: 0.7rem;
-  min-height: 2.4em; /* две строки имени заняты заранее: клавиши не уезжают */
-  font-size: 1.7rem;
+  min-height: 3.6em; /* три строки имени заняты заранее: клавиши не уезжают */
+  font-size: 1.6rem;
   line-height: 1.2;
   font-weight: 700;
 }
@@ -594,7 +594,7 @@ body:has(.station) {
 .slot-name span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
@@ -896,10 +896,10 @@ body:has(.station) {
 
 /* длинное название команды — в две строки */
 .info div:nth-child(2) dd {
-  font-size: 1.8rem;
+  font-size: 1.7rem;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: break-word;
 }
