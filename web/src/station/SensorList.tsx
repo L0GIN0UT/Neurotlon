@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { ContactMap } from './ContactMap.tsx'
 import { Icon } from './Icon.tsx'
@@ -131,7 +131,20 @@ function RoleMenu({
 
 function Serial({ d }: { d: SensorEntry }) {
   // у потока LSL номер повторяет имя: полезнее компьютер, каналы и частота
-  if (d.kind === 'lsl') return <span>{t.SETUP.sensorsStream(d.host ?? '', d.channels, d.rate_hz)}</span>
+  if (d.kind === 'lsl') {
+    // перенос только между частями: «каналов 6» и «250 Гц» не рвутся
+    const parts = t.SETUP.sensorsStream(d.host ?? '', d.channels, d.rate_hz).split(' · ')
+    return (
+      <span>
+        {parts.map((part, i) => (
+          <Fragment key={part}>
+            {i > 0 && ' · '}
+            <span className="nowrap-part">{part}</span>
+          </Fragment>
+        ))}
+      </span>
+    )
+  }
   return d.serial ? (
     <span>
       {t.SETUP.sensorsSerialLabel} {d.serial}

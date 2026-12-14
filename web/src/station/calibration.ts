@@ -282,14 +282,15 @@ export function sensorTone(sensor: SensorView): SensorTone {
   }
 }
 
-/** «Датчик мышцы: подключён, 85 %» */
-export function sensorText(sensor: SensorView): string {
-  const name = sensorName(sensor)
-  const state = sensorStateText(sensor)
+/** «подключён, 85 %» */
+export function sensorBrief(sensor: SensorView): string {
   const battery =
     sensor.battery !== null && Number.isFinite(sensor.battery) ? `, ${Math.round(sensor.battery)} %` : ''
-  return `${name}: ${state}${battery}`
+  return `${sensorStateText(sensor)}${battery}`
 }
+
+/** «Датчик мышцы: подключён, 85 %» */
+export const sensorText = (sensor: SensorView): string => `${sensorName(sensor)}: ${sensorBrief(sensor)}`
 
 // ---------- сигналы ----------
 

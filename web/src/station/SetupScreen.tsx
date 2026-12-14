@@ -162,11 +162,6 @@ export function SetupScreen({
   const saved = state.phase === 'saved'
   const busy = state.phase === 'checking' || saved
   const ready = state.phase === 'ok' && checked !== null && same(checked, fields)
-  const actions = useRef<HTMLDivElement>(null)
-  // Результат проверки появляется под длинной формой: прокручиваем к нему вместе с кнопками.
-  useEffect(() => {
-    if (state.phase === 'ok' || state.phase === 'saved' || state.error) actions.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' })
-  }, [state.phase, state.error])
   // Токен, адрес или сертификат изменились: ядро само (с задержкой) проверит токен и узнает роли.
   // «Один датчик» меняет роли датчиков: ядру нужна свежая форма и в этом случае.
   const formKey = [
@@ -207,101 +202,106 @@ export function SetupScreen({
   return (
     <form className="setup" onSubmit={check} data-phase={state.phase}>
       <div className="setup-card card">
-        <h1 className="setup-title">{t.SETUP.title}</h1>
-        <p className="setup-lead">{t.SETUP.lead}</p>
+        <div className="setup-scroll">
+          <h1 className="setup-title">{t.SETUP.title}</h1>
+          <p className="setup-lead">{t.SETUP.lead}</p>
 
-        <fieldset className="setup-fields" disabled={saved}>
-          <Field
-            label={t.SETUP.server}
-            value={fields.server_url}
-            placeholder={t.SETUP.serverHint}
-            onChange={set('server_url')}
-            autoFocus
-          />
-          <Field
-            label={t.SETUP.token}
-            hint={state.has_token ? t.SETUP.tokenSaved : t.SETUP.tokenHint}
-            value={fields.token}
-            placeholder={state.has_token ? '••••••••••••' : ''}
-            type={showToken ? 'text' : 'password'}
-            onChange={set('token')}
-            action={{ label: showToken ? t.SETUP.hide : t.SETUP.show, onClick: () => setShowToken((v) => !v) }}
-          />
-          <Field
-            label={t.SETUP.game}
-            hint={state.games_bundled ? t.SETUP.gameAutoHint : undefined}
-            value={fields.game_path}
-            placeholder={state.games_bundled ? t.SETUP.gameAuto : t.SETUP.gameHint}
-            onChange={set('game_path')}
-            action={pick('game', 'game_path')}
-          />
-          <CameraPicker value={fields.camera} onChange={set('camera')} />
-          <StationOptions state={state} fields={fields} setFields={setFields} />
-          <ReachOption state={state} fields={fields} setFields={setFields} />
-          <SensorsSection
-            state={state}
-            fields={fields}
-            setFields={setFields}
-            send={send}
-            notice={saved ? null : commandError}
-            frozen={saved}
-          />
-          <RecordOption state={state} fields={fields} setFields={setFields} />
-          <Field
-            label={t.SETUP.cert}
-            hint={t.SETUP.certHint}
-            value={fields.ca_file}
-            placeholder=""
-            onChange={set('ca_file')}
-            action={pick('cert', 'ca_file')}
-          />
-        </fieldset>
-
-        <div className="setup-result" aria-live="polite">
-          {state.phase === 'checking' && (
-            <div className="notice notice-info">
-              <span className="scan-spinner" aria-hidden />
-              <div className="notice-text">{t.SETUP.checking}</div>
-            </div>
-          )}
-          {state.error && (
-            <motion.div key={state.error} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}>
-              <Notice tone="bad">{state.error}</Notice>
-            </motion.div>
-          )}
-          {ready && state.discipline && (
-            <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }}>
-              <Notice tone="good" testId="setup-ok">
-                <b>
-                  {t.SETUP.connected} «{t.DISCIPLINE_NAMES[state.discipline] ?? state.discipline}»
-                </b>
-                <div>{state.players_needed === 2 ? t.SETUP.playersTwo : t.SETUP.playersOne}</div>
-                {state.game && (
-                  <div className="notice-sub" data-testid="setup-game">
-                    {t.SETUP.gameWillRun}: <BreakablePath path={state.game} />
-                  </div>
-                )}
-              </Notice>
-            </motion.div>
-          )}
+          <fieldset className="setup-fields" disabled={saved}>
+            <Field
+              label={t.SETUP.server}
+              value={fields.server_url}
+              placeholder={t.SETUP.serverHint}
+              onChange={set('server_url')}
+              autoFocus
+            />
+            <Field
+              label={t.SETUP.token}
+              hint={state.has_token ? t.SETUP.tokenSaved : t.SETUP.tokenHint}
+              value={fields.token}
+              placeholder={state.has_token ? '••••••••••••' : ''}
+              type={showToken ? 'text' : 'password'}
+              onChange={set('token')}
+              action={{ label: showToken ? t.SETUP.hide : t.SETUP.show, onClick: () => setShowToken((v) => !v) }}
+            />
+            <Field
+              label={t.SETUP.game}
+              hint={state.games_bundled ? t.SETUP.gameAutoHint : undefined}
+              value={fields.game_path}
+              placeholder={state.games_bundled ? t.SETUP.gameAuto : t.SETUP.gameHint}
+              onChange={set('game_path')}
+              action={pick('game', 'game_path')}
+            />
+            <CameraPicker value={fields.camera} onChange={set('camera')} />
+            <StationOptions state={state} fields={fields} setFields={setFields} />
+            <ReachOption state={state} fields={fields} setFields={setFields} />
+            <SensorsSection
+              state={state}
+              fields={fields}
+              setFields={setFields}
+              send={send}
+              notice={saved ? null : commandError}
+              frozen={saved}
+            />
+            <RecordOption state={state} fields={fields} setFields={setFields} />
+            <Field
+              label={t.SETUP.cert}
+              hint={t.SETUP.certHint}
+              value={fields.ca_file}
+              placeholder=""
+              onChange={set('ca_file')}
+              action={pick('cert', 'ca_file')}
+            />
+          </fieldset>
         </div>
 
-        <div className="setup-footer" data-saved={saved || undefined} ref={actions}>
-          <div className="setup-actions" aria-hidden={saved || undefined}>
-            <button type="submit" className="ghost wide setup-check" disabled={busy}>
-              {t.SETUP.check}
-            </button>
-            <button
-              type="button"
-              className="play setup-save"
-              disabled={!ready || busy}
-              onClick={() => send({ action: 'setup_save', value: fields })}
-            >
-              <Icon name="play" />
-              {t.SETUP.save}
-            </button>
+        {/* итог проверки и кнопки вне прокрутки: всегда на виду и на одном месте */}
+        <div className="setup-bottom">
+          <div className="setup-result" aria-live="polite">
+            {state.phase === 'checking' && (
+              <div className="notice notice-info">
+                <span className="scan-spinner" aria-hidden />
+                <div className="notice-text">{t.SETUP.checking}</div>
+              </div>
+            )}
+            {state.error && (
+              <motion.div key={state.error} initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }}>
+                <Notice tone="bad">{state.error}</Notice>
+              </motion.div>
+            )}
+            {ready && state.discipline && (
+              <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }}>
+                <Notice tone="good" testId="setup-ok">
+                  <b>
+                    {t.SETUP.connected} «{t.DISCIPLINE_NAMES[state.discipline] ?? state.discipline}»
+                  </b>
+                  <div>{state.players_needed === 2 ? t.SETUP.playersTwo : t.SETUP.playersOne}</div>
+                  {state.game && (
+                    <div className="notice-sub" data-testid="setup-game">
+                      {t.SETUP.gameWillRun}: <BreakablePath path={state.game} />
+                    </div>
+                  )}
+                </Notice>
+              </motion.div>
+            )}
           </div>
-          {saved && <LaunchStatus />}
+
+          <div className="setup-footer" data-saved={saved || undefined}>
+            <div className="setup-actions" aria-hidden={saved || undefined}>
+              <button type="submit" className="ghost wide setup-check" disabled={busy}>
+                {t.SETUP.check}
+              </button>
+              <button
+                type="button"
+                className="play setup-save"
+                disabled={!ready || busy}
+                onClick={() => send({ action: 'setup_save', value: fields })}
+              >
+                <Icon name="play" />
+                {t.SETUP.save}
+              </button>
+            </div>
+            {saved && <LaunchStatus />}
+          </div>
         </div>
       </div>
     </form>

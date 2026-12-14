@@ -20,6 +20,7 @@ import {
   phaseWord,
   secondsLeft,
   segmentFills,
+  sensorBrief,
   sensorName,
   sensorStateText,
   sensorText,
@@ -189,15 +190,21 @@ function PlayerLane({
         {t.CALIB.player(index + 1)} · {t.CALIB.playerSide[index]}
       </span>
       <strong>{player ? playerName(player) : t.CALIB.trackNames[signal]}</strong>
-      {sensor && (
-        <Chip tone={sensorTone(sensor)} icon="dot">
-          {sensorText(sensor)}
-        </Chip>
-      )}
-      {part.status === 'done' && <span className="pong-lane-result good">{t.CALIB.statusDone}</span>}
-      {part.status === 'failed' && (
-        <span className="pong-lane-result bad">{part.reason_text?.trim() || t.CALIB.failedDefault}</span>
-      )}
+      {/* итог встаёт на место плашки датчика: высота не меняется, датчики видны и в шапке */}
+      <div className="pong-lane-foot">
+        {part.status === 'done' ? (
+          <span className="pong-lane-result good">{t.CALIB.statusDone}</span>
+        ) : part.status === 'failed' ? (
+          <span className="pong-lane-result bad">{part.reason_text?.trim() || t.CALIB.failedDefault}</span>
+        ) : (
+          sensor && (
+            // игрок и сторона уже названы выше: на плашке только состояние и заряд
+            <Chip tone={sensorTone(sensor)} icon="dot">
+              {sensorBrief(sensor)}
+            </Chip>
+          )
+        )}
+      </div>
     </div>
   )
 }
@@ -214,8 +221,7 @@ function StepNumber({ step, state }: { step: CalibrationStepView; state: Calibra
 function StepPanel({ step, state }: { step: CalibrationStepView; state: CalibratingState }) {
   const mood = livePhase(step) ?? 'wait'
   return (
-    <div className={`phase phase-${mood}`}>
-      <p className="phase-step">{stepTitle(step)}</p>
+    <div className={`phase phase-${mood}${isPong(state.steps) ? ' phase-pong' : ''}`}>
       <div className="phase-live" aria-live="polite" aria-atomic="true">
         <p className="phase-word">{phaseWord(step)}</p>
       </div>
@@ -245,7 +251,7 @@ function ConnectingPanel({
   const noStream = state.sensors.some((s) => s.signal === 'eeg' && s.status !== 'connected')
   return (
     <div className="calib-running calib-connecting" data-testid="calib-connecting">
-      <div className="spinner" aria-hidden />
+      {!state.connect_error && <div className="spinner" aria-hidden />}
       <h2 className="calib-big-title" aria-live="polite">
         {t.CALIB.connectingTitle}
       </h2>
@@ -657,19 +663,20 @@ export function CalibrationScreen({
 
   return (
     <div className="calib" data-link={state.link}>
-      <div className="calib-head">
-        <header className="calib-top">
-          <h1>{t.CALIB.title}</h1>
-          {!connecting && <TopChips state={state} />}
-        </header>
-        <SignalWarnings state={state} />
-      </div>
+      <header className="calib-top">
+        <h1>{t.CALIB.title}</h1>
+        {!connecting && <TopChips state={state} />}
+      </header>
       <div className="calib-body">
-        <ol className="calib-steps" aria-label={t.CALIB.steps}>
-          {state.steps.map((step) => (
-            <StepCard key={step.id} step={step} active={step === active && !review} state={state} send={send} />
-          ))}
-        </ol>
+        <div className="calib-side">
+          <ol className="calib-steps" aria-label={t.CALIB.steps}>
+            {state.steps.map((step) => (
+              <StepCard key={step.id} step={step} active={step === active && !review} state={state} send={send} />
+            ))}
+          </ol>
+          {/* под шагами, а не в шапке: появление замечания не сдвигает центр экрана и кнопки */}
+          <SignalWarnings state={state} />
+        </div>
         <section className="calib-main">{main}</section>
       </div>
       {active && stage === 'running' && !failed && !lost && (
