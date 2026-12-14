@@ -46,14 +46,14 @@ class ContactConfig:
     flat_uv: float = 0.5  # СКО без дрейфа меньше: канал плоский (у живого от 5 мкВ)
     mains_low_hz: float = 47.0
     mains_high_hz: float = 53.0
-    mains_warn_uv: float = 25.0  # хорошие каналы 2…6 мкВ
-    mains_bad_uv: float = 100.0  # плохо прижатые 150…600 мкВ
+    mains_warn_uv: float = 50.0  # хорошие каналы 2…6 мкВ
+    mains_bad_uv: float = 150.0  # плохо прижатые 150…600 мкВ
     band_low_hz: float = 2.0
     band_high_hz: float = 30.0
-    noise_warn_uv: float = 40.0  # спокойные хорошие каналы 5…10 мкВ
-    noise_bad_uv: float = 150.0
-    worse_count: int = 2  # столько оценок подряд, чтобы показать ухудшение
-    better_count: int = 4  # и улучшение
+    noise_warn_uv: float = 75.0  # спокойные хорошие каналы 5…10 мкВ
+    noise_bad_uv: float = 200.0
+    worse_count: int = 6  # столько оценок подряд, чтобы показать ухудшение
+    better_count: int = 2  # и улучшение
 
     def __post_init__(self) -> None:
         for item in dataclasses.fields(self):

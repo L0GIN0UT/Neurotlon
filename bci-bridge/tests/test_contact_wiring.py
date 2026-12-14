@@ -96,7 +96,7 @@ def test_discovery_link_of_eeg_carries_live_electrode_quality() -> None:
     rig = Discovery()
     assert graded(rig.run(0.5)["electrodes"]) == dict.fromkeys(ELECTRODES, "none")
     assert graded(rig.run(3.0)["electrodes"]) == dict.fromkeys(ELECTRODES, "good")
-    assert graded(rig.run(4.0, 300.0)["electrodes"])["O2"] == "bad"
+    assert graded(rig.run(8.0, 300.0)["electrodes"])["O2"] == "bad"
     rig.service.close()
 
 
@@ -160,7 +160,7 @@ def test_hardware_source_grades_the_eeg_stream() -> None:
     rig = Hardware()
     assert rig.src.electrodes() == NO_DATA
     assert rig.run(3.0) == dict.fromkeys(ELECTRODES, "good")
-    assert rig.run(4.0, 300.0)["O2"] == "bad"
+    assert rig.run(8.0, 300.0)["O2"] == "bad"
     rig.src.close()
 
 
@@ -194,7 +194,7 @@ def test_quality_changes_are_recorded_once(tmp_path: Path) -> None:
     recorder = FileRecorder(tmp_path, clock, threaded=False, run_id="abcdef")
     rig = Hardware(recorder, clock)
     rig.run(3.0)
-    rig.run(4.0, 300.0)
+    rig.run(8.0, 300.0)
     rig.src.close()
     recorder.close()
     [folder] = list(tmp_path.iterdir())
