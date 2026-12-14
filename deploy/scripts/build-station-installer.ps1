@@ -31,7 +31,7 @@ param(
     [switch] $SkipCore,
     [string] $BuildsDir = '',
     # Установщик NeuroPlayPro (Inno Setup): встраивается в наш, в репозиторий не добавляется.
-    [string] $NeuroPlaySetup = 'D:\NeuroPlayPro-1.12.7-Setup.exe'
+    [string] $NeuroPlaySetup = 'C:\Neurotlon-deps\NeuroPlayPro-1.12.7-Setup.exe'
 )
 
 $ErrorActionPreference = 'Stop'
