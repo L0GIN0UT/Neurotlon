@@ -106,6 +106,7 @@ class GameApp:
         2.0  # `not_calibrated` в `sample` дольше этого: мост потерял калибровку
     )
     finish_show_s = 2.0
+    failure_show_s = 3.0  # «Игра прервана» до закрытия
     confirm_guard_s = 0.5  # после открытия «Прервать игру?» клавиши не действуют
 
     def __init__(
@@ -117,7 +118,8 @@ class GameApp:
         self._writer = ResultWriter(launch)
         self._scale = time_scale if time_scale is not None else time_scale_from_env()
         self._phase = Phase.CONNECTING
-        self._resume_phase = Phase.PLAYING
+        self._resume_phase = Phase.PLAYING  # куда вернуться из паузы без датчика
+        self._confirm_return = Phase.PLAYING  # куда вернуться из «Прервать игру?»
         self._started = False
         self._waited_s = 0.0
         self._countdown_left = float(self.countdown_s)
@@ -155,7 +157,8 @@ class GameApp:
         """Результат записан и можно закрывать окно."""
         if self._phase is not Phase.FINISHED:
             return False
-        return self._aborted or self._finished_s >= self.finish_show_s
+        show_s = self.failure_show_s if self._aborted else self.finish_show_s
+        return self._finished_s >= show_s
 
     @property
     def aborted_reason(self) -> str | None:
@@ -211,13 +214,13 @@ class GameApp:
 
         if self._phase is not Phase.CONFIRM_ABORT:
             if key == pygame.K_ESCAPE:
-                self._resume_phase = self._phase
+                self._confirm_return = self._phase
                 self._phase = Phase.CONFIRM_ABORT
                 self._confirm_s = 0.0
         elif self._confirm_s < self.confirm_guard_s:
             return
         elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            self._phase = self._resume_phase
+            self._phase = self._confirm_return
         elif key == pygame.K_ESCAPE:
             self.abort("игра прервана оператором")
 

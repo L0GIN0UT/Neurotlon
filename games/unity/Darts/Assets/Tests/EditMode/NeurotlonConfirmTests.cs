@@ -87,6 +87,56 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreNotEqual(NeurotlonGame.Stage.ConfirmAbort, driver.Stage);
         }
 
+        void Sensor(string state)
+        {
+            driver.Bridge.ApplyLine("{\"type\":\"sensor\",\"signal\":\"emg\",\"state\":\"" + state + "\"}");
+        }
+
+        void LoseSensorThenOpenAndCloseTheWindow()
+        {
+            Sensor("disconnected");
+            driver.Call("TickPlaying", Dt);
+            Assert.AreEqual(NeurotlonGame.Stage.SensorLost, driver.Stage);
+            Open();
+            Press(false, true, NeurotlonGame.ConfirmGuardSeconds);
+            Assert.AreEqual(NeurotlonGame.Stage.SensorLost, driver.Stage);
+        }
+
+        [Test]
+        public void EnterOverSensorLossStillResumesTheGame()
+        {
+            LoseSensorThenOpenAndCloseTheWindow();
+            Sensor("connected");
+            driver.Call("TickLost", Dt);
+            Assert.AreEqual(NeurotlonGame.Stage.Playing, driver.Stage);
+        }
+
+        [Test]
+        public void EnterOverSensorLossKeepsTheThirtySecondAbort()
+        {
+            LoseSensorThenOpenAndCloseTheWindow();
+            driver.Call("TickLost", NeurotlonGame.LostAbortSeconds);
+            Assert.AreEqual(NeurotlonGame.Stage.Finished, driver.Stage);
+            StringAssert.Contains("датчик не вернулся", File.ReadAllText(ResultPath));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AbortingAnUnpassedTestGivesTheSameReasonOverSensorLoss(bool sensorLost)
+        {
+            driver.Set("tutorial", new NeurotlonTutorial(1, i => false, null));
+            driver.Stage = NeurotlonGame.Stage.Tutorial;
+            if (sensorLost)
+            {
+                Sensor("disconnected");
+                driver.Call("TickTutorial", Dt);
+                Assert.AreEqual(NeurotlonGame.Stage.SensorLost, driver.Stage);
+            }
+            Open();
+            Press(true, false, NeurotlonGame.ConfirmGuardSeconds);
+            StringAssert.Contains("демо-проверка не пройдена", File.ReadAllText(ResultPath));
+        }
+
         [Test]
         public void TheGuardStartsAgainEveryTimeTheWindowOpens()
         {

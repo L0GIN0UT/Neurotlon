@@ -44,7 +44,8 @@ namespace Neurotlon
         readonly Dictionary<string, float> levels = new Dictionary<string, float>();
         readonly Dictionary<string, float> points = new Dictionary<string, float>();
         readonly Dictionary<string, float> peaks = new Dictionary<string, float>();
-        Stage resumeStage = Stage.Playing;
+        Stage resumeStage = Stage.Playing;      // куда вернуться из паузы без датчика
+        Stage confirmReturn = Stage.Playing;    // куда вернуться из «Прервать игру?» (это может быть и пауза без датчика)
         float waited;
         float countdownLeft;
         float lostFor;
@@ -563,17 +564,18 @@ namespace Neurotlon
             {
                 confirmFor += dt;
                 if (confirmFor < ConfirmGuardSeconds) return true;
-                if (enter) CurrentStage = resumeStage;
+                if (enter) CurrentStage = confirmReturn;
                 else if (escape)
                 {
-                    bool failedTest = resumeStage == Stage.Tutorial && tutorial != null && !tutorial.CanSkipNow;
+                    Stage interrupted = confirmReturn == Stage.SensorLost ? resumeStage : confirmReturn;
+                    bool failedTest = interrupted == Stage.Tutorial && tutorial != null && !tutorial.CanSkipNow;
                     Abort(failedTest ? "демо-проверка не пройдена" : "игра прервана оператором");
                 }
                 return true;
             }
             if (escape && CurrentStage != Stage.Finished)
             {
-                resumeStage = CurrentStage;
+                confirmReturn = CurrentStage;
                 CurrentStage = Stage.ConfirmAbort;
                 confirmFor = 0f;
             }
