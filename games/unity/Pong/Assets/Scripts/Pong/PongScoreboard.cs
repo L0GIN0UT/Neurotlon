@@ -12,6 +12,14 @@ namespace Neurotlon.Games.Pong
         static readonly Color RedTeam = new Color(0.85f, 0.10f, 0.10f);
         static readonly Color BlueTeam = new Color(0.12f, 0.38f, 0.90f);
 
+        const int NameSize = 56;
+        const int ScoreSize = 120;
+        const int CaptionSize = 72;
+        const int HintSize = 40;
+        const int NameLineChars = 14;       // длиннее: в две строки по словам
+        const int CaptionLineChars = 16;
+        const int HintLineChars = 24;
+
         // При масштабе 0,01: 10,4 x 2,2 м. Меньше рамки на стене (11 x 2,4 м), чтобы рамка обрамляла табло.
         [SerializeField] Vector2 sizePixels = new Vector2(1040f, 220f);
 
@@ -36,21 +44,36 @@ namespace Neurotlon.Games.Pong
 
         public void Show(string left, string right, string scoreLeft, string scoreRight, string captionText, string hintText)
         {
-            leftName.text = left;
-            rightName.text = right;
-            leftScore.text = scoreLeft;
-            rightScore.text = scoreRight;
-            caption.text = captionText;
-            hint.text = hintText;
-            FitCentre(hintText);
+            string hintLines = NeurotlonHud.WrapWords(hintText, HintLineChars);
+            FitCentre(hintLines);
+            Fit(leftName, NeurotlonHud.WrapWords(left, NameLineChars), NameSize);
+            Fit(rightName, NeurotlonHud.WrapWords(right, NameLineChars), NameSize);
+            Fit(leftScore, scoreLeft, ScoreSize);
+            Fit(rightScore, scoreRight, ScoreSize);
+            Fit(caption, NeurotlonHud.WrapWords(captionText, CaptionLineChars), CaptionSize);
+            Fit(hint, hintLines, HintSize);
         }
 
-        // Центр табло делится по числу строк подсказки: без неё подпись занимает всю высоту («ПОБЕДА: имя» в две строки),
-        // с тремя строками подсказке остаётся большая часть, и шрифт не ужимается.
+        // Самый крупный кегль не больше maxSize, при котором строки помещаются в поле без переносов движка: слова не
+        // разрываются, а надписи не налезают друг на друга.
+        static void Fit(Text label, string text, int maxSize)
+        {
+            label.text = text;
+            label.fontSize = maxSize;
+            if (string.IsNullOrEmpty(text)) return;
+            Rect box = label.rectTransform.rect;
+            float scale = Mathf.Min(1f, box.width / label.preferredWidth, box.height / label.preferredHeight);
+            label.fontSize = Mathf.Max(1, Mathf.FloorToInt(maxSize * scale));
+            // ширина знаков округляется по кеглю: добираем, пока строка не войдёт
+            while (label.fontSize > 1 && label.preferredWidth > box.width) label.fontSize--;
+        }
+
+        // Центр табло делится по числу строк подсказки: без неё подпись занимает всю высоту, с тремя и четырьмя строками
+        // подсказке остаётся большая часть.
         void FitCentre(string hintText)
         {
             int lines = string.IsNullOrEmpty(hintText) ? 0 : hintText.Split('\n').Length;
-            float split = lines == 0 ? 0f : Mathf.Min(0.6f, 0.01f + 0.2f * lines);
+            float split = lines == 0 ? 0.02f : Mathf.Min(0.66f, 0.05f + 0.18f * lines);
             var captionRect = caption.rectTransform;
             captionRect.anchorMin = new Vector2(captionRect.anchorMin.x, split);
             var hintRect = hint.rectTransform;
@@ -63,17 +86,17 @@ namespace Neurotlon.Games.Pong
             // цвет команды: широкая полоса у края и узкая линия под именем
             Panel(root, "ПолосаСлева", 0f, 0f, 0.025f, 1f, RedTeam);
             Panel(root, "ПолосаСправа", 0.975f, 0f, 1f, 1f, BlueTeam);
-            Panel(root, "ЛинияСлева", 0.05f, 0.67f, 0.36f, 0.685f, RedTeam);
-            Panel(root, "ЛинияСправа", 0.64f, 0.67f, 0.95f, 0.685f, BlueTeam);
-            // игроки: имя сверху, счёт крупно под ним
-            leftName = Label(root, "ИмяСлева", 0.05f, 0.70f, 0.36f, 0.97f, 56, TextAnchor.MiddleLeft, Color.white, FontStyle.Bold);
-            rightName = Label(root, "ИмяСправа", 0.64f, 0.70f, 0.95f, 0.97f, 56, TextAnchor.MiddleRight, Color.white, FontStyle.Bold);
+            Panel(root, "ЛинияСлева", 0.045f, 0.62f, 0.32f, 0.635f, RedTeam);
+            Panel(root, "ЛинияСправа", 0.68f, 0.62f, 0.955f, 0.635f, BlueTeam);
+            // игроки: имя сверху, счёт крупно под ним, по одной оси
+            leftName = Label(root, "ИмяСлева", 0.045f, 0.65f, 0.32f, 0.98f, NameSize, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
+            rightName = Label(root, "ИмяСправа", 0.68f, 0.65f, 0.955f, 0.98f, NameSize, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
             // цифры счёта поменьше и с воздухом вокруг, чтобы не сливались с именем и линией под ним
-            leftScore = Label(root, "СчётСлева", 0.08f, 0.08f, 0.33f, 0.60f, 120, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
-            rightScore = Label(root, "СчётСправа", 0.67f, 0.08f, 0.92f, 0.60f, 120, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
+            leftScore = Label(root, "СчётСлева", 0.045f, 0.04f, 0.32f, 0.60f, ScoreSize, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
+            rightScore = Label(root, "СчётСправа", 0.68f, 0.04f, 0.955f, 0.60f, ScoreSize, TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
             // центр: режим игры («ДО 5», «СЕТ 2», «РЕШАЮЩИЙ МЯЧ»…) и подсказка (счёт по сетам, чья подача)
-            caption = Label(root, "Надпись", 0.33f, 0.42f, 0.67f, 1f, 72, TextAnchor.MiddleCenter, Cyan, FontStyle.Bold);
-            hint = Label(root, "Подсказка", 0.28f, 0f, 0.72f, 0.42f, 40, TextAnchor.MiddleCenter, new Color(0.72f, 0.78f, 0.88f), FontStyle.Normal);
+            caption = Label(root, "Надпись", 0.33f, 0.42f, 0.67f, 0.98f, CaptionSize, TextAnchor.MiddleCenter, Cyan, FontStyle.Bold);
+            hint = Label(root, "Подсказка", 0.33f, 0.02f, 0.67f, 0.42f, HintSize, TextAnchor.MiddleCenter, new Color(0.72f, 0.78f, 0.88f), FontStyle.Normal);
             hint.lineSpacing = 0.9f;
         }
 
@@ -110,11 +133,8 @@ namespace Neurotlon.Games.Pong
             text.fontStyle = style;
             text.alignment = anchor;
             text.color = color;
-            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;     // переносы и кегль задаёт Fit
             text.verticalOverflow = VerticalWrapMode.Overflow;
-            text.resizeTextForBestFit = true;
-            text.resizeTextMinSize = 12;
-            text.resizeTextMaxSize = size;
             text.raycastTarget = false;
             return text;
         }

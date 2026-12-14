@@ -19,6 +19,7 @@ namespace Neurotlon.Games.Darts
         const float DropDepth = 0.45f;                                              // насколько ниже центра мишени падает слабый бросок
         const float WallDepth = 0.07f;                                              // стена за мишенью: бросок мимо мишени втыкается в неё
         const float TrialBannerAt = 0.165f;                                         // плашка пробы между верхней плашкой и окружностью
+        const float AboveBoardAt = 0.165f;                                          // крупные надписи кита: над мишенью, не на ней
 
         // Окружность прицела: вокруг центра светлый круг с обводкой, снаружи мишень затемнена. Пока глаза закрыты,
         // круг сужается. Точка прицела гуляет внутри него.
@@ -107,6 +108,10 @@ namespace Neurotlon.Games.Darts
         {
             StartRules(false);
         }
+
+        protected override float VolunteerCallHeight { get { return AboveBoardAt; } }
+
+        protected override float CountdownHeight { get { return AboveBoardAt; } }
 
         // Подсказка обучения стоит слева от мишени (там свободно), чтобы не закрывать её.
         protected override Rect TutorialHintArea
@@ -239,8 +244,7 @@ namespace Neurotlon.Games.Darts
         {
             var top = new Rect(px, 22f * s, plaqueW, 92f * s);
             Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
+            DrawName(top, plaqueW, s);
             NeurotlonHud.SingleLine(scoreStyle);
             scoreStyle.alignment = TextAnchor.MiddleRight;
             Rect label = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, NoScoreLabel, scoreStyle.fontSize, plaqueW * 0.2f);
@@ -312,8 +316,7 @@ namespace Neurotlon.Games.Darts
             // верхняя плашка: имя слева, броски по центру, таймер справа от центра, очки у правого края
             var top = new Rect(px, 22f * s, plaqueW, 92f * s);
             Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
+            DrawName(top, plaqueW, s);
             DrawThrowDots(top, s);
 
             // Очки прижаты к правому краю, число растёт влево; таймер сдвигается влево, если очки подходят вплотную.
@@ -332,6 +335,19 @@ namespace Neurotlon.Games.Darts
 
             DrawBars(px, plaqueW, s);
             DrawPopup(s);
+        }
+
+        // Имя слева в плашке: длинное идёт в две строки по словам или мельче, слово не разрывается.
+        void DrawName(Rect plaque, float plaqueW, float s)
+        {
+            nameStyle.alignment = TextAnchor.MiddleLeft;
+            nameStyle.wordWrap = false;
+            var area = new Rect(plaque.x + 38f * s, plaque.y, plaqueW * 0.3f, plaque.height);
+            string text;
+            int size;
+            NeurotlonHud.FitNameStyle(nameStyle, PlayerName(), area.width, out text, out size);
+            nameStyle.fontSize = size;
+            OutlinedLabel(area, text, nameStyle);
         }
 
         // Общая ширина и левый край плашек экрана (верхней и нижней).

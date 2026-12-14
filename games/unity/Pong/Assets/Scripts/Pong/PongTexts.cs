@@ -1,3 +1,5 @@
+using System;
+
 namespace Neurotlon.Games.Pong
 {
     // Подписи матча для экрана игроков и табло. Без Unity: тестируется отдельно.
@@ -32,6 +34,53 @@ namespace Neurotlon.Games.Pong
             return "СЕТ " + number + " СЫГРАН";
         }
 
+        public static string ServerLine(PongRules rules, string leftName, string rightName)
+        {
+            return "Подаёт " + (rules.Server == Side.Left ? leftName : rightName);
+        }
+
+        // Плашка под счётом на экране игроков: сет и счёт по сетам (если сетов несколько) и чья подача. Подающий виден
+        // до следующей подачи; между сетами и после матча подающего нет.
+        public static string PlayerStatus(PongRules rules, string leftName, string rightName)
+        {
+            bool between = rules.Phase == PongPhase.SetPause || rules.Phase == PongPhase.Over;
+            string server = between ? "" : ServerLine(rules, leftName, rightName);
+            if (rules.Tuning.Sets <= 1) return server;
+            return server.Length > 0 ? SetLine(rules) + "\n" + server : SetLine(rules);
+        }
+
+        // «Очки в сете 5:3, 3:5, 5:2»: сыгранные сеты по порядку, левый:правый.
+        public static string PointsBySet(PongRules rules)
+        {
+            var scores = new string[rules.SetsPlayed];
+            for (int i = 0; i < scores.Length; i++)
+            {
+                int[] set = rules.SetScore(i, Side.Left);
+                scores[i] = PongScoreLayout.Text(set[0], set[1]);
+            }
+            return "Очки в сете " + string.Join(", ", scores);
+        }
+
+        // Итог на экране игроков.
+        public static string Result(PongRules rules, string winner)
+        {
+            string text = "Победа: " + winner;
+            if (rules.Tuning.Sets > 1) text += "\n" + SetsScore(rules);
+            return text + "\n" + PointsBySet(rules);
+        }
+
+        // Подсказка табло на паузе без датчика.
+        public static string SensorLostHint(string sensorNames)
+        {
+            return sensorNames + "\n" + NeurotlonTexts.CallVolunteer;
+        }
+
+        // Крупная подпись табло в отсчёте: цифру кита зрители не видят.
+        public static string CountdownCaption(float secondsLeft)
+        {
+            return "СКОРО МАТЧ\n" + Math.Max(1, (int)Math.Ceiling(secondsLeft));
+        }
+
         // Крупная подпись табло во время матча; intro: идёт карточка начала матча.
         public static string Caption(PongRules rules, bool intro)
         {
@@ -55,7 +104,7 @@ namespace Neurotlon.Games.Pong
         public static string Hint(PongRules rules, bool intro, string leftName, string rightName)
         {
             bool severalSets = rules.Tuning.Sets > 1;
-            string server = "Подаёт " + (rules.Server == Side.Left ? leftName : rightName);
+            string server = ServerLine(rules, leftName, rightName);
             if (intro) return MatchFormat(rules.Tuning.SetPoints, rules.Tuning.Sets) + "\n" + server;
             if (rules.Phase == PongPhase.Over)
             {
@@ -64,11 +113,10 @@ namespace Neurotlon.Games.Pong
             }
             if (rules.Phase == PongPhase.SetPause)
                 return "Сет за " + (rules.LastSetWinner == Side.Left ? leftName : rightName) + "\n" + SetsScore(rules);
-            string serving = rules.Phase == PongPhase.Serving ? server : "";
-            if (!severalSets) return serving;
+            if (!severalSets) return server;                // держится до следующей подачи
             // в решающем мяче номер сета ушёл из крупной подписи, поэтому он здесь
             string sets = rules.DecidingBall ? SetLine(rules) : SetsScore(rules);
-            return serving.Length > 0 ? sets + "\n" + serving : sets;
+            return sets + "\n" + server;
         }
 
         static string SetsWord(int count)

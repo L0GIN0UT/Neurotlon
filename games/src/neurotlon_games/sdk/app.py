@@ -106,6 +106,7 @@ class GameApp:
         2.0  # `not_calibrated` в `sample` дольше этого: мост потерял калибровку
     )
     finish_show_s = 2.0
+    confirm_guard_s = 0.5  # после открытия «Прервать игру?» клавиши не действуют
 
     def __init__(
         self, launch: LaunchInfo, signals: Signals, *, time_scale: float | None = None
@@ -124,6 +125,7 @@ class GameApp:
         self._lost_names: list[str] = []
         self._uncalibrated_s = 0.0
         self._finished_s = 0.0
+        self._confirm_s = 0.0
         self._aborted = False
         self._written_reason: str | None = None
 
@@ -181,7 +183,7 @@ class GameApp:
             case Phase.FINISHED:
                 self._finished_s += dt * self._scale
             case Phase.CONFIRM_ABORT:
-                pass
+                self._confirm_s += dt
 
     def abort(self, reason: str) -> None:
         """Записать `aborted` и закончить."""
@@ -201,19 +203,23 @@ class GameApp:
             if event.type == pygame.QUIT:
                 self.abort("окно игры закрыто")
             elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
-                    self._toggle_confirm()
-                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and (
-                    self._phase is Phase.CONFIRM_ABORT
-                ):
-                    self.abort("игра прервана оператором")
+                self._handle_key(event.key)
 
-    def _toggle_confirm(self) -> None:
-        if self._phase is Phase.CONFIRM_ABORT:
+    def _handle_key(self, key: int) -> None:
+        """Esc открывает «Прервать игру?»; в нём Enter продолжает, Esc прерывает."""
+        import pygame
+
+        if self._phase is not Phase.CONFIRM_ABORT:
+            if key == pygame.K_ESCAPE:
+                self._resume_phase = self._phase
+                self._phase = Phase.CONFIRM_ABORT
+                self._confirm_s = 0.0
+        elif self._confirm_s < self.confirm_guard_s:
+            return
+        elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self._phase = self._resume_phase
-        else:
-            self._resume_phase = self._phase
-            self._phase = Phase.CONFIRM_ABORT
+        elif key == pygame.K_ESCAPE:
+            self.abort("игра прервана оператором")
 
     def _tick_connecting(self, dt: float) -> None:
         if self.signals.connected and all(
@@ -318,9 +324,8 @@ class GameApp:
                     self._render_lost(surface, mid)
                 else:
                     draw_text(surface, "Прервать игру?", 80, (mid[0], mid[1] - 40), WARN)
-                    draw_text(
-                        surface, "Enter: прервать    Esc: продолжить", 44, (mid[0], mid[1] + 40)
-                    )
+                    draw_text(surface, "Enter — играть дальше", 44, (mid[0], mid[1] + 40))
+                    draw_text(surface, "Esc — прервать", 44, (mid[0], mid[1] + 90))
             case Phase.FINISHED:
                 text = "Игра прервана" if self._aborted else "Игра окончена"
                 draw_text(surface, text, 96, mid, DANGER if self._aborted else ACCENT)

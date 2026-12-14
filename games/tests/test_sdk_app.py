@@ -140,16 +140,17 @@ def test_escape_asks_then_resumes(tmp_path: Path) -> None:
     before = game.timer.elapsed_s
     advance(game, 2)
     assert game.timer.elapsed_s == before  # на паузе
-    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    game.tick(0.1, [key(pygame.K_RETURN)])
     assert phase_of(game) is Phase.PLAYING
     assert not (tmp_path / "result.json").exists()
 
 
-def test_escape_then_enter_aborts(tmp_path: Path) -> None:
+def test_escape_twice_aborts(tmp_path: Path) -> None:
     game, _ = make_game(tmp_path)
     to_playing(game)
     game.tick(0.1, [key(pygame.K_ESCAPE)])
-    game.tick(0.1, [key(pygame.K_RETURN)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
     assert phase_of(game) is Phase.FINISHED
     assert game.done
     data = read_result(tmp_path)
@@ -165,12 +166,24 @@ def test_enter_without_confirmation_does_nothing(tmp_path: Path) -> None:
     assert phase_of(game) is Phase.PLAYING
 
 
+@pytest.mark.parametrize("pressed", [pygame.K_ESCAPE, pygame.K_RETURN])
+def test_keys_right_after_opening_are_ignored(tmp_path: Path, pressed: int) -> None:
+    game, _ = make_game(tmp_path)
+    to_playing(game)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    for _ in range(3):
+        game.tick(0.1, [key(pressed)])
+        assert phase_of(game) is Phase.CONFIRM_ABORT
+    assert not (tmp_path / "result.json").exists()
+
+
 def test_escape_during_countdown_can_abort(tmp_path: Path) -> None:
     game, _ = make_game(tmp_path)
     advance(game, 1)
     assert phase_of(game) is Phase.COUNTDOWN
     game.tick(0.1, [key(pygame.K_ESCAPE)])
-    game.tick(0.1, [key(pygame.K_RETURN)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
     assert read_result(tmp_path)["status"] == "aborted"
 
 
@@ -352,7 +365,8 @@ def test_render_every_phase(tmp_path: Path) -> None:
     snap()
     game.tick(0.1, [key(pygame.K_ESCAPE)])
     snap()
-    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_RETURN)])
     bridge.is_connected = False
     game.tick(0.1)
     snap()
@@ -389,7 +403,7 @@ def test_pong_preparation_is_not_cut_by_time(tmp_path: Path) -> None:
     game.tick(0.1, [key(pygame.K_ESCAPE)])
     advance(game, 3600, step=1.0)
     assert phase_of(game) is Phase.CONFIRM_ABORT
-    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    game.tick(0.1, [key(pygame.K_RETURN)])
     to_playing(game)
     assert not (tmp_path / "result.json").exists()
 

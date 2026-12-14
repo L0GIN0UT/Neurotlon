@@ -15,6 +15,12 @@ namespace Neurotlon
         public const string SensorLeft = "Левый датчик";
         public const string SensorRight = "Правый датчик";
 
+        // Чей датчик потерян (экран паузы). Два датчика мышц нумеруются, как при назначении.
+        public const string Sensor1 = "Датчик 1";
+        public const string Sensor2 = "Датчик 2";
+        public const string SensorMuscle = "Датчик на мышце";
+        public const string SensorHead = "Датчик на голове";
+
         public const string CallVolunteer = "Позовите волонтёра";
 
         // Служебные экраны кита. Перенос строки — часть текста.
@@ -22,7 +28,7 @@ namespace Neurotlon
         public const string CountdownTitle = "Очки считаются";
         public const string SensorLostTitle = "Пауза: нет сигнала";
         public const string ConfirmAbortTitle = "Прервать игру?";
-        public const string ConfirmAbortKeys = "Enter — прервать\nEsc — играть дальше";
+        public const string ConfirmAbortKeys = "Enter — играть дальше\nEsc — прервать";
         public const string GameOver = "Игра окончена";
         public const string GameAborted = "Игра прервана";
         public const string LaunchFailed = "Игра не запустилась";          // подробность только в журнале

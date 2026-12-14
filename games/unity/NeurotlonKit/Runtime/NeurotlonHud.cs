@@ -52,6 +52,75 @@ namespace Neurotlon
             return values[index];
         }
 
+        // Делит строку на две по пробелу так, чтобы длинная из частей была как можно короче. Слова не разрываются;
+        // без пробела строка остаётся как есть.
+        public static string SplitWords(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            int best = -1, bestLength = int.MaxValue;
+            for (int i = text.IndexOf(' '); i >= 0; i = text.IndexOf(' ', i + 1))
+            {
+                int length = Math.Max(i, text.Length - i - 1);
+                if (length >= bestLength) continue;
+                best = i;
+                bestLength = length;
+            }
+            return best < 0 ? text : text.Substring(0, best) + "\n" + text.Substring(best + 1);
+        }
+
+        // Строки длиннее maxChars делятся по словам, пока не поместятся или не останется пробелов.
+        public static string WrapWords(string text, int maxChars)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            var lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].Length <= maxChars) continue;
+                string split = SplitWords(lines[i]);
+                if (split != lines[i]) lines[i] = WrapWords(split, maxChars);
+            }
+            return string.Join("\n", lines);
+        }
+
+        // Имя в поле шириной width: целиком и без разрыва слов. Сначала кегль fontSize в одну строку; если пришлось бы
+        // уменьшать заметно, имя из нескольких слов идёт в две строки. measure: ширина строки при данном кегле.
+        public static string FitName(string name, float width, int fontSize, Func<string, int, float> measure, out int size)
+        {
+            size = fontSize;
+            float full = measure(name, fontSize);
+            if (full <= width) return name;
+            float oneLine = width / full;
+            string split = SplitWords(name);
+            if (oneLine < 0.85f && split != name)
+            {
+                float longest = 0f;
+                foreach (string line in split.Split('\n')) longest = Mathf.Max(longest, measure(line, fontSize));
+                float twoLines = Mathf.Min(0.85f, width / longest);
+                if (twoLines > oneLine)
+                {
+                    size = Mathf.FloorToInt(fontSize * twoLines);
+                    return split;
+                }
+            }
+            size = Mathf.FloorToInt(fontSize * oneLine);
+            return name;
+        }
+
+        // То же для подписи IMGUI: ширина меряется стилем подписи, сам стиль не меняется.
+        public static void FitNameStyle(GUIStyle style, string name, float width, out string text, out int size)
+        {
+            int keep = style.fontSize;
+            bool wrap = style.wordWrap;
+            style.wordWrap = false;
+            text = FitName(name, width, keep, (line, fontSize) =>
+            {
+                style.fontSize = fontSize;
+                return style.CalcSize(new GUIContent(line)).x;
+            }, out size);
+            style.fontSize = keep;
+            style.wordWrap = wrap;
+        }
+
         // Стиль подписи счёта: одна строка, без переноса, без обрезки.
         public static void SingleLine(GUIStyle style)
         {
