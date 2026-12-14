@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
 from neurotlon_contracts.electrodes import Electrode, parse_items, to_items
@@ -65,6 +66,10 @@ class _Link:
     electrodes: tuple[Electrode, ...] | None = None  # только поток ЭЭГ
 
 
+def _in_thread(work: Callable[[], None]) -> None:
+    threading.Thread(target=work, name="discovery-restart", daemon=True).start()
+
+
 class _Listener:
     """Слушатель одного клиента: сообщения прежних клиентов (после перезапуска) отбрасываются."""
 
@@ -86,7 +91,11 @@ class SensorSession:
         clock: Callable[[], float] = time.monotonic,
         bridge_busy: Callable[[], bool] = lambda: False,
         hostname: str = "",
+        background: Callable[[Callable[[], None]], None] = _in_thread,
     ) -> None:
+        self._background = background
+        self._note: str | None = None  # что лаунчер сделал сам (перезапуск поиска)
+        self._started: dict[str, float] = {}  # начало подключения, для журнала
         self._hostname = hostname or socket.gethostname()
         self._unpicked = False  # поток ЭЭГ отключили руками: сами не назначаем до нового поиска
         self._factory = factory
@@ -151,6 +160,7 @@ class SensorSession:
             if found is None or found.item["kind"] != ROLE_KIND[role]:
                 return False
             self._touch()
+            self._note = None
             link = self._links.get(device_id)
             previous = self._assigned.get(role)
             for other, ref in list(self._active().items()):
@@ -183,6 +193,7 @@ class SensorSession:
             return False
         with self._lock:
             self._touch()
+            self._note = None
             previous = self._assigned.pop(role, None)
             if role == "eeg":
                 self._unpicked = True
@@ -211,6 +222,9 @@ class SensorSession:
     def _connect(self, client: DiscoveryClient, address: str, kind: str) -> None:
         with self._lock:
             self._links[address] = _Link("connecting", "", None, None, False, None, None)
+            self._started[address] = self._clock()
+            name = self._name(address)
+        log.info("подключаем датчик %s %s", name, address)
         if not client.send({"cmd": "connect", "id": address, "kind": kind}):
             with self._lock:
                 self._links.pop(address, None)
@@ -243,6 +257,9 @@ class SensorSession:
             with self._lock:
                 self._tried.clear()
                 self._unpicked = False
+                self._note = None
+                # неудачные пробуем заново
+                self._links = {a: x for a, x in self._links.items() if x.state != "failed"}
                 self._set_phase("scanning")
                 self._deadline = self._clock() + SCAN_AUTO_STOP_S
             if not client.send({"cmd": "scan", "on": True}):
@@ -300,6 +317,7 @@ class SensorSession:
                 self._generation += 1  # поздние сообщения этого клиента больше не нужны
                 self._links.clear()
                 self._deadline = None
+                self._note = None
                 if self._phase == "scanning":
                     self._set_phase("stopped")
             if client is not None:
@@ -353,8 +371,40 @@ class SensorSession:
             self._error = message
             self._deadline = None
 
+    # --- перезапуск зависшего поиска ---
+    def _restart(self, generation: int, hung: str) -> None:
+        """SDK завис на `hung`: новый процесс, остальные назначенные подключаются заново.
+
+        Сам `hung` и прежние неудачные остаются «не подключён» до «Повторить».
+        """
+        with self._start_lock:
+            with self._lock:
+                if self._closed or generation != self._generation:
+                    return
+                client, self._client = self._client, None
+                self._generation += 1
+                kept = {a: x for a, x in self._links.items() if x.state == "failed"}
+                name = self._name(hung)
+            log.warning("поиск датчиков завис на %s %s: перезапускаем", name, hung)
+            if client is not None:
+                client.close()  # прежний процесс должен отпустить датчики до нового
+            client = self._spawn()
+            if client is None:
+                return
+            with self._lock:
+                self._links = kept
+                self._tried = {*kept, hung}
+                self._note = texts.sensors_restarted(name)
+                self._set_phase("scanning")
+                self._deadline = self._clock() + SCAN_AUTO_STOP_S
+            if not client.send({"cmd": "scan", "on": True}):
+                self._fail(texts.SENSORS_DISCOVERY_LOST)
+
     # --- сообщения моста (из потока чтения) ---
     def handle_message(self, generation: int, message: dict[str, Any]) -> None:
+        if message["type"] == "stuck":  # закрытие процесса ждёт секунды: не в потоке чтения
+            self._background(partial(self._restart, generation, str(message["id"])))
+            return
         connects: list[tuple[str, str]] = []
         with self._lock:
             if generation != self._generation:
@@ -444,6 +494,7 @@ class SensorSession:
         address = str(message["id"])
         if address not in self._links and message["state"] != "failed":
             return  # отпущенное или чужое
+        self._log_link(address, message)
         self._links[address] = _Link(
             state=str(message["state"]),
             serial=str(message["serial"]),
@@ -461,6 +512,24 @@ class SensorSession:
             for role, ref in list(self._assigned.items()):
                 if ref.address == address and ref.serial != serial:
                     self._assigned[role] = replace(ref, serial=serial)
+
+    def _log_link(self, address: str, message: Mapping[str, Any]) -> None:
+        """Итог подключения в журнал: успех с длительностью или отказ с причиной. Под замком."""
+        state = message["state"]
+        if state not in ("connected", "failed") or address not in self._started:
+            return
+        took = self._clock() - self._started.pop(address)
+        name = self._name(address)
+        if state == "connected":
+            log.info("датчик %s %s подключён за %.1f с", name, address, took)
+        else:
+            reason = message.get("error")
+            log.warning("датчик %s %s не подключён за %.1f с: %s", name, address, took, reason)
+
+    def _name(self, address: str) -> str:
+        """Под замком."""
+        found = self._devices.get(address)
+        return str(found.item["name"]) if found else "Callibri"
 
     # --- сопоставление и снимок ---
     def _match(self, ref: DeviceRef) -> _Found | None:
@@ -503,7 +572,8 @@ class SensorSession:
             rows += [
                 self._row(f, None, None, now) for f in self._devices.values() if f.id not in used
             ]
-            return {"phase": self._phase, "error": self._error, "devices": rows}
+            view = {"phase": self._phase, "error": self._error, "devices": rows}
+            return {**view, "note": self._note} if self._note else view
 
     def _row(
         self, found: _Found, role: str | None, ref: DeviceRef | None, now: float

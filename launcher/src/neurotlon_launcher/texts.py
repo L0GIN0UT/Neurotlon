@@ -71,6 +71,10 @@ def sensors_unassigned(roles: str) -> str:
     return f"Назначьте датчики: {roles}"
 
 
+def sensors_restarted(name: str) -> str:
+    return f"{name} завис: поиск перезапущен, остальные датчики подключаются заново"
+
+
 def sensors_discovery_failed(reason: str) -> str:
     return f"Не удалось запустить поиск датчиков: {reason}"
 
