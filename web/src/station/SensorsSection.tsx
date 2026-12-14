@@ -56,25 +56,7 @@ export function SensorsSection({
         onChange={(sensors) => setFields((f) => ({ ...f, sensors }))}
       />
       <span className="setup-hint">{t.SETUP.sensorsModeHint[fields.sensors] ?? ''}</span>
-      {program && (
-        <>
-          <NeuroPlayStatus view={program} send={send} noStream={noStream} />
-          <label className="setup-field">
-            <span className="setup-label">{t.SETUP.neuroplayPath}</span>
-            <span className="setup-input">
-              <input
-                value={fields.neuroplay_path ?? ''}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(event) => {
-                  const neuroplay_path = event.target.value
-                  setFields((f) => ({ ...f, neuroplay_path }))
-                }}
-              />
-            </span>
-          </label>
-        </>
-      )}
+      {program && <NeuroPlayStatus view={program} send={send} noStream={noStream} />}
       {fields.sensors === 'hardware' && (
         <SensorList
           sensors={state.sensors}
@@ -85,6 +67,23 @@ export function SensorsSection({
           notice={notice}
           frozen={frozen}
         />
+      )}
+      {/* путь нужен редко: ниже списка, чтобы поиск и его ошибки были на виду */}
+      {program && (
+        <label className="setup-field">
+          <span className="setup-label">{t.SETUP.neuroplayPath}</span>
+          <span className="setup-input">
+            <input
+              value={fields.neuroplay_path ?? ''}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => {
+                const neuroplay_path = event.target.value
+                setFields((f) => ({ ...f, neuroplay_path }))
+              }}
+            />
+          </span>
+        </label>
       )}
     </div>
   )

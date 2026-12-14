@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { BackButton } from './BackButton.tsx'
 import type { BridgeConfig } from './bridge.ts'
 import {
@@ -91,18 +92,21 @@ function StepRing({ step }: { step: CalibrationStepView }) {
  * блока ничего не перерисовывается. Отсчёт перед блоком крупно виден в центре. */
 function EegTimer({ step }: { step: CalibrationStepView }) {
   const number = blockNumber(step)
-  if (!number) return null
+  const counting = number !== null && typeof step.prep_left_s !== 'number' && secondsLeft(step) !== null
+  // обе строки заняты всегда: карточка этапа не меняет высоту между блоками и на отсчёте
   return (
     <div className="eeg-timer" data-testid="eeg-timer">
-      <p className="step-number" data-testid="step-number">
-        {number}
+      <p className="step-number" data-testid={number ? 'step-number' : undefined}>
+        {number ?? '\u00a0'}
       </p>
-      {typeof step.prep_left_s !== 'number' && secondsLeft(step) !== null && (
-        <div className="eeg-timer-row">
-          <span className="eeg-timer-label">{t.CALIB.timeLeft}</span>
-          <Countdown step={step} />
-        </div>
-      )}
+      <div className="eeg-timer-row">
+        {counting && (
+          <>
+            <span className="eeg-timer-label">{t.CALIB.timeLeft}</span>
+            <Countdown step={step} />
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -251,7 +255,8 @@ function ConnectingPanel({
   const noStream = state.sensors.some((s) => s.signal === 'eeg' && s.status !== 'connected')
   return (
     <div className="calib-running calib-connecting" data-testid="calib-connecting">
-      {!state.connect_error && <div className="spinner" aria-hidden />}
+      {/* место кольца занято и при ошибке: верх экрана не прыгает */}
+      <div className={`spinner${state.connect_error ? ' spinner-off' : ''}`} aria-hidden />
       <h2 className="calib-big-title" aria-live="polite">
         {t.CALIB.connectingTitle}
       </h2>
@@ -375,11 +380,12 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
   if (asking && canSimplify) return <SimplifyQuestion send={send} close={() => setAsking(false)} />
   return (
     <div className="calib-fail" role="alert">
+      {/* отдельно от ошибки и первым: участник всё ещё может сидеть с закрытыми глазами */}
+      {isEegStep(step) && <p className="eeg-open-eyes">{t.CALIB.eeg.finished}</p>}
       <span className="badge badge-bad">
         <Icon name="x" />
       </span>
       <h2>{t.CALIB.failedTitle}</h2>
-      {isEegStep(step) && <p className="eeg-open-eyes">{t.CALIB.eeg.finished}</p>}
       {perPlayer ? (
         <ul className="calib-fail-list">
           {targets.map((signal) => (
@@ -408,7 +414,7 @@ function FailedPanel({ step, state, send }: { step: CalibrationStepView; state: 
             <button
               key={signal}
               type="button"
-              className="ghost"
+              className="go"
               data-primary={i === 0 ? '' : undefined}
               autoFocus={i === 0}
               onClick={() => send({ action: 'calibration_retry', value: signal })}
@@ -547,6 +553,7 @@ function CheckPanel({
         ))}
       </ul>
       <div className="calib-actions">
+        <BackButton send={send} />
         <div className="calib-actions-side">
           {recalibrations(state).map((button) => (
             <button
@@ -559,19 +566,16 @@ function CheckPanel({
             </button>
           ))}
         </div>
-        <div className="calib-actions-side">
-          <BackButton send={send} />
-          <button
-            type="button"
-            className="go"
-            data-primary=""
-            autoFocus
-            onClick={() => send({ action: 'calibration_continue' })}
-          >
-            {t.CALIB.proceed}
-            <Icon name="arrow" />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="go"
+          data-primary=""
+          autoFocus
+          onClick={() => send({ action: 'calibration_continue' })}
+        >
+          {t.CALIB.proceed}
+          <Icon name="arrow" />
+        </button>
       </div>
     </div>
   )
@@ -618,6 +622,7 @@ export function CalibrationScreen({
   config,
   send,
   neuroplay = null,
+  notice = null,
 }: {
   state: CalibratingState
   discipline: string
@@ -625,6 +630,8 @@ export function CalibrationScreen({
   send: Send
   /** Программа повязки на стенде дартса. */
   neuroplay?: NeuroPlayView | null
+  /** Замечания сервера: в боковой колонке, чтобы не отнимать высоту у шага. */
+  notice?: ReactNode
 }) {
   const active = activeStep(state)
   const failed = state.steps.find((s) => s.status === 'failed')
@@ -640,7 +647,8 @@ export function CalibrationScreen({
   else if (review) main = <CheckPanel state={state} discipline={discipline} config={config} send={send} />
   else if (connecting && (state.sensors.length > 0 || state.connect_error)) main = <ConnectingPanel state={state} send={send} neuroplay={neuroplay} />
   else if (stage === 'intro') main = <IntroPanel state={state} send={send} />
-  else if (active && isEegStep(active) && stage === 'running') main = <EyesPanel step={active} send={send} />
+  else if (active && isEegStep(active) && stage === 'running')
+    main = <EyesPanel step={active} number={stepNumber(state, active)} send={send} />
   else if (stage === 'countdown') main = <CountdownPanel step={active} state={state} send={send} />
   else if (active) {
     main = (
@@ -657,6 +665,9 @@ export function CalibrationScreen({
       <div className="calib-running">
         <div className="spinner" aria-hidden />
         <p className="lead">{t.CALIB.link.connecting}</p>
+        <div className="calib-actions calib-actions-end">
+          <BackButton send={send} />
+        </div>
       </div>
     )
   }
@@ -667,7 +678,7 @@ export function CalibrationScreen({
         <h1>{t.CALIB.title}</h1>
         {!connecting && <TopChips state={state} />}
       </header>
-      <div className="calib-body">
+      <div className={`calib-body${state.steps.length === 0 && !notice ? ' calib-body-solo' : ''}`}>
         <div className="calib-side">
           <ol className="calib-steps" aria-label={t.CALIB.steps}>
             {state.steps.map((step) => (
@@ -676,6 +687,7 @@ export function CalibrationScreen({
           </ol>
           {/* под шагами, а не в шапке: появление замечания не сдвигает центр экрана и кнопки */}
           <SignalWarnings state={state} />
+          {notice}
         </div>
         <section className="calib-main">{main}</section>
       </div>

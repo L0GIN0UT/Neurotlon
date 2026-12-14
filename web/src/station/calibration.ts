@@ -90,7 +90,8 @@ const sensorKey = (sensor: SensorView): string => sensor.status ?? sensor.state
 
 /** Подпись состояния датчика: «подключён», «подключаем», «не найден». */
 export const sensorStateText = (sensor: SensorView): string =>
-  t.CALIB.sensorState[sensorKey(sensor)] ?? sensorKey(sensor)
+  // мост отчаялся восстановить поток: «подключён» по Bluetooth уже неправда
+  sensor.gave_up ? t.CALIB.sensorGaveUp : (t.CALIB.sensorState[sensorKey(sensor)] ?? sensorKey(sensor))
 
 export const stepSubtitle = (step: CalibrationStepView): string => t.CALIB.stepSubtitles[step.step]
 
@@ -265,6 +266,7 @@ export const stepFor = (
 export type SensorTone = 'good' | 'warn' | 'bad' | 'muted'
 
 export function sensorTone(sensor: SensorView): SensorTone {
+  if (sensor.gave_up) return 'bad'
   switch (sensorKey(sensor)) {
     case 'connected':
     case 'ok':

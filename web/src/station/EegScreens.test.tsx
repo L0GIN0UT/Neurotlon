@@ -100,7 +100,7 @@ describe('after the blocks', () => {
 
   it('asks to open the eyes, shows the reason and repeats all blocks', () => {
     render(view(failed()))
-    expect(screen.getByRole('alert').textContent).toContain('Скажите: откройте глаза')
+    expect(screen.getByRole('alert').textContent).toContain('Сначала скажите участнику: откройте глаза')
     expect(screen.getByRole('alert').textContent).toContain('мало чистого сигнала')
     expect(screen.queryByRole('button', { name: 'Играть по упрощённой шкале' })).toBeNull()
     fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Повторить' }))
@@ -116,7 +116,7 @@ describe('after the blocks', () => {
 
   it('checks the signal, asks to open the eyes and redoes the EEG as one step', () => {
     render(view(calibrating({ ready: true, current: null, steps: [step(done), eegStep(done)] })))
-    expect(screen.getByTestId('open-eyes').textContent).toBe('Скажите: откройте глаза')
+    expect(screen.getByTestId('open-eyes').textContent).toBe('Сначала скажите участнику: откройте глаза')
     expect(screen.getByText('Закройте глаза: линия ЭЭГ растёт. Откройте: падает')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Перекалибровать ЭЭГ' }))
     expect(send).toHaveBeenCalledWith({ action: 'calibration_retry', value: 'eeg' })

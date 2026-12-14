@@ -5,6 +5,7 @@ import { cameraConstraints, listCameras } from './camera.ts'
 import type { CameraInfo } from './camera.ts'
 import { Icon } from './Icon.tsx'
 import { BreakablePath, Notice } from './Notice.tsx'
+import { ScrollColumn } from './ScrollColumn.tsx'
 import { Select } from './Select.tsx'
 import { SensorsSection } from './SensorsSection.tsx'
 import { ReachOption, RecordOption, StationOptions } from './StationOptions.tsx'
@@ -201,56 +202,69 @@ export function SetupScreen({
 
   return (
     <form className="setup" onSubmit={check} data-phase={state.phase}>
-      <div className="setup-card card">
-        <div className="setup-scroll">
+      <div className={`setup-card card${state.sensors_available ? '' : ' setup-card-one'}`}>
+        <header className="setup-head">
           <h1 className="setup-title">{t.SETUP.title}</h1>
           <p className="setup-lead">{t.SETUP.lead}</p>
+        </header>
 
+        <div className="setup-columns">
           <fieldset className="setup-fields" disabled={saved}>
-            <Field
-              label={t.SETUP.server}
-              value={fields.server_url}
-              placeholder={t.SETUP.serverHint}
-              onChange={set('server_url')}
-              autoFocus
-            />
-            <Field
-              label={t.SETUP.token}
-              hint={state.has_token ? t.SETUP.tokenSaved : t.SETUP.tokenHint}
-              value={fields.token}
-              placeholder={state.has_token ? '••••••••••••' : ''}
-              type={showToken ? 'text' : 'password'}
-              onChange={set('token')}
-              action={{ label: showToken ? t.SETUP.hide : t.SETUP.show, onClick: () => setShowToken((v) => !v) }}
-            />
-            <Field
-              label={t.SETUP.game}
-              hint={state.games_bundled ? t.SETUP.gameAutoHint : undefined}
-              value={fields.game_path}
-              placeholder={state.games_bundled ? t.SETUP.gameAuto : t.SETUP.gameHint}
-              onChange={set('game_path')}
-              action={pick('game', 'game_path')}
-            />
-            <CameraPicker value={fields.camera} onChange={set('camera')} />
-            <StationOptions state={state} fields={fields} setFields={setFields} />
-            <ReachOption state={state} fields={fields} setFields={setFields} />
-            <SensorsSection
-              state={state}
-              fields={fields}
-              setFields={setFields}
-              send={send}
-              notice={saved ? null : commandError}
-              frozen={saved}
-            />
-            <RecordOption state={state} fields={fields} setFields={setFields} />
-            <Field
-              label={t.SETUP.cert}
-              hint={t.SETUP.certHint}
-              value={fields.ca_file}
-              placeholder=""
-              onChange={set('ca_file')}
-              action={pick('cert', 'ca_file')}
-            />
+            <ScrollColumn>
+              <Field
+                label={t.SETUP.server}
+                value={fields.server_url}
+                placeholder={t.SETUP.serverHint}
+                onChange={set('server_url')}
+                autoFocus
+              />
+              <Field
+                label={t.SETUP.token}
+                hint={state.has_token ? t.SETUP.tokenSaved : t.SETUP.tokenHint}
+                value={fields.token}
+                placeholder={state.has_token ? '••••••••••••' : ''}
+                type={showToken ? 'text' : 'password'}
+                onChange={set('token')}
+                action={{ label: showToken ? t.SETUP.hide : t.SETUP.show, onClick: () => setShowToken((v) => !v) }}
+              />
+              <Field
+                label={t.SETUP.game}
+                hint={state.games_bundled ? t.SETUP.gameAutoHint : undefined}
+                value={fields.game_path}
+                placeholder={state.games_bundled ? t.SETUP.gameAuto : t.SETUP.gameHint}
+                onChange={set('game_path')}
+                action={pick('game', 'game_path')}
+              />
+              {ready && state.game && (
+                <span className="setup-hint">
+                  {t.SETUP.gameWillRun}: <BreakablePath path={state.game} />
+                </span>
+              )}
+              <Field
+                label={t.SETUP.cert}
+                hint={t.SETUP.certHint}
+                value={fields.ca_file}
+                placeholder=""
+                onChange={set('ca_file')}
+                action={pick('cert', 'ca_file')}
+              />
+              <CameraPicker value={fields.camera} onChange={set('camera')} />
+              <StationOptions state={state} fields={fields} setFields={setFields} />
+              <ReachOption state={state} fields={fields} setFields={setFields} />
+            </ScrollColumn>
+            {state.sensors_available && (
+              <ScrollColumn>
+                <SensorsSection
+                  state={state}
+                  fields={fields}
+                  setFields={setFields}
+                  send={send}
+                  notice={saved ? null : commandError}
+                  frozen={saved}
+                />
+                <RecordOption state={state} fields={fields} setFields={setFields} />
+              </ScrollColumn>
+            )}
           </fieldset>
         </div>
 
@@ -274,10 +288,11 @@ export function SetupScreen({
                   <b>
                     {t.SETUP.connected} «{t.DISCIPLINE_NAMES[state.discipline] ?? state.discipline}»
                   </b>
-                  <div>{state.players_needed === 2 ? t.SETUP.playersTwo : t.SETUP.playersOne}</div>
+                  {' · '}
+                  {state.players_needed === 2 ? t.SETUP.playersTwo : t.SETUP.playersOne}
                   {state.game && (
-                    <div className="notice-sub" data-testid="setup-game">
-                      {t.SETUP.gameWillRun}: <BreakablePath path={state.game} />
+                    <div className="notice-sub setup-game" data-testid="setup-game" title={state.game}>
+                      {t.SETUP.gameWillRun}: {fileName(state.game)}
                     </div>
                   )}
                 </Notice>
@@ -307,6 +322,8 @@ export function SetupScreen({
     </form>
   )
 }
+
+const fileName = (path: string): string => path.split(/[/\\]/).pop() ?? path
 
 function same(a: SetupFields, b: SetupFields): boolean {
   return (

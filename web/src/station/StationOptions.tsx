@@ -138,7 +138,7 @@ export function StationOptions({ state, fields, setFields }: OptionProps) {
         <span>{t.SETUP.singleSensor}</span>
       </label>
       <span className="setup-hint">{t.SETUP.singleSensorHint}</span>
-      {state.roles_hint && (
+      {state.roles_hint && !fields.single_sensor && (
         <Notice tone="warn" testId="roles-hint">
           {state.roles_hint}
         </Notice>

@@ -2,6 +2,7 @@ import { motion } from 'motion/react'
 import { DisciplineIcon } from '../shared/icons/DisciplineIcon.tsx'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
+import { BreakablePath } from './Notice.tsx'
 import { playerName, teamColor } from './model.ts'
 import * as t from './texts.ts'
 import type { CandidateView, Command, RejectedItem } from './types.ts'
@@ -260,13 +261,15 @@ export function RejectedScreen({
         )}
       </div>
       <div className="rejected-actions">
-        {exportedTo && <span className="good">{t.exportedTo(exportedTo)}</span>}
-        <button type="button" className="play" onClick={() => send({ action: 'export_rejected' })}>
-          {t.EXPORT}
-        </button>
-        <button type="button" className="ghost wide" onClick={() => send({ action: 'close_rejected' })}>
+        <button type="button" className="ghost" onClick={() => send({ action: 'close_rejected' })}>
           <Icon name="back" />
           {t.BACK}
+        </button>
+        <span className="good rejected-path">
+          {exportedTo && <BreakablePath path={t.exportedTo(exportedTo)} />}
+        </span>
+        <button type="button" className="go" onClick={() => send({ action: 'export_rejected' })}>
+          {t.EXPORT}
         </button>
       </div>
     </div>

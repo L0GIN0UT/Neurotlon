@@ -256,7 +256,7 @@ export const CALIB = {
     next: { open: 'Дальше скажете: «Откройте глаза»', closed: 'Дальше скажете: «Закройте глаза»' },
     last: 'Это последний блок',
     startsIn: (n: number): string => `Запись начнётся через ${n}`,
-    finished: 'Скажите: откройте глаза',
+    finished: 'Сначала скажите участнику: откройте глаза',
   },
   stepNumber: (n: number, total: number, what: string): string => `Шаг ${n} из ${total} · ${what}`,
   blockNumber: (n: number, total: number): string => `Блок ${n} из ${total}`,
@@ -329,6 +329,7 @@ export const CALIB = {
   burstLabel: 'отметка',
   sensorsLabel: 'Датчики',
   sensorWord: 'Датчик',
+  sensorGaveUp: 'связь не восстановилась',
   sensorNames: {
     eeg: 'Датчик ЭЭГ',
     emg: 'Датчик ЭМГ',

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 
 export interface SelectOption {
@@ -24,6 +24,20 @@ export function Select({ labelId, value, options, onChange, disabled = false }: 
   const [active, setActive] = useState(0)
   const root = useRef<HTMLDivElement>(null)
   const listId = useId()
+  // куда открыть список и сколько ему высоты: у края колонки он иначе срезается
+  const [place, setPlace] = useState<{ up: boolean; height?: number }>({ up: false })
+  useLayoutEffect(() => {
+    const element = root.current
+    if (!open || !element) return
+    const box = element.getBoundingClientRect()
+    const clip = element.closest('.setup-col')?.getBoundingClientRect()
+    const below = (clip?.bottom ?? window.innerHeight) - box.bottom
+    const above = box.top - (clip?.top ?? 0)
+    const need = element.querySelector('ul')?.scrollHeight ?? 0
+    const up = below < need && above > below
+    const room = Math.floor((up ? above : below) - 8)
+    setPlace(room > 0 ? { up, height: room } : { up })
+  }, [open, options.length])
   const selected = Math.max(
     0,
     options.findIndex((option) => option.value === value),
@@ -106,7 +120,13 @@ export function Select({ labelId, value, options, onChange, disabled = false }: 
         </svg>
       </button>
       {open && (
-        <ul className="select-list" role="listbox" id={listId} aria-labelledby={labelId}>
+        <ul
+          className={`select-list${place.up ? ' select-list-up' : ''}`}
+          style={place.height === undefined ? undefined : { maxHeight: `min(22rem, ${place.height}px)` }}
+          role="listbox"
+          id={listId}
+          aria-labelledby={labelId}
+        >
           {options.map((option, index) => (
             <li
               key={option.value}

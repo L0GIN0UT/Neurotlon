@@ -367,6 +367,17 @@ export function SensorList({
       </div>
       {view.phase === 'error' && view.error && <Notice tone="bad">{view.error}</Notice>}
       {notice && <Notice tone="bad" testId="sensors-notice">{notice}</Notice>}
+      {/* выше ролей: иначе «не найдены» оказывается под краем колонки */}
+      {nothingFound && free.length === 0 && !frozen && (
+        <Notice tone="warn" testId="sensors-none">
+          <b>{t.SETUP.sensorsNone}</b>
+          <ul>
+            {t.SETUP.sensorsNoneTips.map((tip) => (
+              <li key={tip}>{tip}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
 
       {!rolesKnown ? (
         <p className="setup-hint">{t.SETUP.sensorsNeedCheck}</p>
@@ -383,7 +394,7 @@ export function SensorList({
         </section>
       )}
 
-      {(free.length > 0 || (!frozen && (scanning || nothingFound))) && (
+      {(free.length > 0 || (!frozen && scanning)) && (
       <section aria-labelledby="sensors-found-title">
         <h3 className="sensors-title" id="sensors-found-title">
           {t.SETUP.sensorsFoundTitle}
@@ -394,18 +405,9 @@ export function SensorList({
               <FoundRow key={d.id} d={d} roles={roles} titles={titles} rolesKnown={rolesKnown} assignedRoles={assignedRoles} send={send} onAssigned={setPending} />
             ))}
           </ul>
-        ) : nothingFound ? (
-          <Notice tone="warn" testId="sensors-none">
-            <b>{t.SETUP.sensorsNone}</b>
-            <ul>
-              {t.SETUP.sensorsNoneTips.map((tip) => (
-                <li key={tip}>{tip}</li>
-              ))}
-            </ul>
-          </Notice>
-        ) : scanning ? (
+        ) : (
           <p className="setup-hint">{t.SETUP.sensorsWaiting}</p>
-        ) : null}
+        )}
       </section>
       )}
     </div>

@@ -43,6 +43,12 @@ function LinkChip({ snapshot, connection }: { snapshot: Snapshot | null; connect
   // после «Сохранить» ядро само выходит и запускается заново: обрыв связи тут не ошибка
   const restarting = snapshot?.state.kind === 'setup' && snapshot.state.phase === 'saved'
   if (connection === 'lost' && !restarting) return <Chip tone="bad" icon="offline">{t.BRIDGE_LOST}</Chip>
+  const setup = snapshot?.state.kind === 'setup' ? snapshot.state : null
+  // на настройке связи с сервером ещё нет: говорим только о том, что уже проверено
+  if (setup && (setup.phase === 'ok' || setup.phase === 'saved')) {
+    return <Chip tone="good" icon="dot">{t.LINK.live}</Chip>
+  }
+  if (setup && setup.phase !== 'checking') return null
   const online = snapshot?.status.online
   if (online === true) return <Chip tone="good" icon="dot">{t.LINK.live}</Chip>
   if (online === false) return <Chip tone="warn" icon="offline">{t.LINK.lost}</Chip>
