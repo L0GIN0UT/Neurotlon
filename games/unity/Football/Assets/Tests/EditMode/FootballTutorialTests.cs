@@ -170,9 +170,9 @@ namespace Neurotlon.Games.Football.Tests
         public void HintsNameTheSensorsAndNoBodyParts()
         {
             string two = FootballTutorial.TextFor(TutorialStep.Steer, SensorMode.Two);
-            StringAssert.Contains(NeurotlonTexts.Sensor1Left, two);
-            StringAssert.Contains(NeurotlonTexts.Sensor2Right, two);
-            StringAssert.StartsWith(NeurotlonTexts.Tense, FootballTutorial.TextFor(TutorialStep.Steer, SensorMode.One));
+            StringAssert.Contains(NeurotlonTexts.SensorLeft, two);
+            StringAssert.Contains(NeurotlonTexts.SensorRight, two);
+            StringAssert.StartsWith("Напрягите мышцу", FootballTutorial.TextFor(TutorialStep.Steer, SensorMode.One));
             StringAssert.StartsWith(NeurotlonTexts.TenseSharply, FootballTutorial.TextFor(TutorialStep.Strike, SensorMode.One));
             foreach (var mode in new[] { SensorMode.One, SensorMode.Two })
                 foreach (var step in FootballTutorial.Steps)
@@ -180,7 +180,9 @@ namespace Neurotlon.Games.Football.Tests
                     string text = FootballTutorial.TextFor(step, mode).ToLowerInvariant();
                     StringAssert.DoesNotContain("рук", text);
                     StringAssert.DoesNotContain("ног", text);
-                    Assert.LessOrEqual(text.Split('\n').Length, 2);
+                    Assert.LessOrEqual(text.Split('\n').Length, 3);
+                    StringAssert.DoesNotContain("датчик 1", text);
+                    StringAssert.DoesNotContain("датчик 2", text);
                 }
         }
 

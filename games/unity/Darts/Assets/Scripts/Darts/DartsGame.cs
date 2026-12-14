@@ -48,7 +48,6 @@ namespace Neurotlon.Games.Darts
         static readonly Color Cream = new Color(0.96f, 0.89f, 0.74f, 1f);
         static readonly Color PlaqueFill = new Color(0.09f, 0.055f, 0.035f, 0.90f);
         static readonly Color Cyan = new Color(0.3f, 0.9f, 1f, 1f);
-        const string PracticeLabel = "Тренировка";
         static readonly Color ReticleColor = Color.white;
         // цвета очков; на лице мишени (make_face.py) те же тона, чуть темнее
         static readonly Color ZoneTwo = new Color(0.15f, 1f, 0.40f, 1f);
@@ -120,11 +119,11 @@ namespace Neurotlon.Games.Darts
         {
             return new[]
             {
-                "Закройте глаза и откройте, когда почувствуете, что пора",
-                "Закройте глаза, откройте по ощущению и бросьте, пока круг узкий. " + (Bridge.BurstSupported
-                    ? NeurotlonTexts.TenseSharply
-                    : NeurotlonTexts.TenseSharply + " выше линии, затем расслабьте"),
-                "Теперь резко и сильно: слабый бросок не долетает до мишени",
+                "Закройте глаза\nПока закрыты, круг сужается\nОткройте сами",
+                "Закройте глаза: круг сузится\nОткройте сами\n" + (Bridge.BurstSupported
+                    ? "Пока узкий — резко напрягите мышцу"
+                    : "Напрягите мышцу выше линии\nПотом расслабьте"),
+                "Напрягите мышцу сильнее\nПри слабом броске дротик не долетит",
             };
         }
 
@@ -180,7 +179,6 @@ namespace Neurotlon.Games.Darts
         }
 
         protected override float TrialBannerHeight { get { return TrialBannerAt; } }
-        protected override bool ShowsPracticeLabel { get { return true; } }
 
         // Новые правила и источник рывков: тренировочные для обучения и пробы, зачётные для игры.
         void StartRules(bool practice)
@@ -236,7 +234,7 @@ namespace Neurotlon.Games.Darts
             DrawPopup(s);
         }
 
-        // Верхняя плашка тренировки: имя и подпись «Тренировка» вместо счёта (бросков сколько угодно).
+        // Верхняя плашка обучения и тренировки: имя и подпись вместо счёта (бросков сколько угодно).
         void DrawPracticeTop(float px, float plaqueW, float s)
         {
             var top = new Rect(px, 22f * s, plaqueW, 92f * s);
@@ -245,8 +243,8 @@ namespace Neurotlon.Games.Darts
             OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
             NeurotlonHud.SingleLine(scoreStyle);
             scoreStyle.alignment = TextAnchor.MiddleRight;
-            Rect label = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, PracticeLabel, scoreStyle.fontSize, plaqueW * 0.2f);
-            OutlinedLabel(label, PracticeLabel, scoreStyle);
+            Rect label = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, NoScoreLabel, scoreStyle.fontSize, plaqueW * 0.2f);
+            OutlinedLabel(label, NoScoreLabel, scoreStyle);
         }
 
         // Убрать воткнутые и летящие дротики: песочница не должна оставлять следов на мишени.
@@ -299,7 +297,7 @@ namespace Neurotlon.Games.Darts
             if (rules == null) return base.FinishedMessage();
             int best = tuning.Throws * 2;
             if (Launch.MaxPoints > 0) best = Mathf.Min(best, Launch.MaxPoints);
-            return "Результат: " + finalPoints + " из " + best;
+            return "Ваши очки: " + finalPoints + " из " + best;
         }
 
         // --- экран игрока ---
@@ -356,7 +354,7 @@ namespace Neurotlon.Games.Darts
             DrawBar(new Rect(bottom.x + pad, y, barW, barH), "КРУГ", narrow,
                 eyesStep && rules != null && rules.Circle.IsNarrow ? new Color(0.4f, 1f, 0.5f) : Cyan,
                 eyesStep ? tuning.NarrowFrom : -1f, s);
-            DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), "МЫШЦА", lastEmg,
+            DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), "СИЛА БРОСКА", lastEmg,
                 lastEmg >= tuning.MinForce ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.75f, 0.2f), tuning.MinForce, s);
         }
 
@@ -372,8 +370,9 @@ namespace Neurotlon.Games.Darts
                 popupStyle.normal.textColor = c;
                 if (popupShort) popupStyle.fontSize = Mathf.RoundToInt(60f * s);      // длинная надпись мельче
                 NeurotlonHud.SingleLine(popupStyle);
-                string text = popupShort ? "не долетел" : (popupPoints > 0 ? "+" + popupPoints : "мимо");
-                OutlinedLabel(new Rect(w * 0.5f + h * 0.36f, h * 0.5f - 60f * s, w * 0.2f, 120f * s), text, popupStyle);
+                string text = popupShort ? "не долетел:\nсильнее" : (popupPoints > 0 ? "+" + popupPoints : "мимо");
+                float tall = (popupShort ? 180f : 120f) * s;          // две строки: в одну не помещается у края экрана
+                OutlinedLabel(new Rect(w * 0.5f + h * 0.36f, h * 0.5f - tall * 0.5f, w * 0.2f, tall), text, popupStyle);
             }
         }
 

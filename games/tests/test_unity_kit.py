@@ -497,13 +497,26 @@ def test_darts_takes_the_circle_times_and_the_eyes_from_the_kit() -> None:
     assert "Bridge.EyesClosed" in game
 
 
-def test_unity_player_texts_do_not_name_what_the_player_cannot_control() -> None:
+FORBIDDEN_ON_SCREEN = (
+    "мозг",
+    "рука",
+    "руку",
+    "внимани",
+    "сосредоточ",
+    "по ощущению",
+    "когда почувствуете",
+    "зачет",
+    "зачёт",
+)
+
+
+def test_unity_player_texts_do_not_use_forbidden_words() -> None:
     games = ROOT / "games" / "unity"
     files = [*RUNTIME.glob("*.cs"), *games.glob("*/Assets/Scripts/**/*.cs")]
     for path in files:
         code = re.sub(r"//[^\n]*", "", path.read_text("utf-8-sig"))
         for text in re.findall(r'"((?:[^"\\\n]|\\.)*)"', code):
-            for word in ("мозг", "рука", "руку", "вниман", "сосредоточ"):
+            for word in FORBIDDEN_ON_SCREEN:
                 assert word not in text.lower(), f"{path.name}: {text}"
 
 

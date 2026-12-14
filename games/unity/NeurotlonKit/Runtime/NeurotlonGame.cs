@@ -51,7 +51,6 @@ namespace Neurotlon
         NeurotlonTutorial tutorial;
         NeurotlonTrial trial;
         bool aborted;
-        string startupError;
         readonly NeurotlonCalibrationWatch calibrationWatch = new NeurotlonCalibrationWatch();
         readonly NeurotlonControl control = new NeurotlonControl();
         List<string> lostNames = new List<string>();
@@ -73,7 +72,6 @@ namespace Neurotlon
             catch (NeurotlonLaunchException e)
             {
                 // без launch.json писать результат некуда: ошибка в лог и код выхода 2
-                startupError = e.Message;
                 Debug.LogError("Нейротлон: " + e.Message);
                 Application.Quit(2);
                 return;
@@ -232,8 +230,11 @@ namespace Neurotlon
         // Проба закончилась (время вышло или Enter): уберите песочницу.
         protected virtual void OnTrialEnd() { }
 
-        // Игра сама пишет «Тренировка» на плашке счёта во время пробы: тогда плашка кита это слово не повторяет.
-        protected virtual bool ShowsPracticeLabel { get { return false; } }
+        // Что писать на плашке счёта вместо очков: в обучении «Обучение», в пробе «Тренировка».
+        protected string NoScoreLabel { get { return CurrentStage == Stage.Tutorial ? NeurotlonTexts.Learning : NeurotlonTexts.Practice; } }
+
+        // Игра прервана (result.json с aborted), а не доиграна.
+        protected bool Aborted { get { return aborted; } }
 
         // Где стоит плашка пробы: доля высоты экрана, где её центр. По умолчанию под верхней плашкой игры.
         protected virtual float TrialBannerHeight { get { return 0.17f; } }
@@ -277,7 +278,7 @@ namespace Neurotlon
         bool InOutro { get { return CurrentStage == Stage.Finished && !aborted && EndStageAt(finishedFor, OutroSeconds) == EndStage.Outro; } }
 
         // Надпись на экране после окончания игры.
-        protected virtual string FinishedMessage() { return "Игра окончена"; }
+        protected virtual string FinishedMessage() { return NeurotlonTexts.GameOver; }
 
         // Очки по методике. Зовётся один раз, когда время вышло.
         protected virtual IList<ResultEntryData> BuildResult()
@@ -553,7 +554,7 @@ namespace Neurotlon
             if (Launch == null)
             {
                 EnsureStyles();
-                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Нет launch.json: " + startupError, medium);
+                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), NeurotlonTexts.LaunchFailed + "\n" + NeurotlonTexts.CallVolunteer, medium);
                 return;
             }
             EnsureStyles();
@@ -567,7 +568,7 @@ namespace Neurotlon
             switch (CurrentStage)
             {
                 case Stage.Connecting:
-                    Label(cx, cy, "Подключение к датчикам…", big);
+                    Label(cx, cy, NeurotlonTexts.Connecting, big);
                     break;
                 case Stage.Tutorial:
                     DrawTutorial(tutorial.Index);
@@ -578,7 +579,7 @@ namespace Neurotlon
                     DrawTrialBanner();
                     break;
                 case Stage.Countdown:
-                    Label(cx, cy - 120, "Приготовьтесь", medium);
+                    Label(cx, cy - 120, NeurotlonTexts.CountdownTitle, medium);
                     Label(cx, cy, Mathf.Max(1, Mathf.CeilToInt(countdownLeft)).ToString(), big);
                     break;
                 case Stage.Playing:
@@ -586,18 +587,17 @@ namespace Neurotlon
                     if (!DrawsOwnTimer) Label(cx, 40, TimerText(), big);
                     break;
                 case Stage.SensorLost:
-                    Label(cx, cy - 60, "Датчик потерян", big);
-                    Label(cx, cy + 10, "Игра на паузе, проверьте датчик", medium);
-                    Label(cx, cy + 60, "Если связь не вернётся, игра прервётся через "
-                        + Mathf.Max(0, Mathf.CeilToInt(LostAbortSeconds - lostFor)) + " с", small);
+                    Label(cx, cy - 60, NeurotlonTexts.SensorLostTitle, big);
+                    Label(cx, cy + 10, NeurotlonTexts.CallVolunteer, medium);
+                    Label(cx, cy + 60, NeurotlonTexts.SensorLostCountdown(LostAbortSeconds - lostFor), small);
                     break;
                 case Stage.ConfirmAbort:
-                    Label(cx, cy - 40, "Прервать игру?", big);
-                    Label(cx, cy + 40, "Enter: прервать    Esc: продолжить", medium);
+                    Label(cx, cy - 60, NeurotlonTexts.ConfirmAbortTitle, big);
+                    Label(cx, cy + 50, NeurotlonTexts.ConfirmAbortKeys, medium);
                     break;
                 case Stage.Finished:
                     if (InOutro) DrawOutro();
-                    else Label(cx, cy, aborted ? "Игра прервана" : FinishedMessage(), big);
+                    else Label(cx, cy, aborted ? NeurotlonTexts.GameAborted + "\n" + NeurotlonTexts.CallVolunteer : FinishedMessage(), big);
                     break;
             }
             DrawSensorWarning();
@@ -649,15 +649,13 @@ namespace Neurotlon
             GUI.color = Color.white;
         }
 
-        // Плашка пробы: тёмная полоса, на ней предупреждение, остаток времени и подсказка волонтёру.
+        // Плашка пробы: тёмная полоса по высоте текста; предупреждение, остаток времени и подсказка волонтёру.
         void DrawTrialBanner()
         {
-            bool labelled = ShowsPracticeLabel;
-            float height = labelled ? small.fontSize * 2.2f : medium.fontSize * 1.4f + small.fontSize * 1.8f;
+            string text = NeurotlonTexts.TrialText(trial.TimeLeft, trial.EndWaitLeft);
+            float height = small.CalcHeight(new GUIContent(text), Screen.width * 0.9f) + small.fontSize * 0.7f;
             Rect band = DrawBand(TrialBannerHeight, height);
-            float cx = Screen.width * 0.5f;
-            if (!labelled) Label(cx, band.y + medium.fontSize * 0.8f, NeurotlonTexts.TrialTitle, medium);
-            Label(cx, labelled ? band.center.y : band.yMax - small.fontSize, NeurotlonTexts.TrialLine(trial.TimeLeft, labelled, trial.EndWaitLeft), small);
+            Label(Screen.width * 0.5f, band.center.y, text, small);
         }
 
         // Заголовок шага: «Обучение: n из m», а у шага-проверки (его нельзя пропустить) «ПРОВЕРКА», чтобы тренировку и зачёт было видно.

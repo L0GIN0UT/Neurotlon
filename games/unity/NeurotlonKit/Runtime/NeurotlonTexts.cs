@@ -4,56 +4,64 @@ namespace Neurotlon
     // (в футболе на ноге), поэтому не «рука» и не «кулак», а «мышца с датчиком». Названия сигналов (emg, eeg) не меняются.
     public static class NeurotlonTexts
     {
-        public const string SensorMuscle = "мышца с датчиком";
-
         public const string Tense = "Напрягите мышцу с датчиком";
         public const string Relax = "Расслабьте мышцу с датчиком";
         public const string RelaxShort = "Расслабьте";
         public const string TenseThenRelax = "Напрягите мышцу с датчиком, затем расслабьте";
         public const string RelaxBeforeNext = "Расслабьте мышцу с датчиком, чтобы подготовить следующий раз";
-        public const string TenseSharply = "Резко напрягите мышцу с датчиком";      // бросок и удар по рывку
+        public const string TenseSharply = "Резко напрягите мышцу";                  // бросок и удар по рывку
 
         // Два датчика (футбол): какой ведёт в какую сторону.
-        public const string Sensor1Left = "Датчик 1 (влево)";
-        public const string Sensor2Right = "Датчик 2 (вправо)";
+        public const string SensorLeft = "Левый датчик";
+        public const string SensorRight = "Правый датчик";
+
+        public const string CallVolunteer = "Позовите волонтёра";
+
+        // Служебные экраны кита. Перенос строки — часть текста.
+        public const string Connecting = "Подключаем датчики…\nПодождите";
+        public const string CountdownTitle = "Очки считаются";
+        public const string SensorLostTitle = "Пауза: нет сигнала";
+        public const string ConfirmAbortTitle = "Прервать игру?";
+        public const string ConfirmAbortKeys = "Enter — прервать\nEsc — играть дальше";
+        public const string GameOver = "Игра окончена";
+        public const string GameAborted = "Игра прервана";
+        public const string LaunchFailed = "Игра не запустилась";          // подробность только в журнале
 
         // Поток датчика мышцы плохой (sensor.quality) или мост не смог восстановить связь (sensor.gave_up).
-        public const string MuscleSignalBad = "Плохой сигнал датчика мышцы: позовите волонтёра";
-        public const string MuscleLinkGaveUp = "Связь с датчиком не восстановилась: позовите волонтёра";
+        public const string MuscleSignalBad = "Плохой сигнал датчика\n" + CallVolunteer;
+        public const string MuscleLinkGaveUp = "Датчик не отвечает\n" + CallVolunteer;
 
-        // Проба возможностей после обучения; на экране она называется тренировкой.
-        public const string TrialTitle = "ТРЕНИРОВКА: очки не идут";
-        public const string TrialNoScore = "Очки не идут";               // когда «Тренировка» уже стоит на плашке счёта
-        public const string TrialEndHint = "Enter: начать игру";
+        // Проба возможностей после обучения; на экране она называется тренировкой. Practice и Learning стоят
+        // вместо счёта, пока очки не идут.
+        public const string Practice = "Тренировка";
+        public const string Learning = "Обучение";
 
-        public const string TutorialStart = "Нажмите Enter, чтобы начать";   // под крупной карточкой нового шага
+        public const string TutorialStart = "Волонтёр: нажмите Enter";   // под крупной карточкой нового шага
         public const string TutorialDone = "Готово";
         public const string TestTitle = "ПРОВЕРКА";
         public const string TutorialRepeat = "Попробуйте ещё раз";
-        public const string CallVolunteer = "Позовите волонтёра";
 
-        // Вместо TrialEndHint, пока волонтёру рано заканчивать (с ЭЭГ).
-        public static string TrialEndWait(float seconds)
+        // Сколько секунд осталось до отмены игры без датчика.
+        public static string SensorLostCountdown(float seconds)
         {
-            return "Закончить можно через " + (int)System.Math.Ceiling(System.Math.Max(0f, seconds)) + " с";
+            return "До отмены игры: " + WholeSeconds(seconds) + " с";
         }
 
-        public static string TrialTimeLeft(float seconds)
+        // Плашка пробы. endWait > 0: волонтёру ещё рано заканчивать (с ЭЭГ).
+        public static string TrialText(float seconds, float endWait = 0f)
         {
-            int whole = (int)System.Math.Ceiling(System.Math.Max(0f, seconds));
-            return "осталось " + whole + " с";
+            if (endWait > 0f) return "Очки не считаются\nВолонтёр: Enter через " + WholeSeconds(endWait) + " с";
+            return "Это тренировка\nЕщё " + WholeSeconds(seconds) + " с\nВолонтёр: Enter — играть на очки";
         }
 
-        // Строка под заголовком плашки; labelled: «Тренировка» уже на плашке счёта, и плашка состоит из одной этой строки.
-        public static string TrialLine(float seconds, bool labelled, float endWait = 0f)
+        static int WholeSeconds(float seconds)
         {
-            string line = TrialTimeLeft(seconds) + " · " + (endWait > 0f ? TrialEndWait(endWait) : TrialEndHint);
-            return labelled ? TrialNoScore + " · " + line : line;
+            return (int)System.Math.Ceiling(System.Math.Max(0f, seconds));
         }
 
         public static string TutorialCounter(int step, int count)
         {
-            return "Обучение: " + step + " из " + count;
+            return Learning + ": " + step + " из " + count;
         }
     }
 }

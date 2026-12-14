@@ -81,9 +81,8 @@ namespace Neurotlon.Games.Darts.Tests
         [Test]
         public void TheBannerCountsDownUntilTheTrialMayBeEnded()
         {
-            Assert.AreEqual("осталось 55 с · Закончить можно через 25 с", NeurotlonTexts.TrialLine(55f, false, 24.2f));
-            Assert.AreEqual("Очки не идут · осталось 55 с · Закончить можно через 25 с", NeurotlonTexts.TrialLine(55f, true, 25f));
-            Assert.AreEqual("осталось 30 с · Enter: начать игру", NeurotlonTexts.TrialLine(30f, false, 0f));
+            Assert.AreEqual("Очки не считаются\nВолонтёр: Enter через 25 с", NeurotlonTexts.TrialText(55f, 24.2f));
+            Assert.AreEqual("Это тренировка\nЕщё 30 с\nВолонтёр: Enter — играть на очки", NeurotlonTexts.TrialText(30f));
         }
 
         [Test]
@@ -93,14 +92,11 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void TimeLeftTextRoundsUp()
+        public void TheSecondsInTheTextsRoundUp()
         {
-            Assert.AreEqual("осталось 60 с", NeurotlonTexts.TrialTimeLeft(59.2f));
-            Assert.AreEqual("осталось 5 с", NeurotlonTexts.TrialTimeLeft(4.1f));
-            Assert.AreEqual("осталось 0 с", NeurotlonTexts.TrialTimeLeft(-1f));
-            Assert.AreEqual("осталось 5 с · Enter: начать игру", NeurotlonTexts.TrialLine(5f, false));
-            Assert.AreEqual("Очки не идут · осталось 5 с · Enter: начать игру", NeurotlonTexts.TrialLine(5f, true));
-            StringAssert.StartsWith("ТРЕНИРОВКА", NeurotlonTexts.TrialTitle);
+            StringAssert.Contains("Ещё 60 с", NeurotlonTexts.TrialText(59.2f));
+            StringAssert.Contains("Ещё 0 с", NeurotlonTexts.TrialText(-1f));
+            Assert.AreEqual("До отмены игры: 30 с", NeurotlonTexts.SensorLostCountdown(29.1f));
         }
 
         [Test]
