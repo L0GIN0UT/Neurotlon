@@ -40,18 +40,18 @@ namespace Neurotlon.Games.Football
             return step == TutorialStep.Steer || step == TutorialStep.Cone ? FootballElement.Snake : FootballElement.Gates;
         }
 
-        // Подсказка шага: 1-2 коротких строки, только про эту механику.
+        // Подсказка шага: 2-3 коротких строки, только про эту механику.
         public static string TextFor(TutorialStep step, SensorMode mode)
         {
             switch (step)
             {
                 case TutorialStep.Steer:
                     return mode == SensorMode.Two
-                        ? NeurotlonTexts.Sensor1Left + ", " + NeurotlonTexts.Sensor2Right + ":\nуведите мяч влево и вправо"
-                        : NeurotlonTexts.Tense + ": мяч идёт вправо, расслабьте: влево.\nУведите мяч в обе стороны";
-                case TutorialStep.Cone: return "Обведите конус, не задев его";
-                case TutorialStep.Strike: return NeurotlonTexts.TenseSharply + ": удар по воротам.\nЧем сильнее, тем быстрее мяч";
-                default: return "Забейте гол мимо манекена:\nударьте, когда он у стойки";
+                        ? NeurotlonTexts.SensorLeft + " — мяч влево\n" + NeurotlonTexts.SensorRight + " — мяч вправо\nУведите мяч в обе стороны"
+                        : "Напрягите мышцу — мяч вправо\nРасслабьте — мяч влево\nУведите мяч в обе стороны";
+                case TutorialStep.Cone: return "Обойдите конус мячом\nНе заденьте его\nСледующий — с другой стороны";
+                case TutorialStep.Strike: return NeurotlonTexts.TenseSharply + ": удар\nСлабый мяч не докатится";
+                default: return "Подождите, пока манекен уйдёт в сторону\n" + NeurotlonTexts.TenseSharply;
             }
         }
 

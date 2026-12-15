@@ -154,11 +154,11 @@ def test_recorder_writes_raw_envelope_metrics_and_events(tmp_path: Path) -> None
     clock = Tick()
     rec = recorder(tmp_path, clock)
     clock.now = 101.0
-    rec.raw("eeg", 250, 101.0, np.full((250, 4), 12e-6))
+    rec.raw("eeg", 250, 101.0, np.full((250, 4), 12e-6), None, ("O1", "O2", "T3", "T4"))
     rec.raw("emg", 1000, 101.0, np.full((1000, 1), -3e-3))
     rec.envelope("emg", 101.0, np.array([5.0, 6.0]), np.array([0.1, 0.2]), 0.02)
     rec.envelope("emg", 101.0, np.array([7.0]), None, 0.02)
-    rec.write(TraceRow(101.0, "focus", 0.5, 0.25, True, "ok", 0.1, 0.9))
+    rec.write(TraceRow(101.0, "blocks", 1.5, 0.4, False, True, "ok", "open1"))
     rec.event(
         "calibration_end", "emg", step="cycle", status="done", numbers={"rest": 3, "peak": 90}
     )
@@ -191,7 +191,7 @@ def test_recorder_writes_raw_envelope_metrics_and_events(tmp_path: Path) -> None
     assert [row["level"] for row in envelope] == ["0.1000", "0.2000", ""]
     assert float(envelope[0]["t_s"]) == pytest.approx(0.98)
     metrics = table(folder / "eeg_metrics.csv")
-    assert (metrics[0]["phase"], metrics[0]["t_s"]) == ("focus", "1.000")
+    assert (metrics[0]["phase"], metrics[0]["t_s"]) == ("blocks", "1.000")
     events = table(folder / "events.csv")
     assert [row["event"] for row in events] == [
         "recording_start",
@@ -221,7 +221,7 @@ def test_a_pause_in_the_data_starts_a_new_edf_file(tmp_path: Path) -> None:
 def test_wrong_shapes_are_ignored(tmp_path: Path) -> None:
     clock = Tick()
     rec = recorder(tmp_path, clock)
-    rec.raw("eeg", 250, 101.0, np.zeros((10, 2)))
+    rec.raw("eeg", 250, 101.0, np.zeros(10))
     rec.raw("emg", 0, 101.0, np.zeros((10, 1)))
     rec.close()
     [folder] = own_folders(tmp_path)
@@ -300,7 +300,7 @@ def test_hardware_source_records_raw_signals_and_calibration(tmp_path: Path) -> 
     clock = FakeClock()
     raws = {
         "emg": FakeRawSensor("callibri", "C1"),
-        "eeg": FakeRawSensor("brainbit", "BB1"),
+        "eeg": FakeRawSensor("lsl", "BB1"),
     }
     config = BridgeConfig(
         devices={"eeg": DeviceRef(serial="BB1"), "emg": DeviceRef(serial="C1")},
@@ -321,7 +321,7 @@ def test_hardware_source_records_raw_signals_and_calibration(tmp_path: Path) -> 
             (rng.standard_normal((hz // 10, 1)) * (2e-4 if tense else 3e-6)).tolist()
         )
         if i == 0:
-            raws["eeg"].emit_samples(np.zeros((25, 4)).tolist())
+            raws["eeg"].emit_samples(np.zeros((25, 6)).tolist())
         clock.advance(0.1)
         source.step()
     rec.drain()
@@ -332,7 +332,12 @@ def test_hardware_source_records_raw_signals_and_calibration(tmp_path: Path) -> 
     assert len(table(folder / "emg.csv")) == 100 * (hz // 10)
     assert len(table(folder / "eeg.csv")) == 25
     assert table(folder / "emg_envelope.csv")
-    events = table(folder / "events.csv")
+    # ЭЭГ дала одну пачку и замолчала: связь ЭЭГ и её восстановление пишутся отдельно
+    events = [
+        row
+        for row in table(folder / "events.csv")
+        if row["event"] not in ("link_quality", "recovery")
+    ]
     names = [row["event"] for row in events]
     assert names[:3] == ["recording_start", "calibration_start", "calibration_end"]
     end = events[2]
@@ -350,7 +355,7 @@ def test_record_limit_below_the_minimum_is_refused(tmp_path: Path) -> None:
 def test_bridge_records_launcher_marks_and_closes_files_on_stdin_eof(tmp_path: Path) -> None:
     config = tmp_path / "bridge.toml"
     config.write_text('[devices]\neeg = "BB1"\nemg = "C1"\n[debug]\neeg_trace = true\n', "utf-8")
-    backend = FakeBackend([FakeRawSensor("brainbit", "BB1"), FakeRawSensor("callibri", "C1")])
+    backend = FakeBackend([FakeRawSensor("lsl", "BB1"), FakeRawSensor("callibri", "C1")])
     target = tmp_path / "recordings"
     args = ["--headless", "--port", "0", "--config", str(config), "--stop-on-stdin-eof"]
     code = main(

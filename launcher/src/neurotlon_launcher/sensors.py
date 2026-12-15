@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from neurotlon_contracts.sensor_devices import (
+    BY_NAME_ROLES,
     DEVICE_ROLES,
     DeviceRef,
     DevicesFormatError,
@@ -51,7 +52,7 @@ SCAN_TIMEOUT = "Поиск датчиков не завершился вовре
 
 @dataclass(frozen=True)
 class SensorDevice:
-    kind: str  # brainbit | callibri
+    kind: str  # lsl | callibri
     name: str
     serial: str
     address: str
@@ -70,8 +71,11 @@ def roles_for(discipline: str | None, single_sensor: bool = False) -> tuple[str,
     return signals_for(discipline, single_sensor)
 
 
-def _is_assigned(ref: DeviceRef | None) -> bool:
-    return ref is not None and bool(ref.address or ref.serial)
+def _is_assigned(ref: DeviceRef | None, role: str) -> bool:
+    if ref is None:
+        return False
+    # поток LSL можно назначить одним именем
+    return bool(ref.address or ref.serial or (role in BY_NAME_ROLES and ref.name))
 
 
 def missing_roles(
@@ -79,7 +83,7 @@ def missing_roles(
 ) -> list[str]:
     """Сигналы дисциплины, которым не назначен датчик (адрес или серийный номер)."""
     roles = roles_for(discipline, single_sensor)
-    return [role for role in roles if not _is_assigned(devices.get(role))]
+    return [role for role in roles if not _is_assigned(devices.get(role), role)]
 
 
 def duplicate_devices(

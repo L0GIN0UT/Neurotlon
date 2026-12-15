@@ -1,254 +1,342 @@
-"""Обработка ЭЭГ (BrainBit): сосредоточение 0…1 одним из двух методов.
+"""Один канал ЭЭГ: окно O1 и O2, калибровка по глазам и значение в игре.
 
-Метод спрятан за `EegEngine`: `processing/emotions.py` (библиотека Emotions) и
-`processing/alpha.py` (относительная альфа). Логика тестируется с подделкой.
+Расчёты - в `eyes`, здесь только состояние. Калибровка идёт по числу отсчётов; потерянные отсчёты
+канал отдаёт через `gap` как пустые, так что число отсчётов идёт вровень с часами. Это игровое
+правило, а не медицинское измерение. Не потокобезопасен: вызывающий сериализует доступ.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+import logging
+import math
+from collections import deque
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
 
-from ..source import (
-    BASELINE_FIRST_REASON,
-    EEG_STEPS,
-    FOCUS_UNSUPPORTED_REASON,
-    CalibrationProgress,
-    CalibrationRefused,
-    CalibrationStep,
-    Reading,
+from neurotlon_contracts.eeg_blocks import BLOCKS
+
+from ..source import CalibrationProgress, Clock, Reading
+from .eyes import (
+    FAILURE_REASONS,
+    LOST_DATA_REASON,
+    LOST_SHARE_TO_BLAME,
+    BandFilter,
+    BlockSchedule,
+    Evaluation,
+    EyesConfig,
+    EyesGate,
+    EyesScale,
+    Window,
+    check_sampling_rate,
+    evaluate,
+    window_features,
 )
+from .trace import TraceRow, TraceSink
+
+log = logging.getLogger(__name__)
+
+CHANNELS = 2  # O1, O2
+MAX_PENDING_MARKS = 64
 
 
 @dataclass(frozen=True)
-class EegConfig:
-    sampling_rate: int = 250
-    process_win_freq: int = 25
-    fft_window: int = 1000
-    n_first_sec_skipped: int = 4
-    num_wins_for_quality_avg: int = 125
-    ampl_art_extremum_border: int = 25
-    calibration_s: int = 20
-    skip_wins_after_artifact: int = 10
+class EegMark:
+    """Отметка для записи сигналов: границы блоков и числа калибровки."""
+
+    name: str
+    t: float
+    label: str = ""
+    status: str = ""
+    reason: str = ""
+    numbers: dict[str, float] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class EegResult:
-    concentration: float  # 0..1, высокое значение - сосредоточен
-    has_data: bool  # есть актуальное значение после калибровки (нет: окно не набрано, обрыв)
-    artifact: bool  # артефакты: значение использовать нельзя
+@dataclass
+class _Run:
+    schedule: BlockSchedule
+    seen_n: int = 0
+    lost_n: int = 0
+    blocks: list[list[Window]] = field(default_factory=lambda: [[] for _ in BLOCKS])
 
 
-class EegEngine(Protocol):
-    """Метод расчёта сосредоточения. Калибровка делается один раз на объект."""
-
-    @property
-    def calibrated(self) -> bool: ...
-
-    @property
-    def progress(self) -> float:
-        """Ход калибровки 0…1."""
-        ...
-
-    @property
-    def failure(self) -> str | None:
-        """Причина провала калибровки (по-русски) или None."""
-        ...
-
-    def start_calibration(self, duration_s: float) -> None: ...
-
-    def push(self, volts: NDArray[np.float64]) -> None:
-        """Форма (n, 4), столбцы O1, O2, T3, T4, вольты."""
-
-    def result(self) -> EegResult: ...
-
-    def close(self) -> None: ...
+def _block_label(index: int) -> str:
+    """Имя блока по номеру с 0: open1, closed2, open3, closed4."""
+    return f"{BLOCKS[index]}{index + 1}"
 
 
-@dataclass(frozen=True)
-class RatioScale:
-    """Шкала отношения бета/альфа: уровень покоя (0) и, после `focus`, уровень задачи (1)."""
-
-    rest: float
-    spread: float  # разброс значений в покое, нужен для проверки различимости фаз
-    task: float | None = None
-
-
-@dataclass(frozen=True)
-class EegBounds:
-    """Сохраняемая калибровка: относительная альфа (`baseline`) и отношение бета/альфа."""
-
-    low: float
-    high: float
-    ratio: RatioScale | None = None
-
-
-@runtime_checkable
-class FocusEngine(Protocol):
-    """Движок, умеющий вторую фазу калибровки: задачу на сосредоточение (`alpha`)."""
-
-    def start_focus(self, duration_s: float) -> None:
-        """Только после успешного `baseline`, иначе `CalibrationRefused`."""
-        ...
-
-    def cancel_focus(self) -> None: ...
-
-    @property
-    def focus_running(self) -> bool: ...
-
-    @property
-    def focus_progress(self) -> float: ...
-
-    @property
-    def focus_failure(self) -> str | None:
-        """Причина провала `focus` (по-русски) или None."""
-        ...
-
-
-@runtime_checkable
-class PersistentEngine(Protocol):
-    """Движок, чью калибровку можно сохранить и вернуть (`alpha`; `emotions` внутри библиотеки)."""
-
-    def export_bounds(self) -> EegBounds | None:
-        """Готовая калибровка; нет - None."""
-        ...
-
-    def restore_bounds(self, bounds: EegBounds) -> None:
-        """`ValueError`, если числа не годятся."""
-        ...
+def _finite(**numbers: float) -> dict[str, float]:
+    return {name: float(value) for name, value in numbers.items() if math.isfinite(value)}
 
 
 class EegProcessor:
-    """Один канал ЭЭГ. Не потокобезопасен: вызывающий сериализует доступ."""
-
-    def __init__(self, factory: Callable[[], EegEngine], calibration_s: float = 20.0) -> None:
-        self._factory = factory
-        self._calibration_s = calibration_s
-        self._engine: EegEngine | None = None
+    def __init__(
+        self, cfg: EyesConfig, fs: float, clock: Clock, trace: TraceSink | None = None
+    ) -> None:
+        self.cfg = cfg
+        self._clock = clock
+        self._trace = trace
+        self._gate = EyesGate(cfg.closed_at, cfg.open_at)
+        self._marks: deque[EegMark] = deque(maxlen=MAX_PENDING_MARKS)
+        self._scale: EyesScale | None = None
+        self._run: _Run | None = None
         self._status: CalibrationProgress | None = None
-        self._result: EegResult | None = None
+        self._values: deque[float] = deque(maxlen=cfg.smooth_n)
+        self._value: float | None = None
+        self._artifact = False
+        self._filter: BandFilter | None = None
+        self._raw: deque[NDArray[np.float64]] = deque()
+        self._filtered: deque[NDArray[np.float64]] = deque()
+        self._since_step = 0
+        self._last_push: float | None = None
+        self._window_n = self._step_n = 1
+        self.fs = 0.0
+        self.set_fs(fs)
 
-    def start_calibration(self, step: CalibrationStep, duration_s: float | None = None) -> None:
-        """`duration_s=None` — длительность из настроек (`EegConfig.calibration_s`)."""
-        if step not in EEG_STEPS:
-            raise ValueError(f"шаг {step} не подходит для ЭЭГ")
-        duration = self._calibration_s if duration_s is None else duration_s
-        if step == "focus":
-            self._start_focus(duration)
+    def set_fs(self, fs: float) -> None:
+        """Частота из метаданных потока; другая частота начинает окно заново. `ValueError`, если
+        фильтры в неё не помещаются."""
+        if fs == self.fs:
             return
-        self._close_engine()  # новый объект на каждую калибровку
-        engine = self._factory()
-        engine.start_calibration(duration)
-        self._engine = engine
-        self._result = None
-        self._status = CalibrationProgress("baseline", "running", 0.0)
+        check_sampling_rate(fs, self.cfg)
+        self.abort("изменилась частота дискретизации потока: повторите калибровку")
+        self.fs = float(fs)
+        self._window_n = round(self.cfg.window_s * fs)
+        self._step_n = max(1, int(self.cfg.step_s * fs))
+        self._raw = deque(maxlen=self._window_n)
+        self._filtered = deque(maxlen=self._window_n)
+        self._last_push = None
+        self._restart_stream()
 
-    def _start_focus(self, duration_s: float) -> None:
-        """Вторая фаза на том же движке: результат `baseline` остаётся при любом исходе."""
-        engine = self._engine
-        if engine is None or not engine.calibrated:
-            raise CalibrationRefused(BASELINE_FIRST_REASON)
-        if not isinstance(engine, FocusEngine):
-            raise CalibrationRefused(FOCUS_UNSUPPORTED_REASON)
-        engine.start_focus(duration_s)
-        self._status = CalibrationProgress("focus", "running", 0.0)
-
-    def _focus_status(self, engine: FocusEngine) -> CalibrationProgress:
-        if engine.focus_failure is not None:
-            return CalibrationProgress("focus", "failed", 0.0, engine.focus_failure)
-        if not engine.focus_running:
-            return CalibrationProgress("focus", "done", 1.0)
-        return CalibrationProgress("focus", "running", min(1.0, max(0.0, engine.focus_progress)))
-
-    def push(self, volts: NDArray[np.float64]) -> None:
-        engine = self._engine
-        if engine is None or len(volts) == 0:
-            return
-        engine.push(volts)
-        status = self._status
-        if status is not None and status.step == "focus":
-            self._result = engine.result()
-            if status.status == "running" and isinstance(engine, FocusEngine):
-                self._status = self._focus_status(engine)
-            return
-        failure = engine.failure
-        if failure is not None:
-            self._status = CalibrationProgress("baseline", "failed", 0.0, failure)
-            self._close_engine()
-            return
-        self._result = engine.result()
-        if engine.calibrated:
-            self._status = CalibrationProgress("baseline", "done", 1.0)
-        else:
-            progress = min(1.0, max(0.0, engine.progress))
-            self._status = CalibrationProgress("baseline", "running", progress)
-
+    # --- состояние ---
     @property
     def calibrated(self) -> bool:
-        engine = self._engine
-        return engine is not None and engine.calibrated
+        return self._scale is not None
 
-    def export_calibration(self) -> EegBounds | None:
-        """Границы шкалы для сохранения; движок не умеет или не откалиброван - None."""
-        engine = self._engine
-        if engine is None or not engine.calibrated or not isinstance(engine, PersistentEngine):
-            return None
-        return engine.export_bounds()
+    @property
+    def focused(self) -> bool:
+        """Шкала прошла приём."""
+        return self._scale is not None and self._scale.accepted
 
-    def restore_calibration(self, bounds: EegBounds) -> bool:
-        """Новый движок с готовой шкалой; False, если метод не умеет восстанавливаться."""
-        engine = self._factory()
-        if not isinstance(engine, PersistentEngine):
-            engine.close()
-            return False
-        try:
-            engine.restore_bounds(bounds)
-        except ValueError:
-            engine.close()
-            return False
-        self._close_engine()
-        self._engine = engine
-        self._result = None
-        self._status = None
-        return True
-
-    def abort_calibration(self, reason: str) -> None:
-        status = self._status
-        if status is None or status.status != "running":
-            return
-        self._status = CalibrationProgress(status.step, "failed", 0.0, reason)
-        if status.step == "focus" and isinstance(self._engine, FocusEngine):
-            self._engine.cancel_focus()  # покой уже измерен и остаётся
-        else:
-            self._close_engine()
-
-    def calibration_status(self) -> CalibrationProgress | None:
-        return self._status
+    def status(self) -> CalibrationProgress | None:
+        run = self._run
+        if run is None:
+            return self._status
+        pos = run.schedule.position(min(run.seen_n, run.schedule.total_n - 1))
+        assert pos is not None
+        return CalibrationProgress(
+            "blocks",
+            "running",
+            run.schedule.progress(run.seen_n),
+            None,
+            pos.segment,
+            pos.phase,
+            pos.phase_left_s,
+            pos.prep_left_s,
+        )
 
     def reading(self) -> Reading:
-        engine = self._engine
-        if engine is None or not engine.calibrated:
+        if self._scale is None:
             return Reading(0.0, False, "not_calibrated")
-        res = self._result
-        if res is None or not res.has_data:
+        if self._value is None:
+            if self._artifact:
+                return Reading(0.0, False, "artifact")
             return Reading(0.0, False, "stale")
-        if res.artifact:
-            return Reading(res.concentration, False, "artifact")
-        return Reading(res.concentration)
+        if self._artifact:
+            return Reading(self._value, False, "artifact")
+        return Reading(self._value, True, None, self._gate.closed)
+
+    def export_scale(self) -> EyesScale | None:
+        return self._scale
+
+    def restore_scale(self, scale: EyesScale) -> None:
+        self.reset()
+        self._scale = scale
+
+    def drain_marks(self) -> list[EegMark]:
+        out = list(self._marks)
+        self._marks.clear()
+        return out
+
+    # --- калибровка ---
+    def start_calibration(self) -> None:
+        self.reset()
+        self._run = _Run(BlockSchedule(self.fs))
+
+    def abort(self, reason: str) -> None:
+        """Прервать идущий шаг; без него ничего не делает."""
+        if self._run is None:
+            return
+        self._run = None
+        self._status = CalibrationProgress("blocks", "failed", 0.0, reason)
 
     def reset(self) -> None:
-        self._close_engine()
+        self._run = None
         self._status = None
-        self._result = None
+        self._scale = None
+        self._clear_value()
 
-    def close(self) -> None:
-        self.reset()
+    # --- поток ---
+    def push(self, o_uv: NDArray[np.float64]) -> None:
+        """Форма (n, 2): O1 и O2 в мкВ."""
+        if o_uv.ndim != 2 or o_uv.shape[1] != CHANNELS or len(o_uv) == 0:
+            return
+        now = self._clock()
+        if self._last_push is not None and now - self._last_push > self.cfg.gap_ms / 1000.0:
+            self._restart_stream()
+        self._last_push = now
+        samples = np.asarray(o_uv, dtype=np.float64)
+        start = 0
+        while start < len(samples):
+            take = min(len(samples) - start, self._step_n - self._since_step)
+            run = self._run
+            if run is not None:
+                take = min(take, run.schedule.total_n - run.seen_n)
+            chunk = samples[start : start + take]
+            start += take
+            end_t = now - (len(samples) - start) / self.fs  # момент последнего отсчёта куска
+            if self._filter is None:
+                self._filter = BandFilter(self.fs, self.cfg)
+            self._filtered.extend(self._filter.push(chunk))
+            self._raw.extend(chunk)
+            self._count(chunk, end_t)
+            self._since_step += take
+            if self._since_step >= self._step_n:
+                self._since_step = 0
+                self._on_step()
+            self._finish_if_due(end_t)
 
-    def _close_engine(self) -> None:
-        engine, self._engine = self._engine, None
-        if engine is not None:
-            engine.close()
+    def gap(self, samples: int) -> None:
+        """Потерянные отсчёты: идут в счёт как не-числа (окна с ними бракуются), поэтому блоки
+        и отсчёт на экране длятся по часам. Фильтр после разрыва начинается заново."""
+        if samples <= 0:
+            return
+        self.push(np.full((samples, CHANNELS), np.nan))
+        self._filter = None
+
+    # --- внутреннее ---
+    def _clear_value(self) -> None:
+        self._values.clear()
+        self._value = None
+        self._artifact = False
+        self._gate.reset()
+
+    def _restart_stream(self) -> None:
+        """Обрыв данных: окно набирается заново, пока оно неполное, значения нет (`stale`)."""
+        self._filter = None
+        self._raw.clear()
+        self._filtered.clear()
+        self._since_step = 0
+        self._clear_value()
+
+    def _count(self, chunk: NDArray[np.float64], end_t: float) -> None:
+        run = self._run
+        if run is None:
+            return
+        before = run.seen_n
+        run.seen_n += len(chunk)
+        run.lost_n += int(np.sum(~np.isfinite(chunk[:, 0])))
+        schedule = run.schedule
+        for index in range(len(BLOCKS)):
+            begin = index * schedule.slot_n + schedule.prep_n
+            end = (index + 1) * schedule.slot_n
+            for name, edge in (("block_start", begin), ("block_end", end)):
+                if before < edge <= run.seen_n:
+                    at = end_t - (run.seen_n - edge) / self.fs
+                    self._marks.append(EegMark(name, at, _block_label(index)))
+
+    def _on_step(self) -> None:
+        if len(self._raw) < self._window_n:
+            return
+        window = window_features(
+            np.asarray(self._raw), np.asarray(self._filtered), self.fs, self.cfg
+        )
+        run = self._run
+        if run is not None:
+            for index, block in enumerate(run.blocks):
+                counted = run.schedule.counted_range(index)
+                if counted.start <= run.seen_n - self._window_n and run.seen_n <= counted.stop:
+                    block.append(window)
+        if self._scale is not None:
+            self._update_value(self._scale, window)
+        self._emit_trace(window)
+
+    def _update_value(self, scale: EyesScale, window: Window) -> None:
+        self._artifact = window.artifact is not None
+        if self._artifact:
+            return
+        self._values.append(scale.value(window.s))
+        self._value = float(np.median(np.asarray(self._values)))
+        self._gate.update(self._value)
+
+    def _emit_trace(self, window: Window) -> None:
+        if self._trace is None:
+            return
+        run = self._run
+        label = ""
+        if run is not None:
+            phase = "blocks"
+            pos = run.schedule.position(max(0, run.seen_n - 1))
+            if pos is not None:
+                kind = "prep" if pos.prep_left_s is not None else pos.phase
+                label = f"{kind}{pos.segment}"
+        else:
+            phase = "uncalibrated" if self._scale is None else "live"
+        value = math.nan if self._value is None else self._value
+        valid = self._scale is not None and window.artifact is None
+        self._trace.write(
+            TraceRow(
+                self._clock(),
+                phase,
+                window.s,
+                value,
+                self._gate.closed,
+                valid,
+                window.artifact or "ok",
+                label,
+            )
+        )
+
+    def _finish_if_due(self, now: float) -> None:
+        run = self._run
+        if run is None or run.seen_n < run.schedule.total_n:
+            return
+        self._run = None
+        found = evaluate(run.blocks, self.cfg)
+        self._scale = found.scale
+        self._clear_value()
+        reason = None if found.failure is None else FAILURE_REASONS[found.failure]
+        lost = run.lost_n / run.seen_n
+        if found.failure is not None and lost >= LOST_SHARE_TO_BLAME:
+            reason = LOST_DATA_REASON.format(percent=round((1.0 - lost) * 100))
+        passed = found.failure is None
+        self._status = CalibrationProgress(
+            "blocks",
+            "done" if passed else "failed",
+            1.0 if passed else 0.0,
+            reason,
+            fallback=not passed and found.scale is not None,
+        )
+        self._mark_result(found, now, reason or "")
+
+    def _mark_result(self, found: Evaluation, now: float, reason: str) -> None:
+        for index, (median, clean) in enumerate(zip(found.medians, found.clean, strict=True)):
+            numbers = _finite(s_med=median, clean=clean)
+            self._marks.append(EegMark("block_summary", now, _block_label(index), numbers=numbers))
+        scale = found.scale
+        numbers = _finite(
+            auc=found.auc,
+            low=math.nan if scale is None else scale.low,
+            high=math.nan if scale is None else scale.high,
+        )
+        self._marks.append(EegMark("blocks_result", now, reason=reason, numbers=numbers))
+        # в журнале только числа, без участника
+        log.info(
+            "калибровка ЭЭГ: %s; AUC=%.2f; медианы s: %s; чистых окон: %s; шкала %s",
+            "принята" if found.failure is None else f"не принята: {reason}",
+            found.auc,
+            " ".join(f"{_block_label(i)}={v:.2f}" for i, v in enumerate(found.medians)),
+            "/".join(str(n) for n in found.clean),
+            "нет" if scale is None else f"{scale.low:.2f}..{scale.high:.2f}",
+        )

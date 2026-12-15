@@ -177,7 +177,7 @@ def test_settling_samples_are_not_used() -> None:
 
 def test_unknown_step_rejected() -> None:
     with pytest.raises(ValueError):
-        EmgProcessor(fast_config()).start_calibration("baseline", 0.0)
+        EmgProcessor(fast_config()).start_calibration("blocks", 0.0)
 
 
 def test_reset_clears_calibration() -> None:

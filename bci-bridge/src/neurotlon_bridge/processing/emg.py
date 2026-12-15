@@ -123,6 +123,15 @@ class EmgRms:
         self._tail: Floats = np.zeros(0)
         self._since_step = 0
 
+    def skip(self, samples: int) -> int:
+        """Пропало `samples` отсчётов: хвост RMS забыт, фильтры продолжают с прежним состоянием.
+
+        Возвращает, сколько точек RMS пришлось бы на пропавшее: время детектора не сжимается.
+        """
+        self._tail = np.zeros(0)
+        points, self._since_step = divmod(self._since_step + max(0, samples), self._step)
+        return points
+
     def process(self, samples_uv: Floats) -> Floats:
         """Отсчёты в микровольтах -> RMS (мкВ) по одному значению на шаг `rms_step_ms`."""
         x = np.asarray(samples_uv, dtype=float).ravel()
@@ -182,6 +191,7 @@ class EmgProcessor:
         self._strikes: deque[StrikeEvent] = deque(maxlen=MAX_PENDING_STRIKES)
         self._pushed_at: float | None = None
         self._contact = True
+        self._blocked: str | None = None  # плохая связь или плоский сигнал: причина
         self.rest: float | None = None
         self.peak: float | None = None
         self.spread: float | None = None  # разброс покоя последнего удачного `cycle`
@@ -244,6 +254,27 @@ class EmgProcessor:
         self._contact = ok
         if not ok:
             self._detector.skip(0)  # старые уровни не должны участвовать во взводе после возврата
+
+    @property
+    def blocked(self) -> str | None:
+        return self._blocked
+
+    def set_blocked(self, reason: str | None) -> None:
+        """Сигналу нельзя верить: без рывков, идущая калибровка прерывается с этой причиной."""
+        if reason is not None:
+            if self._blocked is None:
+                self._detector.skip(0)
+                self._bursts.clear()
+                self._strikes.clear()
+            self.abort_calibration(reason)
+        self._blocked = reason
+
+    def gap(self, samples: int) -> None:
+        """Длинный разрыв в данных: окно силы отменяется, взвод и хвост RMS набираются заново."""
+        self._detector.cancel_strike()
+        points = self._rms.skip(samples)
+        self._settle_left -= min(self._settle_left, samples)
+        self._detector.skip(points)
 
     def drain_bursts(self) -> list[BurstEvent]:
         """События резкого сокращения с прошлого вызова."""
@@ -356,7 +387,8 @@ class EmgProcessor:
     def _detect_bursts(self, values: Floats, now: float) -> None:
         """Точки RMS одной пачки -> события; время события — по номеру точки, не по приходу."""
         rest, peak = self.rest, self.peak
-        if not self._contact or rest is None or peak is None or peak <= rest:
+        usable = self._contact and self._blocked is None
+        if not usable or rest is None or peak is None or peak <= rest:
             self._detector.skip(values.size)
             return
         first = self._detector.count

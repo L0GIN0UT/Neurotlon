@@ -269,7 +269,26 @@ function shortcutAction(input) {
   return null
 }
 
+/**
+ * Уступить экран другой программе (NeuroPlayPro): выйти из киоска и свернуться; при возврате
+ * к окну стенда всё восстанавливается.
+ */
+function stepAside(window, { kiosk, fullscreen }) {
+  if (kiosk) window.setKiosk(false)
+  if (fullscreen) window.setFullScreen(false)
+  window.minimize()
+  const back = () => {
+    window.removeListener('restore', back)
+    window.removeListener('focus', back)
+    if (fullscreen) window.setFullScreen(true)
+    if (kiosk) window.setKiosk(true)
+  }
+  window.once('restore', back)
+  window.once('focus', back)
+}
+
 module.exports = {
+  stepAside,
   AUTO_RETRIES,
   EXIT_RESTART,
   LOG_MAX_BYTES,

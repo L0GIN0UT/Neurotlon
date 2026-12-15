@@ -26,8 +26,8 @@ class FakeBridge:
         features: tuple[Feature, ...] = (
             "burst",
             "emg_cycle",
-            "baseline_duration",
             "calibration_state",
+            "eyes_closed",
         ),
     ) -> None:
         self.names = names
@@ -68,8 +68,8 @@ class FakeBridge:
     def close(self) -> None:
         self.closed = True
 
-    def set_value(self, signal: str, value: float) -> None:
-        self.readings[signal] = Reading(value)
+    def set_value(self, signal: str, value: float, *, eyes_closed: bool | None = None) -> None:
+        self.readings[signal] = Reading(value, eyes_closed=eyes_closed)
 
     def make_real(self, *, calibrated: bool = True) -> None:
         """Реальные датчики: состояние `connected`, шкала готова только у откалиброванных."""

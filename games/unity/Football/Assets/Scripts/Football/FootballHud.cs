@@ -12,6 +12,12 @@ namespace Neurotlon.Games.Football
             return new Rect(top.center.x + 104f * s, top.y, 112f * s, top.height);
         }
 
+        // Размер шрифта имени, при котором оно целиком помещается в одну строку: size, если влезает, иначе меньше.
+        public static int FittedFontSize(int size, float textWidth, float room)
+        {
+            return textWidth <= room ? size : Mathf.Max(1, Mathf.FloorToInt(size * room / textWidth));
+        }
+
         // Правый край подписи очков неподвижен, число растёт влево.
         public static float ScoreRightEdge(Rect top, float s)
         {

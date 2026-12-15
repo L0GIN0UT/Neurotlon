@@ -19,7 +19,7 @@ const setup = (sensors = 'hardware', record = false): SetupState => ({
     ca_file: '',
     camera: '',
     sensors,
-    eeg_task: 'count',
+    circle_hold_s: 1, circle_expand_s: 3, neuroplay_path: 'x.exe',
     single_sensor: false,
     record_signals: record,
     reach_force: 0.6,

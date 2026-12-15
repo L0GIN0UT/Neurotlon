@@ -31,8 +31,8 @@ def test_not_opponents_keeps_the_first_player_and_asks_for_another() -> None:
     assert isinstance(rig.state, Idle)
     assert rig.state.notice == texts.NOT_OPPONENTS
     assert [c.code for c in rig.state.taken] == ["NT03"]
-    assert "не играют друг против друга" in texts.NOT_OPPONENTS
-    assert "соперник из той же пары" in texts.NOT_OPPONENTS
+    assert "не ваш соперник" in texts.NOT_OPPONENTS
+    assert "из вашей пары" in texts.NOT_OPPONENTS
     assert rig.runner.requests == []
     # a right opponent is accepted afterwards
     rig.scan("4")

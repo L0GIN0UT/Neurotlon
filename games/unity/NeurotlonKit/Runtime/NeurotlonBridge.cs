@@ -30,7 +30,6 @@ namespace Neurotlon
         public int protocol;
         public HelloSignal[] signals;
         public string[] features;
-        public string eeg_method;
         public string[] calibrated;
         public string[] focused;
     }
@@ -41,6 +40,7 @@ namespace Neurotlon
         public float value;
         public bool valid;
         public string reason;
+        public bool eyes_closed; // только у eeg; нет поля: false (бросок не блокируется)
     }
 
     // JsonUtility не читает словари, поэтому четыре известных сигнала — отдельные поля.
@@ -69,6 +69,9 @@ namespace Neurotlon
         public string signal;
         public string state;
         public int battery;
+        public string quality; // null или пусто: замечаний нет
+        public float delivery = float.NaN; // NaN: не передано
+        public bool gave_up;
     }
 
     [Serializable]
@@ -97,6 +100,7 @@ namespace Neurotlon
         public float Value;
         public bool Valid;
         public string Reason;
+        public bool EyesClosed; // только у действительного eeg
     }
 
     // Событие резкого сокращения в очереди игры.
@@ -104,6 +108,7 @@ namespace Neurotlon
     {
         public int Seq;
         public double ReceivedAt;
+        public bool EyesClosed; // глаза были закрыты, когда пришло событие
     }
 
     // Сила сокращения из сообщения strike; seq тот же, что у его burst.
@@ -113,7 +118,7 @@ namespace Neurotlon
         public float Force;
     }
 
-    // Клиент BCI-моста: TCP + NDJSON в фоновом потоке, разбор — в главном (Pump).
+    // Клиент BCI-моста: TCP + NDJSON в фоновом потоке, разбор — в главном (Pump). Игра мосту ничего не отправляет.
     // Вызывайте Pump() каждый кадр (NeurotlonGame делает это сам).
     public class NeurotlonBridge : IDisposable
     {
@@ -129,11 +134,12 @@ namespace Neurotlon
         readonly string host;
         readonly int port;
         readonly ConcurrentQueue<string> lines = new ConcurrentQueue<string>();
-        readonly object sendLock = new object();
+        readonly object clientLock = new object();
         readonly Func<double> clock;
         readonly Dictionary<string, SignalReading> readings = new Dictionary<string, SignalReading>();
         readonly Dictionary<string, double> receivedAt = new Dictionary<string, double>();
         readonly Dictionary<string, string> states = new Dictionary<string, string>();
+        readonly NeurotlonSensorLink link = new NeurotlonSensorLink();
         readonly Dictionary<string, Queue<QueuedBurst>> bursts = new Dictionary<string, Queue<QueuedBurst>>();
         readonly Dictionary<string, int> lastBurstSeq = new Dictionary<string, int>();
         readonly Dictionary<string, long> lastBurstTime = new Dictionary<string, long>();
@@ -141,7 +147,6 @@ namespace Neurotlon
         readonly Dictionary<string, int> lastStrikeSeq = new Dictionary<string, int>();
         int burstGeneration;
         string[] features = new string[0];
-        string eegMethod;
         string[] calibrated = new string[0];
         TcpClient client;
         Thread thread;
@@ -187,8 +192,15 @@ namespace Neurotlon
         // Растёт при каждом hello и обрыве связи: seq событий начинается заново, ждать strike прежнего burst незачем.
         public int BurstGeneration { get { return burstGeneration; } }
 
-        // Метод ЭЭГ из hello (emotions / alpha), только для отладки; null, если мост не сообщил.
-        public string EegMethod { get { return eegMethod; } }
+        // Растёт при каждом ResetControl: источники рывка забывают начатый рывок и взвод порога.
+        public int ControlEpoch { get; private set; }
+
+        // Управление не действует или только что разрешено (NeurotlonControl): события сигналов выбрасываются.
+        public void ResetControl(string[] signals)
+        {
+            foreach (var signal in signals) DiscardBursts(signal);
+            ControlEpoch++;
+        }
 
         // Шкала сигнала готова по hello.calibrated; у старого моста (нет calibration_state) всегда false.
         // Эмулируемый сигнал здесь не числится: его состояние датчика emulated.
@@ -222,8 +234,8 @@ namespace Neurotlon
                 readings.Clear();
                 receivedAt.Clear();
                 states.Clear();
+                link.Clear();
                 features = new string[0];
-                eegMethod = null;
                 calibrated = new string[0];
                 ClearBursts();
                 return;
@@ -256,6 +268,12 @@ namespace Neurotlon
             return reading.Value.Value;
         }
 
+        // Строка игроку о датчиках мышцы из signals по качеству их потока (sensor.quality, gave_up) или null.
+        public string SensorWarning(string[] signals)
+        {
+            return link.Warning(signals);
+        }
+
         public string State(string signal)
         {
             string state;
@@ -273,13 +291,34 @@ namespace Neurotlon
         // То же и номер взятого события: по нему StrikeForce отдаёт силу.
         public bool TryTakeBurst(string signal, out int seq)
         {
+            bool eyesClosed;
+            return TryTakeBurst(signal, out seq, out eyesClosed);
+        }
+
+        // То же и были ли закрыты глаза, когда событие пришло.
+        public bool TryTakeBurst(string signal, out int seq, out bool eyesClosed)
+        {
             seq = 0;
+            eyesClosed = false;
             Queue<QueuedBurst> queue;
             if (!bursts.TryGetValue(signal, out queue)) return false;
             while (queue.Count > 0 && Now - queue.Peek().ReceivedAt > StaleSeconds) queue.Dequeue();
             if (queue.Count == 0) return false;
-            seq = queue.Dequeue().Seq;
+            var burst = queue.Dequeue();
+            seq = burst.Seq;
+            eyesClosed = burst.EyesClosed;
             return true;
+        }
+
+        // Глаза закрыты по последнему действительному отсчёту eeg. false и тогда, когда отсчёт недействителен или
+        // устарел, а также когда мост не присылает eyes_closed.
+        public bool EyesClosed
+        {
+            get
+            {
+                var reading = Reading(NeurotlonProtocol.SignalEeg);
+                return reading.HasValue && reading.Value.Valid && reading.Value.EyesClosed;
+            }
         }
 
         // Сила 0..1 сокращения с номером seq или null, пока strike не пришёл.
@@ -333,7 +372,7 @@ namespace Neurotlon
         public void Dispose()
         {
             stopping = true;
-            lock (sendLock)
+            lock (clientLock)
             {
                 if (client != null) client.Close();
             }
@@ -365,10 +404,11 @@ namespace Neurotlon
 
         void ApplyHello(HelloMessage hello)
         {
-            // новое подключение: seq событий начинается заново, прежние события недействительны
+            // новое подключение: seq событий начинается заново, прежние события недействительны;
+            // замечания о потоке мост пришлёт заново сообщениями sensor
             ClearBursts();
+            link.Clear();
             features = hello.features ?? new string[0];
-            eegMethod = string.IsNullOrEmpty(hello.eeg_method) ? null : hello.eeg_method;
             calibrated = hello.calibrated ?? new string[0];
             if (hello.signals == null) return;
             states.Clear();
@@ -401,7 +441,7 @@ namespace Neurotlon
                 queue = new Queue<QueuedBurst>();
                 bursts[burst.signal] = queue;
             }
-            queue.Enqueue(new QueuedBurst { Seq = burst.seq, ReceivedAt = Now });
+            queue.Enqueue(new QueuedBurst { Seq = burst.seq, ReceivedAt = Now, EyesClosed = EyesClosed });
             while (queue.Count > MaxBursts) queue.Dequeue();
         }
 
@@ -441,13 +481,16 @@ namespace Neurotlon
                 Value = Mathf.Clamp01(data.value),
                 Valid = data.valid,
                 Reason = data.valid ? null : data.reason,
+                EyesClosed = data.valid && data.eyes_closed,
             };
             receivedAt[name] = Now;
         }
 
         void ApplySensor(SensorMessage sensor)
         {
-            if (!string.IsNullOrEmpty(sensor.signal)) states[sensor.signal] = sensor.state;
+            if (string.IsNullOrEmpty(sensor.signal)) return;
+            states[sensor.signal] = sensor.state;
+            link.Apply(sensor.signal, sensor.quality, sensor.gave_up);
         }
 
         // --- фоновый поток ---
@@ -461,7 +504,7 @@ namespace Neurotlon
                 {
                     current = new TcpClient { NoDelay = true };
                     current.Connect(host, port);
-                    lock (sendLock) { client = current; }
+                    lock (clientLock) { client = current; }
                     connected = true;
                     Enqueue(ConnectedMarker);
                     ReadLoop(current);
@@ -474,7 +517,7 @@ namespace Neurotlon
                 {
                     bool was = connected;
                     connected = false;
-                    lock (sendLock) { client = null; }
+                    lock (clientLock) { client = null; }
                     if (current != null) current.Close();
                     if (was) Enqueue(DisconnectedMarker);
                 }

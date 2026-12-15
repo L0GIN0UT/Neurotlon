@@ -17,7 +17,7 @@ const setup = (discipline: string, reach = 0.6): SetupState => ({
     ca_file: '',
     camera: '',
     sensors: 'hardware',
-    eeg_task: 'count',
+    circle_hold_s: 1, circle_expand_s: 3, neuroplay_path: 'x.exe',
     single_sensor: false,
     record_signals: false,
     reach_force: reach,

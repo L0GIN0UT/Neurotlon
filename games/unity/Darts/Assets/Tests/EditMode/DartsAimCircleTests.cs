@@ -3,7 +3,7 @@ using NUnit.Framework;
 
 namespace Neurotlon.Games.Darts.Tests
 {
-    // Точка прицела внутри окружности: радиус, границы, плавность. Случайность задаётся зерном.
+    // Точка прицела внутри окружности: границы, плавность. Случайность задаётся зерном.
     public class DartsAimCircleTests
     {
         const float Dt = 1f / 60f;
@@ -29,42 +29,23 @@ namespace Neurotlon.Games.Darts.Tests
             return (float)Math.Sqrt(x * x + z * z);
         }
 
-        [Test]
-        public void WithoutConcentrationTheCircleIsSlightlyBiggerThanTheBoard()
+        [TestCase(0f)]
+        [TestCase(0.5f)]
+        [TestCase(0.999999f)]
+        public void InTheSmallestCircleEveryPointScoresTwo(float random)
         {
             var tuning = new DartsTuning();
-            var aim = NewAim();
-            Assert.AreEqual(tuning.BoardRadius * 1.10f, aim.Radius, 1e-5f);
-            Run(aim, 3f, 0f);
-            Assert.AreEqual(tuning.BoardRadius * 1.10f, aim.Radius, 1e-5f);
-        }
-
-        [Test]
-        public void AtFullConcentrationTheCircleIsTheSmallest()
-        {
-            var aim = NewAim();
-            Run(aim, 10f, 1f);
-            Assert.AreEqual(0.12f, new DartsTuning().CircleMinRadius, 1e-6f);
-            Assert.AreEqual(0.12f, aim.Radius, 1e-4f);
-        }
-
-        [Test]
-        public void RadiusShrinksLinearlyWithConcentration()
-        {
-            var tuning = new DartsTuning();
-            var aim = NewAim();
-            Run(aim, 10f, 0.5f);
-            Assert.AreEqual((tuning.CircleMaxRadius + tuning.CircleMinRadius) * 0.5f, aim.Radius, 1e-4f);
-        }
-
-        [Test]
-        public void WithoutEegTheRadiusDoesNotChange()
-        {
-            var aim = NewAim();
-            Run(aim, 2f, 0.8f);
-            float radius = aim.Radius;
-            Run(aim, 2f, null);
-            Assert.AreEqual(radius, aim.Radius, 1e-6f);
+            float v = random;
+            foreach (var aim in new[] { NewAim(6), new DartsAimCircle(tuning, () => v) })
+            {
+                for (int i = 0; i < 480; i++) aim.Step(Dt, 1f, true);
+                Assert.AreEqual(tuning.TwoPointRadius, aim.Radius);
+                for (int i = 0; i < 6000; i++)
+                {
+                    aim.Step(Dt, 1f, true);
+                    Assert.AreEqual(2, DartsRules.PointsFor(tuning, aim.X, aim.Z));
+                }
+            }
         }
 
         [Test]
@@ -75,7 +56,7 @@ namespace Neurotlon.Games.Darts.Tests
                 var aim = NewAim(seed);
                 for (int i = 0; i < 20000; i++)
                 {
-                    aim.Step(Dt, (i / 200) % 2 == 0 ? 0f : 1f);
+                    aim.Step(Dt, 1f, (i / 200) % 2 == 0);
                     Assert.LessOrEqual(Distance(aim.X, aim.Z), aim.Radius + 1e-5f);
                 }
             }
@@ -119,13 +100,13 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void AJumpOfTheEegSignalDoesNotJumpThePoint()
+        public void ClosingAndOpeningTheEyesDoesNotJumpThePoint()
         {
             var aim = NewAim(11);
             float x = aim.X, z = aim.Z;
             for (int i = 0; i < 3000; i++)
             {
-                aim.Step(Dt, (i / 90) % 2 == 0 ? 0f : 1f);
+                aim.Step(Dt, 1f, (i / 90) % 2 == 0);
                 Assert.Less(Distance(aim.X - x, aim.Z - z), 0.03f);
                 x = aim.X;
                 z = aim.Z;

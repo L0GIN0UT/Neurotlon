@@ -1,10 +1,10 @@
-// Экраны станции по новой методике: задача ЭЭГ, футбол с двумя датчиками, проверка сигнала,
+// Экраны станции по новой методике: настройка задачи ЭЭГ, футбол с двумя датчиками, проверка сигнала,
 // результат, замечания сервера и настройки стенда.
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import launchSchema from '../../../shared/game-launch.schema.json'
 import { checkTips, countdownTitle, parseFrames, SignalStore, DEFAULT_REACH_FORCE, REACH_PERCENTS, strikeText } from './calibration.ts'
-import { baselineStep, calibrating, step } from './calibrationFixtures.ts'
+import { calibrating, eegStep, step } from './calibrationFixtures.ts'
 import { StationApp } from './StationApp.tsx'
 import type { CalibrationStepView, SensorEntry, Snapshot, StateView } from './types.ts'
 
@@ -35,9 +35,6 @@ function snapshot(state: StateView, discipline = 'darts', warnings: string[] = [
   return { discipline, players_needed: 1, status: { pending: 0, rejected: 0, online: true, warnings }, state }
 }
 
-const rest = (over: Partial<CalibrationStepView> = {}) => baselineStep({ title: 'Калибровка ЭЭГ: покой', ...over })
-const task = (over: Partial<CalibrationStepView> = {}) =>
-  step({ id: 'eeg_focus', title: 'Калибровка ЭЭГ: задача', step: 'focus', signals: ['eeg'], segments_total: 1, ...over })
 const left = (over: Partial<CalibrationStepView> = {}) =>
   step({ id: 'emg_left', title: 'Датчик 1 (влево)', signals: ['emg_left'], ...over })
 const right = (over: Partial<CalibrationStepView> = {}) =>
@@ -66,65 +63,6 @@ afterEach(() => {
   FakeEventSource.all = []
 })
 
-describe('EEG task of darts', () => {
-  const running = (eeg_task: string) =>
-    calibrating({ eeg_task, steps: [step(done), rest(done), task({ status: 'running' })], current: 'eeg_focus' })
-
-  it('asks to count silently by default', async () => {
-    await show(running('count'))
-    expect(await screen.findByText('Молча считайте: 100 − 7 − 7 и дальше')).toBeTruthy()
-    expect(screen.getByText('Не шевелите губами, глаза открыты')).toBeTruthy()
-    expect(screen.getByTestId('countdown').textContent).toBe('20с')
-    expect(screen.queryByTestId('gaze-target')).toBeNull()
-  })
-
-  it('shows a target for aiming with the eyes', async () => {
-    await show(running('gaze'))
-    expect(await screen.findByText('Смотрите в центр мишени и мысленно прицеливайтесь')).toBeTruthy()
-    expect(screen.getByTestId('gaze-target')).toBeTruthy()
-  })
-
-  it('tells what to do already during the countdown', async () => {
-    await show(
-      calibrating({
-        stage: 'countdown',
-        current: 'eeg_focus',
-        steps: [step(done), rest(done), task({ countdown_s: 4, stage: 'countdown' })],
-      }),
-    )
-    expect(await screen.findByText('Молча считайте: 100 − 7 − 7 и дальше')).toBeTruthy()
-    expect(screen.getByTestId('eeg-timer').textContent).toContain('До начала')
-    expect(screen.getByTestId('big-digit').textContent).toBe('4')
-  })
-
-  it('repeats only the failed task and offers the rest separately', async () => {
-    await show(
-      calibrating({
-        steps: [step(done), rest(done), task({ status: 'failed', reason_text: 'задача не выше покоя' })],
-        current: 'eeg_focus',
-      }),
-    )
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('задача не выше покоя')
-    expect(screen.queryByRole('button', { name: /Пропустить|Дальше/ })).toBeNull()
-    fireEvent.click(within(alert).getByRole('button', { name: 'Повторить задачу' }))
-    fireEvent.click(within(alert).getByRole('button', { name: 'Перекалибровать покой' }))
-    fireEvent.keyDown(window, { key: 'Enter' })
-    expect(sent()).toEqual([
-      { action: 'calibration_retry', value: 'eeg_focus' },
-      { action: 'calibration_retry', value: 'eeg' },
-    ])
-  })
-
-  it('redoes both phases from the signal check', async () => {
-    await show(calibrating({ steps: [step(done), rest(done), task(done)], ready: true, current: null }))
-    fireEvent.click(await screen.findByRole('button', { name: 'ЭЭГ: покой заново' }))
-    fireEvent.click(screen.getByRole('button', { name: 'ЭЭГ: задача заново' }))
-    expect(screen.getByText('Снова молча считайте: линия ЭЭГ растёт')).toBeTruthy()
-    expect(sent().map((c) => c.value)).toEqual(['eeg', 'eeg_focus'])
-  })
-})
-
 describe('football with two sensors', () => {
   const sensors = [
     { signal: 'emg_left', title: '1 (влево)', status: 'connected', state: 'connected', battery: 90 },
@@ -137,7 +75,7 @@ describe('football with two sensors', () => {
     await show(state({ steps: [left({ status: 'running', phase: 'tense', phase_left_s: 3 }), right()] }), 'football')
     expect(await screen.findByText('НАПРЯГИТЕ')).toBeTruthy()
     expect(screen.getAllByText('Датчик 1 (влево)').length).toBeGreaterThan(0)
-    expect(screen.getByText('Датчик 1 (влево): подключён, 90 %')).toBeTruthy()
+    expect(screen.getByText('Датчик 1 (влево): заряд 90 %')).toBeTruthy()
     expect(document.querySelector('.pong-lanes')).toBeNull()
     expect(document.body.textContent).not.toContain('Игрок')
   })
@@ -166,9 +104,9 @@ describe('football with two sensors', () => {
         ],
       }),
     )
-    expect(screen.getByTestId('strike-emg_left').textContent).toBe('Датчик 1 (влево)0,64: долетит')
-    expect(screen.getByTestId('strike-emg_right').textContent).toBe('Датчик 2 (вправо)0,31: не долетит')
-    fireEvent.click(screen.getByRole('button', { name: 'Датчик 2 заново' }))
+    expect(screen.getByTestId('strike-emg_left').textContent).toBe('Датчик 1 (влево)0,64: достаточно')
+    expect(screen.getByTestId('strike-emg_right').textContent).toBe('Датчик 2 (вправо)0,31: слабо')
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить: датчик 2' }))
     expect(sent()).toEqual([{ action: 'calibration_retry', value: 'emg_right' }])
     expect(screen.queryByRole('button', { name: /ЭЭГ/ })).toBeNull()
     expect(document.body.textContent).not.toMatch(/мозг/i)
@@ -176,7 +114,7 @@ describe('football with two sensors', () => {
 
   it('has one muscle button in the single sensor mode', async () => {
     await show(state({ steps: [step(done)], ready: true, current: null, sensors: [] }), 'football')
-    expect(await screen.findByRole('button', { name: 'Перекалибровать ЭМГ' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Повторить ЭМГ' })).toBeTruthy()
     expect(screen.getByTestId('strike-emg')).toBeTruthy()
   })
 })
@@ -213,12 +151,12 @@ describe('signal model', () => {
   })
 
   it('names the countdown and picks the tips by discipline', () => {
-    expect(countdownTitle(rest())).toBe('скоро начнётся калибровка ЭЭГ: покой')
+    expect(countdownTitle(eegStep())).toBe('скоро начнётся калибровка ЭЭГ')
     expect(countdownTitle(left())).toBe('Датчик 1 (влево)')
     const pong = calibrating({ steps: [step({ signals: ['emg_left', 'emg_right'] })] })
     expect(checkTips('pong', pong)).toEqual(['Напрягите мышцу с датчиком: линия растёт. Расслабьте: падает'])
-    const gaze = calibrating({ eeg_task: 'gaze', steps: [step(), rest(), task()] })
-    expect(checkTips('darts', gaze)[1]).toBe('Смотрите в центр мишени и прицеливайтесь: линия ЭЭГ растёт')
+    const darts = calibrating({ steps: [step(), eegStep()] })
+    expect(checkTips('darts', darts)[1]).toBe('Закройте глаза: линия ЭЭГ растёт. Откройте: падает')
   })
 })
 
@@ -306,7 +244,9 @@ describe('station settings on the setup screen', () => {
       ca_file: '',
       camera: '',
       sensors: 'hardware',
-      eeg_task: 'count',
+      circle_hold_s: 1,
+      circle_expand_s: 3,
+      neuroplay_path: 'x.exe',
       single_sensor: false,
       record_signals: false,
       reach_force: 0.6,
@@ -351,12 +291,31 @@ describe('station settings on the setup screen', () => {
     expect(sent().at(-1)).toMatchObject({ action: 'setup_form', value: { single_sensor: false } })
   })
 
-  it('offers the EEG task to a darts station and sends it with the check', async () => {
-    await show(setup({ discipline: 'darts', roles: ['eeg', 'emg'] }), '')
-    fireEvent.click(await screen.findByRole('combobox', { name: 'Задача ЭЭГ на сосредоточение' }))
-    fireEvent.click(screen.getByRole('option', { name: 'Прицеливание взглядом' }))
-    expect(screen.queryByTestId('single-sensor')).toBeNull()
+  const darts = () => {
+    const base = setup({ discipline: 'darts', roles: ['eeg', 'emg'] })
+    return { ...base, form: { ...base.form, circle_hold_s: 1, circle_expand_s: 3 } }
+  }
+  const choose = (field: string, option: string) => {
+    fireEvent.click(screen.getByRole('combobox', { name: field }))
+    fireEvent.click(screen.getByRole('option', { name: option }))
+  }
+
+  it('sets the aim circle of darts and has no EEG task or dot speed', async () => {
+    await show(darts(), '')
+    await screen.findByRole('combobox', { name: 'Круг держится, с' })
+    expect(screen.queryByRole('combobox', { name: 'Задача ЭЭГ' })).toBeNull()
+    choose('Круг держится, с', '2')
+    choose('Круг расходится, с', '5')
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение' }))
-    expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { eeg_task: 'gaze' } })
+    expect(sent().at(-1)).toMatchObject({ action: 'setup_check', value: { circle_hold_s: 2, circle_expand_s: 5 } })
+    expect(screen.queryByTestId('single-sensor')).toBeNull()
   })
+
+  it('shows NeuroPlayPro and the missing stream on a darts stand with real sensors', async () => {
+    const state = { ...darts(), neuroplay: { phase: 'manual', can_open: true } }
+    await show(state, '')
+    expect((await screen.findByTestId('neuroplay')).textContent).toContain('включите LSL')
+    expect(screen.getByRole('button', { name: 'Открыть NeuroPlayPro' })).toBeTruthy()
+  })
+
 })

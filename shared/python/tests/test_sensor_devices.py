@@ -48,6 +48,7 @@ def test_forms_can_be_mixed_and_empty_entries_are_skipped() -> None:
         {"eeg": {"address": "A1", "colour": "red"}},
         {"eeg": {"address": "A1", "kind": "callibri"}},
         {"emg": {"address": "A1", "kind": "brainbit"}},
+        {"emg": {"address": "A1", "kind": "lsl"}},
     ],
 )
 def test_bad_records_are_rejected_in_russian(raw: dict[str, Any]) -> None:
@@ -65,7 +66,7 @@ def test_same_device_by_address_or_serial_ignoring_case() -> None:
 def test_render_is_readable_back_and_writes_only_the_new_form() -> None:
     devices = {
         "emg_right": DeviceRef("A2", "CA-2", "Callibri", "callibri"),
-        "eeg": DeviceRef(address="B1", name='BrainBit "демо"'),
+        "eeg": DeviceRef(address="B1", name='NeuroPlay "демо"'),
         "emg": DeviceRef(serial="CA-3"),  # старая запись: вид берётся по роли
         "emg_left": DeviceRef(),  # пустая роль не пишется
     }
@@ -76,7 +77,7 @@ def test_render_is_readable_back_and_writes_only_the_new_form() -> None:
     assert text.index("[devices.emg]") < text.index("[devices.emg_right]")
     data = tomllib.loads(text)
     assert parse_devices(data["devices"]) == {
-        "eeg": DeviceRef(address="B1", name='BrainBit "демо"', kind="brainbit"),
+        "eeg": DeviceRef(address="B1", name='NeuroPlay "демо"', kind="lsl"),
         "emg": DeviceRef(serial="CA-3", kind="callibri"),
         "emg_right": DeviceRef("A2", "CA-2", "Callibri", "callibri"),
     }
@@ -88,7 +89,7 @@ def test_render_nothing() -> None:
 
 def test_every_role_has_a_kind() -> None:
     assert set(ROLE_KIND) == set(DEVICE_ROLES)
-    assert set(ROLE_KIND.values()) == {"brainbit", "callibri"}
+    assert set(ROLE_KIND.values()) == {"lsl", "callibri"}
 
 
 NASTY = [
@@ -146,3 +147,17 @@ def test_clean_text_removes_cc_cs_cf_and_truncates() -> None:
     assert clean_text("x" * 500, 128) == "x" * 128
     assert clean_text("  имя  ", 128) == "имя"
     assert clean_text("\U0001f9e0 ok", 128) == "\U0001f9e0 ok"
+
+
+def test_eeg_stream_may_be_assigned_by_name_only() -> None:
+    raw = {"eeg": {"name": "NeuroPlay-6C (0212)"}, "emg": {"name": "Callibri"}}
+    ref = DeviceRef(name="NeuroPlay-6C (0212)")
+    assert parse_devices(raw) == {"eeg": ref}
+    assert parse_devices(tomllib.loads(render_devices({"eeg": ref}))["devices"]) == {
+        "eeg": DeviceRef(name="NeuroPlay-6C (0212)", kind="lsl")
+    }
+
+
+def test_removed_sensor_kind_leaves_the_role_unassigned() -> None:
+    raw = {"eeg": {"address": "C4:11", "serial": "1", "kind": "brainbit"}}
+    assert parse_devices(raw) == {}

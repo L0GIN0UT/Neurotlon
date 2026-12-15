@@ -1,8 +1,12 @@
 """Назначение датчиков ролям в `bridge.toml` (`[devices]`): общий код моста и лаунчера.
 
 Два вида записи, вид определяется типом значения:
-- старый: `eeg = "BB-123456"` — только серийный номер;
+- старый: `emg = "CA-123456"` — только серийный номер (у `eeg` это `source_id` потока LSL);
 - новый: `[devices.emg_left]` с `address` (главный ключ), `serial` (запасной), `name`, `kind`.
+
+Для `eeg` (поток LSL, `shared/sensor-discovery.md`) `address` — `source_id` или `uid` потока,
+`serial` — `source_id`, `name` — имя потока; хватает любого из трёх. Прежняя запись с
+`kind = "brainbit"` пропускается: роль считается не назначенной.
 
 Читают оба вида, пишут только новый. Нарушение формата — `DevicesFormatError` (по-русски).
 """
@@ -15,13 +19,15 @@ from dataclasses import dataclass
 from typing import Any
 
 DEVICE_ROLES = ("eeg", "emg", "emg_left", "emg_right")
-ROLE_KIND = {"eeg": "brainbit", "emg": "callibri", "emg_left": "callibri", "emg_right": "callibri"}
-SENSOR_KINDS = ("brainbit", "callibri")
+ROLE_KIND = {"eeg": "lsl", "emg": "callibri", "emg_left": "callibri", "emg_right": "callibri"}
+SENSOR_KINDS = ("lsl", "callibri")
+BY_NAME_ROLES = frozenset({"eeg"})  # роль можно назначить одним именем (поток LSL)
+REMOVED_KINDS = frozenset({"brainbit"})  # записи прежних версий: пропускаются
 NON_ROLE_KEYS = frozenset({"scan_s"})  # лежит в той же таблице, но не датчик
 _FIELDS = ("address", "serial", "name", "kind")
 _MAX_FIELD = 128
 MAX_NAME = 128  # имя и серийный номер из эфира
-MAX_ADDRESS = 64
+MAX_ADDRESS = 128
 _BAD_CATEGORIES = frozenset({"Cc", "Cs", "Cf"})  # управляющие, суррогаты, форматирующие (bidi)
 
 
@@ -60,12 +66,13 @@ class DevicesFormatError(ValueError):
 
 @dataclass(frozen=True)
 class DeviceRef:
-    """Датчик роли: адрес (главный ключ) и серийный номер (запасной); хотя бы один из них."""
+    """Датчик роли: адрес (главный ключ) и серийный номер (запасной); хотя бы один из них,
+    у потока LSL хватает имени."""
 
     address: str = ""
     serial: str = ""
     name: str = ""
-    kind: str = ""  # brainbit | callibri; пусто — по роли
+    kind: str = ""  # lsl | callibri; пусто — по роли
 
     def same_device(self, other: DeviceRef) -> bool:
         """Один и тот же датчик: совпал адрес или серийный номер (без учёта регистра)."""
@@ -109,13 +116,18 @@ def _parse_entry(role: str, value: Any) -> DeviceRef | None:
                 f"[devices.{role}] {name}: нужна строка до {_MAX_FIELD} знаков"
             )
         fields[name] = item.strip()
+    if fields["kind"] in REMOVED_KINDS and role in BY_NAME_ROLES:
+        return None
     if fields["kind"] and fields["kind"] != ROLE_KIND[role]:
         raise DevicesFormatError(
             f"[devices.{role}] kind: для этой роли нужен {ROLE_KIND[role]}, а не {fields['kind']}"
         )
-    if not fields["address"] and not fields["serial"]:
-        return None
-    return DeviceRef(**fields)
+    ref = DeviceRef(**fields)
+    return ref if _assigned(role, ref) else None
+
+
+def _assigned(role: str, ref: DeviceRef) -> bool:
+    return bool(ref.address or ref.serial or (role in BY_NAME_ROLES and ref.name))
 
 
 def render_devices(devices: Mapping[str, DeviceRef]) -> str:
@@ -123,7 +135,7 @@ def render_devices(devices: Mapping[str, DeviceRef]) -> str:
     blocks: list[str] = []
     for role in DEVICE_ROLES:
         ref = devices.get(role)
-        if ref is None or not (ref.address or ref.serial):
+        if ref is None or not _assigned(role, ref):
             continue
         lines = [f"[devices.{role}]"]
         for name in _FIELDS:

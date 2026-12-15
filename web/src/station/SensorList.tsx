@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { ContactMap } from './ContactMap.tsx'
 import { Icon } from './Icon.tsx'
 import { Notice } from './Notice.tsx'
 import * as t from './texts.ts'
-import { linkStatus, rssiBars } from './sensorModel.ts'
+import { linkStatus, rssiBars, signalWarning } from './sensorModel.ts'
 import type { Command, SensorEntry, SensorsView } from './types.ts'
 
 const IDLE: SensorsView = { phase: 'idle', error: null, devices: [] }
@@ -129,6 +130,21 @@ function RoleMenu({
 }
 
 function Serial({ d }: { d: SensorEntry }) {
+  // у потока LSL номер повторяет имя: полезнее компьютер, каналы и частота
+  if (d.kind === 'lsl') {
+    // перенос только между частями: «каналов 6» и «250 Гц» не рвутся
+    const parts = t.SETUP.sensorsStream(d.host ?? '', d.channels, d.rate_hz).split(' · ')
+    return (
+      <span>
+        {parts.map((part, i) => (
+          <Fragment key={part}>
+            {i > 0 && ' · '}
+            <span className="nowrap-part">{part}</span>
+          </Fragment>
+        ))}
+      </span>
+    )
+  }
   return d.serial ? (
     <span>
       {t.SETUP.sensorsSerialLabel} {d.serial}
@@ -161,6 +177,8 @@ function AssignedRow({
   }
   const status = linkStatus(d)
   const muscle = d.kind === 'callibri' && d.link === 'connected'
+  const streaming = d.link === 'connected'
+  const warning = streaming ? signalWarning(d.quality, d.delivery, d.kind === 'lsl' ? 'ЭЭГ' : 'ЭМГ') : null
   const level = Math.min(1, Math.max(0, d.level ?? 0))
   return (
     <li className="sensor-row assigned" data-testid={`role-${role}`} data-role={role} tabIndex={-1}>
@@ -176,6 +194,11 @@ function AssignedRow({
           {d.battery !== null && <span className="sensor-battery">{t.SETUP.sensorsBattery(d.battery)}</span>}
         </span>
         {d.error && <span className="sensor-error">{d.error}</span>}
+        {warning && (
+          <span className="sensor-error" role="status">
+            {warning}
+          </span>
+        )}
         {muscle && (
           <div className="sensor-level">
             <div
@@ -192,9 +215,21 @@ function AssignedRow({
           </div>
         )}
       </div>
-      <button type="button" className="setup-action" onClick={() => send({ action: 'sensors_unassign', value: { role } })}>
-        {t.SETUP.sensorsDisconnect}
-      </button>
+      <div className="sensor-buttons">
+        {d.link === 'failed' && (
+          <button
+            type="button"
+            className="setup-action sensor-connect"
+            onClick={() => send({ action: 'sensors_assign', value: { role, id: d.id } })}
+          >
+            {t.RETRY}
+          </button>
+        )}
+        <button type="button" className="setup-action" onClick={() => send({ action: 'sensors_unassign', value: { role } })}>
+          {t.SETUP.sensorsDisconnect}
+        </button>
+      </div>
+      {d.kind === 'lsl' && d.link === 'connected' && d.electrodes && <ContactMap compact electrodes={d.electrodes} />}
     </li>
   )
 }
@@ -228,7 +263,7 @@ function FoundRow({
   return (
     <li className={`sensor-row found${d.in_range ? '' : ' stale'}`} data-testid="sensor-found">
       <span className="sensor-kind" title={t.SETUP.sensorsDeviceKind[d.kind] ?? d.kind}>
-        <Icon name={d.kind === 'brainbit' ? 'headband' : 'pulse'} />
+        <Icon name={d.kind === 'lsl' ? 'headband' : 'pulse'} />
       </span>
       <div className="sensor-main">
         <b>
@@ -238,10 +273,10 @@ function FoundRow({
           <Serial d={d} />
         </span>
         {d.link === 'failed' && d.error && <span className="sensor-error">{d.error}</span>}
-        <span className="sensor-addr">{d.address}</span>
+        {d.kind !== 'lsl' && <span className="sensor-addr">{d.address}</span>}
       </div>
       <div className="sensor-signal">
-        {d.in_range ? <RssiBars rssi={d.rssi} /> : <span className="setup-hint">{t.SETUP.sensorsOffline(Math.round(d.age_s))}</span>}
+        {d.in_range ? d.kind !== 'lsl' && <RssiBars rssi={d.rssi} /> : <span className="setup-hint">{t.SETUP.sensorsOffline(Math.round(d.age_s))}</span>}
       </div>
       <div className="sensor-action">
         {needCheck ? (
@@ -296,6 +331,9 @@ export function SensorList({
   // все найденные уже назначены ролям — это не «датчики не найдены»
   const nothingFound = view.phase === 'stopped' && inRange === 0
   const free = view.devices.filter((d) => d.role === null)
+  const waiting = free.some(
+    (d) => d.in_range && roles.some((r) => t.SETUP.roleKind[r] === d.kind && !assignedRoles.has(r)),
+  )
 
   // Строка, на которую нажали «Подключить», исчезает из списка: фокус переходит к строке роли.
   const panel = useRef<HTMLDivElement>(null)
@@ -308,6 +346,39 @@ export function SensorList({
       setPending(null)
     }
   }, [pending, sensors]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const assignedSection = !rolesKnown ? (
+    <p className="setup-hint" key="assigned">
+      {t.SETUP.sensorsNeedCheck}
+    </p>
+  ) : (
+    <section aria-labelledby="sensors-assigned-title" key="assigned">
+      <h3 className="sensors-title" id="sensors-assigned-title">
+        {t.SETUP.sensorsAssigned}
+      </h3>
+      <ul className="sensor-rows">
+        {roles.map((role) => (
+          <AssignedRow key={role} role={role} label={titles[role] ?? role} d={byRole.get(role)} send={send} />
+        ))}
+      </ul>
+    </section>
+  )
+  const foundSection = (free.length > 0 || (!frozen && scanning)) && (
+    <section aria-labelledby="sensors-found-title" key="found">
+      <h3 className="sensors-title" id="sensors-found-title">
+        {t.SETUP.sensorsFoundTitle}
+      </h3>
+      {free.length > 0 ? (
+        <ul className="sensor-rows" data-testid="sensors-found">
+          {free.map((d) => (
+            <FoundRow key={d.id} d={d} roles={roles} titles={titles} rolesKnown={rolesKnown} assignedRoles={assignedRoles} send={send} onAssigned={setPending} />
+          ))}
+        </ul>
+      ) : (
+        <p className="setup-hint">{t.SETUP.sensorsWaiting}</p>
+      )}
+    </section>
+  )
 
   return (
     <div className="sensors-panel" ref={panel}>
@@ -342,48 +413,22 @@ export function SensorList({
         )}
       </div>
       {view.phase === 'error' && view.error && <Notice tone="bad">{view.error}</Notice>}
+      {view.note && <Notice tone="warn">{view.note}</Notice>}
       {notice && <Notice tone="bad" testId="sensors-notice">{notice}</Notice>}
-
-      {!rolesKnown ? (
-        <p className="setup-hint">{t.SETUP.sensorsNeedCheck}</p>
-      ) : (
-        <section aria-labelledby="sensors-assigned-title">
-          <h3 className="sensors-title" id="sensors-assigned-title">
-            {t.SETUP.sensorsAssigned}
-          </h3>
-          <ul className="sensor-rows">
-            {roles.map((role) => (
-              <AssignedRow key={role} role={role} label={titles[role] ?? role} d={byRole.get(role)} send={send} />
+      {/* выше ролей: иначе «не найдены» оказывается под краем колонки */}
+      {nothingFound && free.length === 0 && !frozen && (
+        <Notice tone="warn" testId="sensors-none">
+          <b>{t.SETUP.sensorsNone}</b>
+          <ul>
+            {t.SETUP.sensorsNoneTips.map((tip) => (
+              <li key={tip}>{tip}</li>
             ))}
           </ul>
-        </section>
+        </Notice>
       )}
 
-      {(free.length > 0 || (!frozen && (scanning || nothingFound))) && (
-      <section aria-labelledby="sensors-found-title">
-        <h3 className="sensors-title" id="sensors-found-title">
-          {t.SETUP.sensorsFoundTitle}
-        </h3>
-        {free.length > 0 ? (
-          <ul className="sensor-rows" data-testid="sensors-found">
-            {free.map((d) => (
-              <FoundRow key={d.id} d={d} roles={roles} titles={titles} rolesKnown={rolesKnown} assignedRoles={assignedRoles} send={send} onAssigned={setPending} />
-            ))}
-          </ul>
-        ) : nothingFound ? (
-          <Notice tone="warn" testId="sensors-none">
-            <b>{t.SETUP.sensorsNone}</b>
-            <ul>
-              {t.SETUP.sensorsNoneTips.map((tip) => (
-                <li key={tip}>{tip}</li>
-              ))}
-            </ul>
-          </Notice>
-        ) : scanning ? (
-          <p className="setup-hint">{t.SETUP.sensorsWaiting}</p>
-        ) : null}
-      </section>
-      )}
+      {/* пока роль ждёт датчик, найденные выше: их «Подключить» видно без прокрутки */}
+      {waiting ? [foundSection, assignedSection] : [assignedSection, foundSection]}
     </div>
   )
 }

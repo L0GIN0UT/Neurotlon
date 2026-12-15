@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from neurotlon_contracts.electrodes import to_items
+
+from .bridge_link import LinkView
 from .calibration import SensorStatus, StepView
 from .machine import (
     DONE_SECONDS,
@@ -53,13 +56,19 @@ def _candidates(items: tuple[Candidate, ...]) -> list[dict[str, Any]]:
 
 
 def _sensor_view(sensor: SensorStatus) -> dict[str, Any]:
-    return {
+    view: dict[str, Any] = {
         "signal": sensor.signal,
         "title": sensor.title,
         "status": sensor.status,
         "state": sensor.state,
         "battery": sensor.battery,
     }
+    if sensor.quality is not None:
+        view["quality"] = sensor.quality
+        view["delivery"] = sensor.delivery
+    if sensor.gave_up:
+        view["gave_up"] = True
+    return view
 
 
 def _step_view(step: StepView) -> dict[str, Any]:
@@ -68,6 +77,7 @@ def _step_view(step: StepView) -> dict[str, Any]:
         "title": step.title,
         "stage": step.stage,
         "countdown_s": step.countdown_s,
+        "prep_left_s": None if step.prep_left_s is None else round(step.prep_left_s, 1),
         "step": step.step,
         "signals": list(step.signals),
         "status": step.status,
@@ -89,6 +99,13 @@ def _step_view(step: StepView) -> dict[str, Any]:
     }
 
 
+def electrodes_view(link: LinkView) -> list[dict[str, str]] | None:
+    """Посадка электродов; без связи прежняя оценка не показывается."""
+    if link.link != "live" or not link.electrodes:
+        return None
+    return to_items(link.electrodes)
+
+
 def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) -> dict[str, Any]:
     screen = machine.calibration_screen()
     if screen is None:  # связи уже нет (состояние меняется): показываем «связи нет»
@@ -99,7 +116,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
             "stage": "connecting",
             "connect_error": None,
             "sensors": [],
-            "eeg_task": machine.eeg_task,
+            "electrodes": None,
             "reach_force": machine.reach_force,
             "steps": [],
             "current": None,
@@ -114,7 +131,7 @@ def calibrating_view(machine: StationMachine, players: tuple[Candidate, ...]) ->
         "stage": screen.run.stage,
         "connect_error": screen.run.connect_error,
         "sensors": [_sensor_view(s) for s in screen.run.sensors],
-        "eeg_task": machine.eeg_task,
+        "electrodes": electrodes_view(link),
         "reach_force": machine.reach_force,
         "steps": [_step_view(step) for step in screen.run.steps],
         "current": screen.run.current,
@@ -186,8 +203,10 @@ def snapshot(
     status: StationStatus,
     camera: str | None = None,
     sensors: BridgeStatus | None = None,
+    neuroplay: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
+        "neuroplay": neuroplay,
         "camera": camera,
         "sensors": (
             {"mode": sensors.mode, "ok": sensors.ok, "error": sensors.error} if sensors else None

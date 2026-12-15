@@ -22,6 +22,9 @@ interface Props {
   send: (command: Command) => void
 }
 
+/** Имя длиннее этого не помещается в баннер крупным шрифтом. */
+const LONG_NAME = 16
+
 function warnings(candidate: CandidateView, notice: string | null) {
   const items: { text: string; tone: 'warn' | 'bad'; icon: IconName }[] = []
   if (candidate.offline) items.push({ text: t.OFFLINE_WARNING, tone: 'warn', icon: 'offline' })
@@ -93,7 +96,9 @@ export function ConfirmScreen({
               {t.SLOT[taken.length]} · {t.SIDE[taken.length]}
             </span>
           )}
-          <h1 className="banner-name">{playerName(candidate)}</h1>
+          <h1 className={`banner-name${playerName(candidate).length > LONG_NAME ? ' banner-name-long' : ''}`}>
+            {playerName(candidate)}
+          </h1>
           <p className="banner-team">
             {candidate.team ? t.teamLine(candidate.team.number, candidate.team.name) : t.TEAM_NONE}
           </p>

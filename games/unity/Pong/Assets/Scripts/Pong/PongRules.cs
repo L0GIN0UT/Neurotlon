@@ -193,6 +193,16 @@ namespace Neurotlon.Games.Pong
             }
         }
 
+        // Переход: объявление сета или конец матча. Ракетки в это время стоят.
+        public bool BetweenSets { get { return Phase == PongPhase.SetPause || Phase == PongPhase.Over; } }
+
+        // Кадр без управления: ни подачи, ни полёта в розыгрыше. Идёт только то, что от ракеток не зависит: мяч после очка
+        // долетает, паузы после очка и сета отсчитываются.
+        public void StepIdle(float dt)
+        {
+            if (Phase == PongPhase.PointPause || Phase == PongPhase.SetPause || Phase == PongPhase.Over) Step(dt, 0f, 0f);
+        }
+
         // --- внутреннее ---
 
         void StepRally(float dt, float leftZ, float rightZ)

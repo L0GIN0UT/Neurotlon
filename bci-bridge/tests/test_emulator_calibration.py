@@ -1,4 +1,4 @@
-"""Калибровка эмулятора по времени: шаг `cycle`, длительность `baseline`, сбой по клавише."""
+"""Калибровка эмулятора по времени: шаги `cycle` и `blocks`, сбой по клавише."""
 
 import pytest
 
@@ -95,40 +95,23 @@ def test_cycle_is_wrong_for_eeg() -> None:
     assert status(src, "eeg").status == "failed"
 
 
-def test_baseline_takes_twenty_seconds_by_default() -> None:
+def test_blocks_report_the_eyes_schedule() -> None:
     src, clock = make()
-    src.start_calibration("eeg", "baseline")
-    clock.now += 19.0
-    running = status(src, "eeg")
-    assert running.status == "running"
-    assert running.progress == pytest.approx(19 / 20)
-    assert (running.segment, running.phase, running.phase_left_s) == (None, None, None)
+    src.start_calibration("eeg", "blocks")
     clock.now += 1.0
+    first = status(src, "eeg")
+    assert (first.segment, first.phase, first.status) == (1, "open", "running")
+    assert first.prep_left_s == pytest.approx(2.0)
+    clock.now += 25.0
+    second = status(src, "eeg")
+    assert (second.segment, second.phase, second.prep_left_s) == (2, "closed", None)
+    clock.now += 46.0
     assert status(src, "eeg").status == "done"
 
 
-@pytest.mark.parametrize("duration", [5.0, 15.0, 30.0])
-def test_baseline_duration_is_taken_from_the_request(duration: float) -> None:
+def test_segments_are_ignored_by_other_steps() -> None:
     src, clock = make()
-    src.start_calibration("eeg", "baseline", duration_s=duration)
-    clock.now += duration - 0.5
-    assert status(src, "eeg").status == "running"
-    clock.now += 0.5
-    assert status(src, "eeg").status == "done"
-
-
-def test_baseline_duration_respects_speed() -> None:
-    src, clock = make(speed=3.0)
-    src.start_calibration("eeg", "baseline", duration_s=15.0)
-    clock.now += 4.0
-    assert status(src, "eeg").status == "running"
-    clock.now += 1.0
-    assert status(src, "eeg").status == "done"
-
-
-def test_duration_and_segments_are_ignored_by_other_steps() -> None:
-    src, clock = make()
-    src.start_calibration("emg", "rest", segments=(Segment("tense", 2.0),), duration_s=30.0)
+    src.start_calibration("emg", "rest", segments=(Segment("tense", 2.0),))
     clock.now += 5.0
     assert status(src).status == "done"
 
@@ -149,7 +132,7 @@ def test_fail_key_ends_the_running_step_with_failure() -> None:
 def test_fail_key_hits_every_running_signal() -> None:
     src, _ = make()
     src.start_calibration("emg", "cycle")
-    src.start_calibration("eeg", "baseline")
+    src.start_calibration("eeg", "blocks")
     src.set_keys({"calib_fail"})
     assert status(src).status == "failed"
     assert status(src, "eeg").status == "failed"

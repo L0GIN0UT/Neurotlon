@@ -11,6 +11,14 @@
       "type": "number", "minimum": 0.35, "maximum": 0.9, "default": 0.6,
       "description": "Порог долёта: сила strike, с которой бросок долетает и удар докатывается. Настройка стенда."
     },
+    "CircleHold": {
+      "type": "number", "minimum": 0, "maximum": 5, "default": 1.0,
+      "description": "Сколько секунд после открытия глаз окружность прицела держит достигнутый размер. Настройка стенда."
+    },
+    "CircleExpand": {
+      "type": "number", "minimum": 1, "maximum": 10, "default": 3.0,
+      "description": "За сколько секунд окружность прицела расширяется до исходной. Настройка стенда."
+    },
     "PongRules": {
       "type": "object",
       "properties": {
@@ -28,7 +36,9 @@
       "type": "object",
       "properties": {
         "throws": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
-        "reach_force": { "$ref": "#/$defs/ReachForce" }
+        "reach_force": { "$ref": "#/$defs/ReachForce" },
+        "circle_hold_s": { "$ref": "#/$defs/CircleHold" },
+        "circle_expand_s": { "$ref": "#/$defs/CircleExpand" }
       }
     },
     "FootballRules": {

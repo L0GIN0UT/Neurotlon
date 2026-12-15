@@ -17,6 +17,11 @@ namespace Neurotlon.Games.Pong
         const float ServeTossHeight = 0.20f;     // высота подброса мяча на подаче
         const float EndDelaySeconds = 1.8f;     // пауза после последнего очка, потом результат
         const float HitPulseSeconds = 0.45f;    // длительность удара ракетки при отбитии
+        const float BallVisualScale = 1.6f;      // мяч на экране крупнее настоящего, иначе зрителям не виден; правила те же
+        // Кегли экрана игроков при высоте 1080; дальше растут и уменьшаются вместе с высотой.
+        const float NameFont = 36f;
+        const float SensorFont = 24f;
+        const float StatusFont = 32f;
 
         [Header("Объекты сцены")]
         [SerializeField] Transform ball;
@@ -40,8 +45,8 @@ namespace Neurotlon.Games.Pong
         LaunchParticipant playerRight;
         string signalLeft;
         string signalRight;
-        float targetLeft = 0.5f;
-        float targetRight = 0.5f;
+        float levelLeft = 0.5f;                  // последний сигнал игрока: шкала мышцы и цель ракетки
+        float levelRight = 0.5f;
         float zLeft;
         float zRight;
         float zLeftVelocity;
@@ -56,19 +61,25 @@ namespace Neurotlon.Games.Pong
         float previousArcSign = 1f;
         float endTimer;
         GUIStyle hudName, hudScore, tensionStyle, cardStyle;
+        static readonly Color ReadyColor = new Color(0.55f, 0.95f, 0.55f);    // как «Готово» кита
         const float MatchIntroSeconds = 3f;
+        const float CardLineSpacing = 1.15f;     // шаг строк в долях кегля
         float matchIntroLeft;
-        const string TensionLabel = "МЫШЦА";
+        const string TensionLabelLeft = "ДАТЧИК ИГРОКА 1";
+        const string TensionLabelRight = "ДАТЧИК ИГРОКА 2";
 
         void Awake()
         {
             ballY = tableTop + BallRadius() + BallArcHeight;
             hasDebugScore = PongScoreLayout.TryParseDebugScore(Environment.GetCommandLineArgs(), out debugScoreLeft, out debugScoreRight);
             PlaceObjects();
+            if (ball != null) ball.localScale *= BallVisualScale;
         }
 
         void LateUpdate()
         {
+            if (LaunchFailed && scoreboard != null)
+                scoreboard.Show("", "", "", "", NeurotlonTexts.LaunchFailed.ToUpperInvariant(), NeurotlonTexts.CallVolunteer);
             if (Launch == null) return;
             if (playerLeft == null) ResolvePlayers();
             if (scoreboard != null) scoreboard.Show(NameOf(playerLeft), NameOf(playerRight), BoardScore(Side.Left), BoardScore(Side.Right), Caption(), Hint());
@@ -91,9 +102,15 @@ namespace Neurotlon.Games.Pong
             pulseRight = 0f;
             zLeft = 0f;
             zRight = 0f;
-            targetLeft = 0.5f;
-            targetRight = 0.5f;
+            levelLeft = 0.5f;
+            levelRight = 0.5f;
             matchIntroLeft = MatchIntroSeconds;                 // «официальное» начало: карточка матча, розыгрыш ещё не идёт
+        }
+
+        // Переходы понга: карточка матча, объявление сета, конец матча.
+        protected override bool InGameTransition
+        {
+            get { return matchIntroLeft > 0f || (rules != null && rules.BetweenSets); }
         }
 
         // Обучение: механики понга по очереди, у обоих игроков одновременно. Шаг засчитан, когда механика сработала у обоих.
@@ -106,7 +123,7 @@ namespace Neurotlon.Games.Pong
         protected override void OnTutorialStepStart(int index)
         {
             if (playerLeft == null) ResolvePlayers();
-            tutorialState.Reset();
+            tutorialState.StartStep(index);
             pulseLeft = 0f;
             pulseRight = 0f;
             practiceRules = true;
@@ -124,8 +141,11 @@ namespace Neurotlon.Games.Pong
         {
             float? l = Bridge.Value(signalLeft);
             float? r = Bridge.Value(signalRight);
-            tutorialState.StepSignals(l, r);
+            int done = tutorialState.SidesDone(index);
+            if (ControlAllowed) tutorialState.StepSignals(l, r);     // карточка и «Готово» в шаг не засчитываются
             Advance(l, r, dt);
+            // справился один из двоих: время попытки идёт заново, волонтёра не зовут
+            if (tutorialState.SidesDone(index) > done) NoteTutorialProgress();
             return tutorialState.IsDone(index);
         }
 
@@ -133,10 +153,27 @@ namespace Neurotlon.Games.Pong
         {
             DrawScoreHeader();
             DrawTensionBars();
+            DrawReadySides(index);
+        }
+
+        // Кто из двоих уже справился: «Готово» на его половине, пока второй пробует.
+        void DrawReadySides(int step)
+        {
+            if (displays != null && !displays.ShowsPlayers) return;
+            if (!ControlAllowed || tutorialState.IsDone(step)) return;
+            Rect area = PlayerArea();
+            float s = HudScale(area);
+            foreach (Side side in new[] { Side.Left, Side.Right })
+            {
+                if (!tutorialState.SideDone(step, side)) continue;
+                float centre = area.x + area.width * (side == Side.Left ? 0.25f : 0.75f);
+                DrawStatusLine(centre, area.y + area.height * 0.30f, NeurotlonTexts.TutorialDone, Mathf.RoundToInt(56f * s), ReadyColor);
+            }
         }
 
         protected override void OnTutorialEnd()
         {
+            tutorialState.Reset();
             practiceRules = false;
             rules = null;
             pulseLeft = 0f;
@@ -159,8 +196,6 @@ namespace Neurotlon.Games.Pong
             Advance(Bridge.Value(signalLeft), Bridge.Value(signalRight), dt);
         }
 
-        protected override bool ShowsPracticeLabel { get { return true; } }
-
         protected override void DrawTrial()
         {
             DrawScoreHeader();
@@ -176,11 +211,23 @@ namespace Neurotlon.Games.Pong
             PlaceObjects();
         }
 
-        // Кадр игры на любом этапе: ракетки за сигналом, шаг правил (если есть), картинка.
+        // Кадр игры на любом этапе: ракетки за сигналом, шаг правил (если есть), картинка. Пока управление не действует,
+        // ракетки стоят, мяч не подаётся и не летит в розыгрыше (шкалы показывают сигнал).
         void Advance(float? l, float? r, float dt)
         {
-            FollowSignals(l, r, dt);
-            if (rules != null) rules.Step(dt, zLeft, zRight);
+            if (l.HasValue) levelLeft = Mathf.Clamp01(l.Value);      // сигнала нет: ракетка стоит на месте
+            if (r.HasValue) levelRight = Mathf.Clamp01(r.Value);
+            if (ControlAllowed)
+            {
+                MovePaddles(dt);
+                if (rules != null) rules.Step(dt, zLeft, zRight);
+            }
+            else
+            {
+                zLeftVelocity = 0f;
+                zRightVelocity = 0f;
+                if (rules != null) rules.StepIdle(dt);
+            }
             pulseLeft = Mathf.Max(0f, pulseLeft - dt);
             pulseRight = Mathf.Max(0f, pulseRight - dt);
             PlaceObjects(dt);
@@ -199,13 +246,11 @@ namespace Neurotlon.Games.Pong
         }
 
         // Ракетки идут за сигналом: в обучении, пробе и матче одинаково.
-        void FollowSignals(float? l, float? r, float dt)
+        void MovePaddles(float dt)
         {
-            if (l.HasValue) targetLeft = Mathf.Clamp01(l.Value);      // сигнала нет: ракетка стоит на месте
-            if (r.HasValue) targetRight = Mathf.Clamp01(r.Value);
             // критическое затухание: плавно и без дрожи даже при шумном сигнале
-            zLeft = Mathf.SmoothDamp(zLeft, PongRules.PaddleZ(Side.Left, targetLeft, tuning.PaddleRange), ref zLeftVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
-            zRight = Mathf.SmoothDamp(zRight, PongRules.PaddleZ(Side.Right, targetRight, tuning.PaddleRange), ref zRightVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
+            zLeft = Mathf.SmoothDamp(zLeft, PongRules.PaddleZ(Side.Left, levelLeft, tuning.PaddleRange), ref zLeftVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
+            zRight = Mathf.SmoothDamp(zRight, PongRules.PaddleZ(Side.Right, levelRight, tuning.PaddleRange), ref zRightVelocity, FollowSmoothSeconds, MaxPaddleSpeed, dt);
         }
 
         protected override void OnGameUpdate(float dt)
@@ -214,9 +259,8 @@ namespace Neurotlon.Games.Pong
             float? r = Bridge.Value(signalRight);
             if (matchIntroLeft > 0f)
             {
-                matchIntroLeft -= dt;                           // ракетки уже двигаются, а мяч и счёт ждут конца карточки
-                FollowSignals(l, r, dt);
-                PlaceObjects(dt);
+                Advance(l, r, dt);                              // карточка матча: ракетки, мяч и счёт ждут её конца
+                matchIntroLeft -= dt;
                 return;
             }
             Advance(l, r, dt);
@@ -246,9 +290,15 @@ namespace Neurotlon.Games.Pong
         protected override string FinishedMessage()
         {
             if (rules == null || !rules.Winner.HasValue) return base.FinishedMessage();
-            string message = "Победитель: " + NameOf(rules.Winner.Value);
-            if (tuning.Sets > 1) message += "\n" + PongTexts.SetsScore(rules);
-            return message;
+            return PongTexts.Result(rules, NameOf(rules.Winner.Value));
+        }
+
+        protected override bool ShowsPlayerScreen { get { return displays == null || displays.ShowsPlayers; } }
+
+        protected override string SensorName(string signal)
+        {
+            if (signal == signalLeft) return TensionLabelLeft;
+            return signal == signalRight ? TensionLabelRight : base.SensorName(signal);
         }
 
         // Счёт на экране игроков: сверху по центру, между двумя половинами. Для зрителей — табло на стене.
@@ -261,37 +311,51 @@ namespace Neurotlon.Games.Pong
             DrawSetWon();
         }
 
-        // Под счётом: номер сета и счёт по сетам (только если сетов больше одного) и «Решающий мяч».
+        // Под счётом: номер сета и счёт по сетам (только если сетов больше одного), чья подача и «Решающий мяч».
         void DrawMatchStatus()
         {
             if (rules == null || matchIntroLeft > 0f) return;
             if (displays != null && !displays.ShowsPlayers) return;
             Rect area = PlayerArea();
-            float y = area.y + 118f;
-            if (tuning.Sets > 1)
-            {
-                DrawStatusLine(area, y, PongTexts.SetLine(rules), 28, Color.white);
-                y += 48f;
-            }
-            if (rules.DecidingBall) DrawStatusLine(area, y, PongTexts.DecidingBall, 44, new Color(1f, 0.85f, 0.25f));
+            float s = HudScale(area);
+            float y = area.y + 118f * s;
+            string status = PongTexts.PlayerStatus(rules, NameOf(Side.Left), NameOf(Side.Right));
+            if (status.Length > 0)
+                y += DrawStatusLine(area.center.x, y, status, Mathf.RoundToInt(StatusFont * s), Color.white) + 6f * s;
+            if (rules.DecidingBall)
+                DrawStatusLine(area.center.x, y, PongTexts.DecidingBall, Mathf.RoundToInt(46f * s), new Color(1f, 0.85f, 0.25f));
         }
 
-        void DrawStatusLine(Rect area, float y, string text, int fontSize, Color color)
+        static float HudScale(Rect area)
+        {
+            return PongScoreLayout.HudScale(area.height);
+        }
+
+        // Плашка по тексту (строки разделены переносом); возвращает свою высоту.
+        float DrawStatusLine(float centre, float y, string text, int fontSize, Color color)
         {
             EnsureCardStyle();
-            float width = NeurotlonHud.TextWidth(text, fontSize);
-            var box = new Rect(area.center.x - width * 0.5f, y, width, fontSize * 1.5f);
+            float width = 0f;
+            foreach (string line in text.Split('\n')) width = Mathf.Max(width, NeurotlonHud.TextWidth(line, fontSize));
+            float height = fontSize * 1.5f + (LineCount(text) - 1) * fontSize * CardLineSpacing;
+            var box = new Rect(centre - width * 0.5f, y, width, height);
             GUI.color = new Color(0f, 0f, 0f, 0.62f);
             GUI.DrawTexture(box, Texture2D.whiteTexture);
             GUI.color = Color.white;
             DrawCardLine(box, text, fontSize, color, 1f);
+            return height;
         }
 
-        // Карточка начала матча: «МАТЧ», формат матча, кто с кем играет и кто подаёт первым. Держится MatchIntroSeconds.
+        static int LineCount(string text)
+        {
+            return text.Split('\n').Length;
+        }
+
+        // Карточка начала матча: «МАТЧ НАЧИНАЕТСЯ», формат матча, кто с кем играет и кто подаёт первым. Держится MatchIntroSeconds.
         void DrawMatchIntro()
         {
             if (matchIntroLeft <= 0f || rules == null) return;
-            DrawCard(matchIntroLeft, "МАТЧ",
+            DrawCard(matchIntroLeft, PongTexts.MatchStarts,
                 PongTexts.MatchFormat(tuning.SetPoints, tuning.Sets),
                 NameOf(Side.Left) + "  против  " + NameOf(Side.Right),
                 "Первая подача: " + NameOf(rules.Server));
@@ -301,13 +365,14 @@ namespace Neurotlon.Games.Pong
         void DrawSetWon()
         {
             if (rules == null || rules.Phase != PongPhase.SetPause) return;
-            DrawCard(rules.SetPauseTimeLeft, "СЕТ " + rules.SetNumber,
+            DrawCard(rules.SetPauseTimeLeft, PongTexts.SetPlayed(rules.SetNumber),
                 "Сет выиграл: " + NameOf(rules.LastSetWinner.Value),
-                "Счёт сета " + PongScoreLayout.Text(rules.ScoreLeft, rules.ScoreRight) + ",  " + PongTexts.SetsScore(rules),
+                "Очки в сете " + PongScoreLayout.Text(rules.ScoreLeft, rules.ScoreRight) + "\n" + PongTexts.SetsScore(rules),
                 "Дальше сет " + (rules.SetNumber + 1));
         }
 
         // Крупная карточка по центру экрана игроков: заголовок и три строки; в конце (secondsLeft) гаснет.
+        // Строка с переносами раздвигает карточку: следующие строки и полоса растут на лишние строки.
         void DrawCard(float secondsLeft, string title, string first, string second, string third)
         {
             if (displays != null && !displays.ShowsPlayers) return;
@@ -315,14 +380,17 @@ namespace Neurotlon.Games.Pong
             Rect area = PlayerArea();
             float s = Mathf.Clamp(area.height / 1080f, 0.5f, 2.5f);
             float alpha = Mathf.Clamp01(secondsLeft / 0.4f);
-            var band = new Rect(area.x, area.y + area.height * 0.30f, area.width, area.height * 0.34f);
+            float firstExtra = (LineCount(first) - 1) * 44f * CardLineSpacing * s;
+            float secondExtra = (LineCount(second) - 1) * 44f * CardLineSpacing * s;
+            float baseHeight = area.height * 0.34f;
+            var band = new Rect(area.x, area.y + area.height * 0.30f, area.width, baseHeight + firstExtra + secondExtra);
             GUI.color = new Color(0f, 0f, 0f, 0.62f * alpha);
             GUI.DrawTexture(band, Texture2D.whiteTexture);
             GUI.color = Color.white;
-            DrawCardLine(new Rect(area.x, band.y + band.height * 0.04f, area.width, 120f * s), title, Mathf.RoundToInt(100f * s), Color.white, alpha);
-            DrawCardLine(new Rect(area.x, band.y + band.height * 0.36f, area.width, 56f * s), first, Mathf.RoundToInt(44f * s), Color.white, alpha);
-            DrawCardLine(new Rect(area.x, band.y + band.height * 0.56f, area.width, 56f * s), second, Mathf.RoundToInt(44f * s), new Color(1f, 0.95f, 0.7f), alpha);
-            DrawCardLine(new Rect(area.x, band.y + band.height * 0.76f, area.width, 50f * s), third, Mathf.RoundToInt(36f * s), new Color(0.75f, 0.9f, 1f), alpha);
+            DrawCardLine(new Rect(area.x, band.y + baseHeight * 0.04f, area.width, 120f * s), title, Mathf.RoundToInt(100f * s), Color.white, alpha);
+            DrawCardLine(new Rect(area.x, band.y + baseHeight * 0.36f, area.width, 56f * s + firstExtra), first, Mathf.RoundToInt(44f * s), Color.white, alpha);
+            DrawCardLine(new Rect(area.x, band.y + baseHeight * 0.56f + firstExtra, area.width, 56f * s + secondExtra), second, Mathf.RoundToInt(44f * s), new Color(1f, 0.95f, 0.7f), alpha);
+            DrawCardLine(new Rect(area.x, band.y + baseHeight * 0.76f + firstExtra + secondExtra, area.width, 50f * s), third, Mathf.RoundToInt(36f * s), new Color(0.75f, 0.9f, 1f), alpha);
         }
 
         void EnsureCardStyle()
@@ -347,12 +415,13 @@ namespace Neurotlon.Games.Pong
         // Верх экрана игроков: разделитель половин, цветные метки, имена и счёт. Общий для матча и обучения.
         void DrawScoreHeader()
         {
-            bool practice = CurrentStage == Stage.Tutorial || CurrentStage == Stage.Trial;     // очки не считаются: вместо счёта подпись
+            // очки не считаются: в пробе вместо счёта подпись, в обучении её уже показывает счётчик шагов кита
+            bool practice = CurrentStage == Stage.Tutorial || CurrentStage == Stage.Trial;
             if (displays != null && !displays.ShowsPlayers) return;     // в виде «только зрители» подсказок игроков нет
             if (hudName == null)
             {
-                hudName = new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Clip };
-                hudScore = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(PongScoreLayout.FontSize), fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
+                hudName = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Overflow };
+                hudScore = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter };
                 NeurotlonHud.SingleLine(hudScore);
             }
             Rect area = PlayerArea();
@@ -368,19 +437,29 @@ namespace Neurotlon.Games.Pong
             hudName.normal.textColor = Color.white;
             hudScore.normal.textColor = Color.white;
             // счёт по ширине текста строго по центру; имена отодвинуты на половину его ширины и запас
-            string score = practice ? PongTexts.Practice : PongScoreLayout.Text(ShownScoreLeft, ShownScoreRight);
-            float fontSize = practice ? PongScoreLayout.PracticeFontSize : PongScoreLayout.FontSize;
+            float s = HudScale(area);
+            string score = CurrentStage == Stage.Tutorial ? "" : practice ? NoScoreLabel : PongScoreLayout.Text(ShownScoreLeft, ShownScoreRight);
+            float fontSize = (practice ? PongScoreLayout.PracticeFontSize : PongScoreLayout.FontSize) * s;
             float scoreWidth = NeurotlonHud.TextWidth(score, fontSize);
             float offset = PongScoreLayout.NameOffset(score, fontSize);
             float nameWidth = PongScoreLayout.NameWidth(area.width, offset);
-            hudName.alignment = TextAnchor.UpperRight;
-            GUI.Label(new Rect(cx - offset - nameWidth, area.y + 26f, nameWidth, 44f), NameOf(Side.Left), hudName);
-            hudName.alignment = TextAnchor.UpperLeft;
-            GUI.Label(new Rect(cx + offset, area.y + 26f, nameWidth, 44f), NameOf(Side.Right), hudName);
-            int scoreFont = hudScore.fontSize;
-            if (practice) hudScore.fontSize = Mathf.RoundToInt(fontSize);
-            GUI.Label(new Rect(cx - scoreWidth * 0.5f, area.y + (practice ? 36f : 10f), scoreWidth, 110f), score, hudScore);
-            hudScore.fontSize = scoreFont;
+            float nameTop = area.y + (PongScoreLayout.NameRowCentre - 42f) * s;
+            DrawName(new Rect(cx - offset - nameWidth, nameTop, nameWidth, 84f * s), NameOf(Side.Left), TextAnchor.MiddleRight, s);
+            DrawName(new Rect(cx + offset, nameTop, nameWidth, 84f * s), NameOf(Side.Right), TextAnchor.MiddleLeft, s);
+            hudScore.fontSize = Mathf.RoundToInt(fontSize);
+            GUI.Label(new Rect(cx - scoreWidth * 0.5f, area.y + (practice ? 26f : 10f) * s, scoreWidth, 110f * s), score, hudScore);
+        }
+
+        // Имя целиком: длинное в две строки по словам или мельче.
+        void DrawName(Rect rect, string name, TextAnchor anchor, float s)
+        {
+            hudName.alignment = anchor;
+            hudName.fontSize = Mathf.RoundToInt(NameFont * s);
+            string text;
+            int size;
+            NeurotlonHud.FitNameStyle(hudName, name, rect.width, out text, out size);
+            hudName.fontSize = size;
+            GUI.Label(rect, text, hudName);
         }
 
         // Шкалы напряжения в верхних внешних углах на уровне имён: у левого игрока слева (красная), у правого справа
@@ -389,19 +468,22 @@ namespace Neurotlon.Games.Pong
         {
             if (displays != null && !displays.ShowsPlayers) return;
             Rect area = PlayerArea();
-            const float barH = 30f, margin = PongScoreLayout.BarMargin, nameTop = 26f, nameHeight = 44f;           // по высоте строки имён (DrawScoreHeader)
+            float s = HudScale(area);
+            float barH = 30f * s;
+            const float margin = PongScoreLayout.BarMargin;
             float barW = PongScoreLayout.TensionBarWidth(area.width);
-            float top = area.y + nameTop + (nameHeight - barH) * 0.5f;
-            DrawTensionBar(new Rect(area.x + margin, top, barW, barH), targetLeft, new Color(0.85f, 0.10f, 0.10f), false);
-            DrawTensionBar(new Rect(area.xMax - margin - barW, top, barW, barH), targetRight, new Color(0.12f, 0.38f, 0.90f), true);
+            float top = area.y + PongScoreLayout.NameRowCentre * s - barH * 0.5f;      // по середине строки имён
+            DrawTensionBar(new Rect(area.x + margin, top, barW, barH), TensionLabelLeft, levelLeft, new Color(0.85f, 0.10f, 0.10f), false);
+            DrawTensionBar(new Rect(area.xMax - margin - barW, top, barW, barH), TensionLabelRight, levelRight, new Color(0.12f, 0.38f, 0.90f), true);
         }
 
         // fromRight: шкала растёт справа налево (у правого игрока), иначе слева направо.
-        void DrawTensionBar(Rect bar, float value, Color fill, bool fromRight)
+        void DrawTensionBar(Rect bar, string label, float value, Color fill, bool fromRight)
         {
             if (tensionStyle == null)
                 tensionStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperCenter, wordWrap = false, clipping = TextClipping.Overflow };
-            tensionStyle.fontSize = 18;
+            float s = HudScale(PlayerArea());
+            tensionStyle.fontSize = Mathf.RoundToInt(SensorFont * s);
             tensionStyle.normal.textColor = Color.white;
             const float edge = 3f;
             GUI.color = new Color(0f, 0f, 0f, 0.65f);
@@ -412,7 +494,7 @@ namespace Neurotlon.Games.Pong
             GUI.color = fill;
             GUI.DrawTexture(new Rect(fromRight ? bar.xMax - filled : bar.x, bar.y, filled, bar.height), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            OutlinedLabel(new Rect(bar.x, bar.yMax + 4f, bar.width, 24f), TensionLabel, tensionStyle);
+            OutlinedLabel(new Rect(bar.x, bar.yMax + 4f * s, bar.width, 32f * s), label, tensionStyle);
         }
 
         // --- внутреннее ---
@@ -425,6 +507,8 @@ namespace Neurotlon.Games.Pong
         string BoardScore(Side side)
         {
             if (practiceRules && !hasDebugScore) return "–";
+            // после матча из нескольких сетов крупные цифры: счёт по сетам
+            if (CurrentStage == Stage.Finished && !Aborted && rules != null && tuning.Sets > 1) return rules.SetsOf(side).ToString();
             return (side == Side.Left ? ShownScoreLeft : ShownScoreRight).ToString();
         }
 
@@ -447,6 +531,12 @@ namespace Neurotlon.Games.Pong
             return NameOf(side == Side.Left ? playerLeft : playerRight);
         }
 
+        // Крупный мяч поднят на разницу радиусов, чтобы не проваливаться в стол на отскоке.
+        float BallLift()
+        {
+            return tuning.BallRadius * (BallVisualScale - 1f);
+        }
+
         float BallRadius()
         {
             return tuning.BallRadius;
@@ -457,18 +547,26 @@ namespace Neurotlon.Games.Pong
             switch (CurrentStage)
             {
                 case Stage.Connecting: return "ПОДКЛЮЧЕНИЕ";
-                case Stage.Tutorial: return "ОБУЧЕНИЕ";
-                case Stage.Trial: return PongTexts.Practice.ToUpperInvariant();
-                case Stage.Countdown: return "ПРИГОТОВЬТЕСЬ";
+                case Stage.Tutorial: return NeurotlonTexts.Learning.ToUpperInvariant();
+                case Stage.Trial: return NeurotlonTexts.Practice.ToUpperInvariant();
+                case Stage.Countdown: return PongTexts.CountdownCaption(CountdownLeft);
                 case Stage.SensorLost: return "ПАУЗА";
                 case Stage.ConfirmAbort: return "ПАУЗА";
-                case Stage.Finished: return "ИГРА ОКОНЧЕНА";
+                case Stage.Finished: return PongTexts.FinalCaption(Aborted, rules != null && rules.Winner.HasValue ? NameOf(rules.Winner.Value) : null);
             }
             return rules == null ? "" : PongTexts.Caption(rules, matchIntroLeft > 0f);
         }
 
         string Hint()
         {
+            switch (CurrentStage)
+            {
+                case Stage.SensorLost: return PongTexts.SensorLostHint(LostSensorNames());
+                case Stage.ConfirmAbort: return NeurotlonTexts.ConfirmAbortTitle;
+                case Stage.Finished:
+                    if (Aborted) return NeurotlonTexts.CallVolunteer;
+                    return rules != null && tuning.Sets > 1 ? PongTexts.SetsScore(rules) : "";
+            }
             if (rules == null || CurrentStage != Stage.Playing) return "";
             return PongTexts.Hint(rules, matchIntroLeft > 0f, NameOf(Side.Left), NameOf(Side.Right));
         }
@@ -551,7 +649,7 @@ namespace Neurotlon.Games.Pong
             if (paddleRightFpv != null) animRightFpv.Apply(paddleRightFpv, rightPosition, anticipationRight, lateralRight, swingRight, now, dt);
             if (rules == null)
             {
-                ball.position = new Vector3(-(tuning.PaddleX - tuning.PaddleFaceInset - 0.02f), ballY, zLeft);
+                ball.position = new Vector3(-(tuning.PaddleX - tuning.PaddleFaceInset - 0.02f), ballY + BallLift(), zLeft);
                 return;
             }
             float x = rules.BallX;
@@ -577,7 +675,9 @@ namespace Neurotlon.Games.Pong
             {
                 ballY = Mathf.MoveTowards(ballY, FloorBallHeight, 2.5f * dt);     // мяч пролетел мимо и падает
             }
-            ball.position = new Vector3(x, ballY, rules.BallZ);
+            // на подаче мяч над ракеткой подающего, в том числе пока правила стоят
+            float z = rules.Phase == PongPhase.Serving ? (rules.Server == Side.Left ? zLeft : zRight) : rules.BallZ;
+            ball.position = new Vector3(x, ballY + BallLift(), z);
         }
     }
 }

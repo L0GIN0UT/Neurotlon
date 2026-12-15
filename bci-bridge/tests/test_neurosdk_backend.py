@@ -13,6 +13,7 @@ import pytest
 from neurotlon_bridge.config import BridgeConfig
 from neurotlon_bridge.devices.base import (
     BluetoothUnavailableError,
+    ConnectHungError,
     DeviceError,
     DeviceNotFoundError,
     SdkUnavailableError,
@@ -137,14 +138,16 @@ class Collector:
         self.states: list[bool] = []
         self.electrodes: list[bool] = []
         self.battery: list[int] = []
+        self.packets: list[Any] = []
 
     def handlers(self) -> SensorHandlers:
         return SensorHandlers(
             self.on_samples, self.states.append, self.battery.append, self.electrodes.append
         )
 
-    def on_samples(self, rows: Any) -> None:
+    def on_samples(self, rows: Any, packets: Any = None, stamps: Any = None) -> None:
         self.rows.append(rows)
+        self.packets.append(packets)
 
 
 def make_backend() -> NeuroSdkBackend:
@@ -153,7 +156,7 @@ def make_backend() -> NeuroSdkBackend:
 
 def test_scan_maps_families_and_dedupes(sdk: type[SdkScanner]) -> None:
     sdk.infos = [
-        SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1"),
+        SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1"),  # мост его больше не берёт
         SdkInfo(Family.LECallibri, "Callibri_Red", "CA1", "A2"),
         SdkInfo(Family.LEKolibri, "Kolibri", "KO1", "A3"),
         SdkInfo(Family.LEOther, "Other", "OT", "A4"),
@@ -161,7 +164,6 @@ def test_scan_maps_families_and_dedupes(sdk: type[SdkScanner]) -> None:
     ]
     found = make_backend().scan(0.0)
     assert sorted((d.kind, d.serial) for d in found) == [
-        ("brainbit", "BB1"),
         ("callibri", "CA1"),
         ("callibri", "KO1"),
     ]
@@ -199,8 +201,12 @@ def test_callibri_callbacks_convert_and_swallow_errors(sdk: type[SdkScanner]) ->
     raw = make_backend().open_sensor("CA1", "callibri", col.handlers())
     raw.start_signal()
     assert "StartSignal" in sensor.log
-    sensor.signalDataReceived(sensor, [Packet(Samples=[1e-6, 2e-6]), Packet(Samples=[3e-6])])  # type: ignore[attr-defined]
+    first, second = Packet(PackNum=65500, Samples=[1e-6, 2e-6]), Packet(PackNum=0, Samples=[3e-6])
+    sensor.signalDataReceived(sensor, [first, second])  # type: ignore[attr-defined]
     assert col.rows == [[(1e-6,), (2e-6,), (3e-6,)]]
+    assert col.packets == [[(65500, 2), (0, 1)]]
+    sensor.signalDataReceived(sensor, [Packet(Samples=[4e-6])])  # type: ignore[attr-defined]
+    assert col.rows[-1] == [(4e-6,)] and col.packets[-1] is None  # без номера сигнал не теряется
     sensor.signalDataReceived(sensor, [object()])  # type: ignore[attr-defined]  # битый пакет не бросает
     sensor.sensorStateChanged(sensor, State.StateOutOfRange)  # type: ignore[attr-defined]
     sensor.electrodeStateChanged(sensor, types.SimpleNamespace(name="Detached"))  # type: ignore[attr-defined]
@@ -212,29 +218,16 @@ def test_callibri_callbacks_convert_and_swallow_errors(sdk: type[SdkScanner]) ->
     assert "__del__" in sensor.log
 
 
-def test_brainbit_rows_have_four_channels(sdk: type[SdkScanner]) -> None:
-    sdk.infos = [SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1")]
-    sensor = SdkSensor("BB1")
-    sdk.sensors_by_address = {"A1": sensor}
-    col = Collector()
-    raw = make_backend().open_sensor("BB1", "brainbit", col.handlers())
-    assert raw.sampling_hz == 250
-    raw.start_signal()
-    sensor.signalDataReceived(sensor, [Packet(O1=1.0, O2=2.0, T3=3.0, T4=4.0)])  # type: ignore[attr-defined]
-    assert col.rows == [[(1.0, 2.0, 3.0, 4.0)]]
-    assert "signal_type" not in sensor.log
-
-
 def test_unknown_serial_not_found(sdk: type[SdkScanner]) -> None:
-    sdk.infos = [SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1")]
+    sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "CA1", "A1")]
     with pytest.raises(DeviceNotFoundError):
-        make_backend().open_sensor("NOPE", "brainbit", Collector().handlers())
+        make_backend().open_sensor("NOPE", "callibri", Collector().handlers())
 
 
 def test_wrong_kind_not_matched(sdk: type[SdkScanner]) -> None:
-    sdk.infos = [SdkInfo(Family.LEBrainBit, "BrainBit", "X1", "A1")]
+    sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "X1", "A1")]
     with pytest.raises(DeviceNotFoundError):
-        make_backend().open_sensor("X1", "callibri", Collector().handlers())
+        make_backend().open_sensor("X1", "lsl", Collector().handlers())
 
 
 def test_empty_serial_found_by_probing(sdk: type[SdkScanner]) -> None:
@@ -255,11 +248,11 @@ def test_empty_serial_found_by_probing(sdk: type[SdkScanner]) -> None:
 
 
 def test_out_of_range_sensor_is_error(sdk: type[SdkScanner]) -> None:
-    sdk.infos = [SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1")]
+    sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "BB1", "A1")]
     sensor = SdkSensor("BB1", in_range=False)
     sdk.sensors_by_address = {"A1": sensor}
-    with pytest.raises(Exception, match="не на связи"):
-        make_backend().open_sensor("BB1", "brainbit", Collector().handlers())
+    with pytest.raises(DeviceError, match="Не удалось подключить"):
+        make_backend().open_sensor("BB1", "callibri", Collector().handlers())
     assert "disconnect" in sensor.log
 
 
@@ -282,8 +275,8 @@ def test_importing_bridge_modules_does_not_load_sdk() -> None:
     code = (
         "import sys\n"
         "import neurotlon_bridge.__main__, neurotlon_bridge.hardware_source\n"
-        "import neurotlon_bridge.devices.neurosdk_backend, neurotlon_bridge.processing.emotions\n"
-        "assert 'neurosdk' not in sys.modules and 'em_st_artifacts' not in sys.modules\n"
+        "import neurotlon_bridge.devices.neurosdk_backend, neurotlon_bridge.devices.lsl_backend\n"
+        "assert 'neurosdk' not in sys.modules and 'pylsl' not in sys.modules\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
@@ -367,7 +360,7 @@ def test_missing_device_search_does_not_block_other_connect(sdk: type[SdkScanner
 
 def test_sensors_returns_what_is_visible_now_with_rssi(sdk: type[SdkScanner]) -> None:
     sdk.infos = [
-        SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1", rssi=-55),
+        SdkInfo(Family.LECallibri, "Callibri", "BB1", "A1", rssi=-55),
         SdkInfo(Family.LECallibri, "Callibri", "", "A2"),  # RSSI 0: неизвестен
         SdkInfo(Family.LEOther, "Other", "OT", "A3"),
         SdkInfo(Family.LECallibri, "Callibri", "", "A2"),  # повтор
@@ -425,7 +418,7 @@ def test_connect_rejects_unknown_wrong_kind_and_busy_devices(sdk: type[SdkScanne
     with pytest.raises(DeviceNotFoundError, match="не найдено"):
         backend.connect("ZZ", "callibri", handlers)
     with pytest.raises(DeviceNotFoundError):
-        backend.connect("A1", "brainbit", handlers)
+        backend.connect("A1", "lsl", handlers)
     first = backend.connect("A1", "callibri", handlers)
     with pytest.raises(DeviceError, match="уже подключён"):
         backend.connect("A1", "callibri", handlers)
@@ -505,10 +498,10 @@ def test_search_by_serial_also_ends_early(sdk: type[SdkScanner]) -> None:
 
     def sleep(seconds: float) -> None:
         calls.append(seconds)
-        sdk.infos = [SdkInfo(Family.LEBrainBit, "BrainBit", "BB1", "A1")]
+        sdk.infos = [SdkInfo(Family.LECallibri, "Callibri", "BB1", "A1")]
 
     backend = NeuroSdkBackend(30.0, sleep=sleep)
-    assert backend.open_sensor("bb1", "brainbit", Collector().handlers()) is not None
+    assert backend.open_sensor("bb1", "callibri", Collector().handlers()) is not None
     assert len(calls) == 1
 
 
@@ -517,7 +510,7 @@ def test_names_and_serials_from_the_air_are_cleaned_and_limited(sdk: type[SdkSca
         SdkInfo(Family.LECallibri, "Call\x7fibri\u202e\ud800", "CA\x00-1", "A1"),
         SdkInfo(Family.LECallibri, "\x7f\x00", "", "A2"),  # после чистки имя пустое
         SdkInfo(Family.LECallibri, "n" * 500, "s" * 500, "A3"),
-        SdkInfo(Family.LECallibri, "Callibri", "", "A" * 65),  # адрес длиннее схемы
+        SdkInfo(Family.LECallibri, "Callibri", "", "A" * 129),  # адрес длиннее схемы
         SdkInfo(Family.LECallibri, "Callibri", "", "B\x7f4"),  # в адресе управляющий знак
         SdkInfo(Family.LECallibri, "Callibri", "", ""),
     ]
@@ -600,3 +593,133 @@ def test_the_bridge_stops_quickly_while_the_second_sensor_is_still_searched(
     source.close()
     assert time.monotonic() - started < 3
     assert "disconnect" in found.log
+
+
+# --- зависший и неудачный create_sensor ---
+
+CONNECT_FAILED = "Не удалось подключить Red: выключите и включите его и нажмите «Повторить»"
+
+
+class Gated(SdkScanner):
+    """`create_sensor` по адресам из `gates` ждёт события, из `errors` бросает по очереди."""
+
+    gates: ClassVar[dict[str, threading.Event]] = {}
+    errors: ClassVar[dict[str, list[Exception]]] = {}
+    calls: ClassVar[list[str]] = []
+
+    def create_sensor(self, info: SdkInfo) -> SdkSensor:
+        self.calls.append(info.Address)
+        if gate := self.gates.get(info.Address):
+            gate.wait(5)
+        if self.errors.get(info.Address):
+            raise self.errors[info.Address].pop(0)
+        return super().create_sensor(info)
+
+
+@pytest.fixture
+def gated(sdk: type[SdkScanner], monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(sys.modules["neurosdk.scanner"], "Scanner", Gated)
+    Gated.gates, Gated.errors, Gated.calls = {}, {}, []
+    sdk.infos = [
+        SdkInfo(Family.LECallibri, "Red", "", "A1"),
+        SdkInfo(Family.LECallibri, "Blue", "", "A2"),
+        SdkInfo(Family.LECallibri, "Green", "", "A3"),
+    ]
+    sdk.sensors_by_address = {f"A{i}": SdkSensor(f"CA-{i}") for i in (1, 2, 3)}
+    yield Gated
+    for gate in Gated.gates.values():
+        gate.set()
+
+
+def quick_backend(**kwargs: Any) -> tuple[NeuroSdkBackend, list[float]]:
+    pauses: list[float] = []
+    backend = NeuroSdkBackend(0.0, sleep=pauses.append, **kwargs)
+    backend.sensors()
+    return backend, pauses
+
+
+def wait_for(condition: Any) -> None:
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
+
+
+def test_hung_create_sensor_does_not_block_the_other_sensor(gated: type[Gated]) -> None:
+    gated.gates["A1"] = threading.Event()
+    backend, _ = quick_backend(create_timeout_s=0.05)
+    with pytest.raises(ConnectHungError, match="Red"):
+        backend.connect("A1", "callibri", Collector().handlers())
+    raw = backend.connect("A2", "callibri", Collector().handlers())
+    assert raw.serial_number() == "CA-2"
+
+
+def test_late_sensor_of_a_hung_call_is_released_and_can_be_connected(gated: type[Gated]) -> None:
+    gate = gated.gates["A1"] = threading.Event()
+    backend, _ = quick_backend(create_timeout_s=0.05)
+    with pytest.raises(ConnectHungError):
+        backend.connect("A1", "callibri", Collector().handlers())
+    late = SdkScanner.sensors_by_address["A1"]
+    gate.set()
+    wait_for(lambda: "__del__" in late.log)
+    del gated.gates["A1"]
+    SdkScanner.sensors_by_address["A1"] = SdkSensor("CA-1")
+    wait_for(lambda: not backend.hung)
+    assert backend.connect("A1", "callibri", Collector().handlers()).serial_number() == "CA-1"
+
+
+def test_hung_calls_are_limited(gated: type[Gated]) -> None:
+    for address in ("A1", "A2"):
+        gated.gates[address] = threading.Event()
+    backend, _ = quick_backend(create_timeout_s=0.05)
+    for address in ("A1", "A2"):
+        with pytest.raises(ConnectHungError):
+            backend.connect(address, "callibri", Collector().handlers())
+    for address in ("A1", "A3"):  # тот же датчик и третий: новых потоков нет
+        with pytest.raises(ConnectHungError):
+            backend.connect(address, "callibri", Collector().handlers())
+    assert gated.calls == ["A1", "A2"]
+
+
+def test_failed_create_is_retried_after_a_pause(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Code 108. Message:Cannot create BLE device")]
+    backend, pauses = quick_backend()
+    raw = backend.connect("A1", "callibri", Collector().handlers())
+    assert raw.serial_number() == "CA-1"
+    assert gated.calls == ["A1", "A1"]
+    assert pauses == [1.0]
+
+
+def test_create_error_becomes_a_clear_text_and_the_reason_is_logged(
+    gated: type[Gated], caplog: pytest.LogCaptureFixture
+) -> None:
+    error = "Code 108. Message:Cannot create BLE device"
+    gated.errors["A1"] = [RuntimeError(error)] * 3
+    backend, pauses = quick_backend()
+    with pytest.raises(DeviceError) as caught:
+        backend.connect("A1", "callibri", Collector().handlers())
+    assert str(caught.value) == CONNECT_FAILED
+    assert pauses == [1.0, 2.0]
+    assert "Red" in caplog.text and "A1" in caplog.text and error in caplog.text
+
+
+def test_missing_adapter_is_not_retried(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Bluetooth adapter not found")]
+    backend, pauses = quick_backend()
+    with pytest.raises(BluetoothUnavailableError):
+        backend.connect("A1", "callibri", Collector().handlers())
+    assert pauses == []
+
+
+def test_working_mode_retries_too(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Code 108")]
+    backend, _ = quick_backend()
+    raw = backend.open_sensor("", "callibri", Collector().handlers(), address="A1")
+    assert raw.serial_number() == "CA-1"
+
+
+def test_broken_unnamed_device_does_not_stop_probing_the_others(gated: type[Gated]) -> None:
+    gated.errors["A1"] = [RuntimeError("Code 108")] * 3
+    backend, _ = quick_backend()
+    raw = backend.open_sensor("CA-2", "callibri", Collector().handlers(), address="OLD")
+    assert raw.serial_number() == "CA-2"

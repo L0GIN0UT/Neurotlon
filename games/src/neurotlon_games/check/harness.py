@@ -110,11 +110,10 @@ class RecordingSource(EmulatedSource):
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
     ) -> None:
         self.calibrations.append((signal, step))
         self.last_calibration_at = time.monotonic()
-        super().start_calibration(signal, step, segments, duration_s)
+        super().start_calibration(signal, step, segments)
 
 
 BRIDGE_FEATURES = FEATURES

@@ -16,7 +16,17 @@ import pytest
 from neurotlon_bridge import client as bridge_client
 from neurotlon_contracts.contract import result_problem
 from neurotlon_games.sdk import app
-from neurotlon_games.sdk.launch import REACH_FORCE_DEFAULT, REACH_FORCE_MAX, REACH_FORCE_MIN
+from neurotlon_games.sdk.launch import (
+    CIRCLE_EXPAND_DEFAULT,
+    CIRCLE_EXPAND_MAX,
+    CIRCLE_EXPAND_MIN,
+    CIRCLE_HOLD_DEFAULT,
+    CIRCLE_HOLD_MAX,
+    CIRCLE_HOLD_MIN,
+    REACH_FORCE_DEFAULT,
+    REACH_FORCE_MAX,
+    REACH_FORCE_MIN,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "games" / "unity" / "NeurotlonKit" / "Runtime"
@@ -70,7 +80,7 @@ CLASS_TO_SCHEMA: dict[str, tuple[dict[str, set[str]], set[str]]] = {
     "BridgeEnvelope": (BRIDGE_CS, {"type"}),
     "HelloMessage": (BRIDGE_CS, props(BD["Hello"])),
     "HelloSignal": (BRIDGE_CS, props(BD["Hello"]["properties"]["signals"]["items"])),
-    "ReadingData": (BRIDGE_CS, props(BD["Reading"])),
+    "ReadingData": (BRIDGE_CS, props(BD["Reading"])),  # eyes_closed только у eeg
     "SampleSignals": (BRIDGE_CS, set(BD["SignalName"]["enum"])),
     "SampleMessage": (BRIDGE_CS, props(BD["Sample"])),
     "SensorMessage": (BRIDGE_CS, props(BD["Sensor"])),
@@ -121,11 +131,11 @@ def test_message_type_constants_match_schema() -> None:
 
 ENUM_PREFIXES: list[tuple[str, set[str]]] = [
     ("SensorState", set(BD["SensorState"]["enum"])),
+    ("LinkQuality", set(BD["LinkQuality"]["enum"])),
     ("Signal", set(BD["SignalName"]["enum"])),
     ("Step", set(BD["CalibrationStep"]["enum"])),
     ("Invalid", set(BD["InvalidReason"]["enum"])),
     ("Phase", set(BD["Phase"]["enum"])),
-    ("EegMethod", set(BD["EegMethod"]["enum"])),
     ("Feature", set(BD["Feature"]["enum"])),
     ("CalibStatus", set(BD["Calibration"]["properties"]["status"]["enum"])),
     ("Discipline", set(LD["Discipline"]["enum"])),
@@ -445,6 +455,75 @@ def test_games_take_the_reach_force_from_the_launch(tuning: str, game: str) -> N
     assert default in (unity / tuning).read_text(encoding="utf-8")
     assert "tuning.MinForce = Launch.ReachForce;" in (unity / game).read_text(encoding="utf-8")
     assert number(consts(source("NeurotlonStrike.cs"), "float"), "DefaultOnLevel") == 0.25
+
+
+@pytest.mark.parametrize(
+    ("field", "definition", "prefix", "limits"),
+    [
+        (
+            "circle_hold_s",
+            "CircleHold",
+            "CircleHold",
+            (CIRCLE_HOLD_MIN, CIRCLE_HOLD_MAX, CIRCLE_HOLD_DEFAULT),
+        ),
+        (
+            "circle_expand_s",
+            "CircleExpand",
+            "CircleExpand",
+            (CIRCLE_EXPAND_MIN, CIRCLE_EXPAND_MAX, CIRCLE_EXPAND_DEFAULT),
+        ),
+    ],
+)
+def test_circle_limits_match_the_contract_and_the_python_sdk(
+    field: str, definition: str, prefix: str, limits: tuple[float, float, float]
+) -> None:
+    schema = LD[definition]
+    assert LD["DartsRules"]["properties"][field] == {"$ref": f"#/$defs/{definition}"}
+    floats = consts(source("NeurotlonProtocol.cs"), "float")
+    launch = source("NeurotlonLaunch.cs")
+    for name, python, key in zip(
+        ("Min", "Max", "Default"), limits, ("minimum", "maximum", "default"), strict=True
+    ):
+        assert number(floats, f"{prefix}{name}") == python == schema[key], key
+        assert f"NeurotlonProtocol.{prefix}{name}" in launch
+
+
+def test_darts_takes_the_circle_times_and_the_eyes_from_the_kit() -> None:
+    darts = ROOT / "games" / "unity" / "Darts" / "Assets" / "Scripts" / "Darts"
+    game = (darts / "DartsGame.cs").read_text("utf-8")
+    assert "tuning.CircleHoldSeconds = Launch.CircleHoldSeconds;" in game
+    assert "tuning.CircleExpandSeconds = Launch.CircleExpandSeconds;" in game
+    assert "IgnoreWithEyesClosed = true" in game
+    assert "Bridge.EyesClosed" in game
+
+
+FORBIDDEN_ON_SCREEN = (
+    "мозг",
+    "рука",
+    "руку",
+    "внимани",
+    "сосредоточ",
+    "по ощущению",
+    "когда почувствуете",
+    "зачет",
+    "зачёт",
+)
+
+
+def test_unity_player_texts_do_not_use_forbidden_words() -> None:
+    games = ROOT / "games" / "unity"
+    files = [*RUNTIME.glob("*.cs"), *games.glob("*/Assets/Scripts/**/*.cs")]
+    for path in files:
+        code = re.sub(r"//[^\n]*", "", path.read_text("utf-8-sig"))
+        for text in re.findall(r'"((?:[^"\\\n]|\\.)*)"', code):
+            for word in FORBIDDEN_ON_SCREEN:
+                assert word not in text.lower(), f"{path.name}: {text}"
+
+
+@pytest.mark.parametrize(("game", "shows"), [("Darts", True), ("Football", True), ("Pong", False)])
+def test_darts_and_football_warn_about_the_muscle_sensor(game: str, shows: bool) -> None:
+    path = ROOT / "games" / "unity" / game / "Assets" / "Scripts" / game / f"{game}Game.cs"
+    assert ("bool ShowsSensorWarning { get { return true; } }" in path.read_text("utf-8")) is shows
 
 
 def test_pong_has_no_time_limit() -> None:

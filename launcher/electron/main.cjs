@@ -404,6 +404,13 @@ async function reconfigure() {
   await launch({ setup: true })
 }
 
+ipcMain.handle('step-aside', (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return
+  const { kiosk, fullscreen } = baseWindowOptions()
+  log('окно уступает экран NeuroPlayPro')
+  lib.stepAside(mainWindow, { kiosk, fullscreen })
+})
+
 ipcMain.handle('pick-file', async (event, kind) => {
   const filters =
     kind === 'game'

@@ -5,7 +5,7 @@ namespace Neurotlon.Games.Pong
     //   0 «Ракетка»: сигнал игрока за шаг побывал и низко (<= LowThreshold), и высоко (>= HighThreshold), без удержания.
     //   1 «Удар»: каждый отбил мяч ракеткой (подача не в счёт: это не отбитие).
     //   2 «Счёт»: сыграно первое очко.
-    // Reset вызывается в начале каждой попытки шага: всё накопленное сбрасывается.
+    // StartStep зовётся перед каждой попыткой: у нового шага всё с нуля, повтор того же шага сделанное не стирает.
     public sealed class PongTutorial
     {
         public const int StepCount = 3;
@@ -21,20 +21,34 @@ namespace Neurotlon.Games.Pong
         readonly bool[] hit = new bool[2];
         readonly bool[] awaitingLaunch = new bool[2];   // после подачи следующий PaddleHit этой стороны — это сама подача
         bool pointScored;
+        int current = -1;                               // шаг, для которого копится учёт
 
         // Тексты подсказок по одному на шаг; setPoints и sets — формат матча.
         public static string[] Texts(int setPoints, int sets)
         {
             return new[]
             {
-                "Мышца с датчиком двигает вашу ракетку: расслабление ведёт влево, напряжение вправо",
-                "Отбейте мяч ракеткой: встаньте на его пути",
-                "Кто пропустит мяч, отдаёт очко сопернику. Играем " + PongTexts.MatchFormat(setPoints, sets),
+                "Напрягите мышцу — ракетка вправо\nРасслабьте — ракетка влево\nДоведите до обоих краёв",
+                "Подведите ракетку к мячу\nОтбить должен каждый",
+                "Не пропускайте мяч\nПропуск — очко сопернику\nВ игре на очки: " + PongTexts.MatchFormat(setPoints, sets),
             };
+        }
+
+        public void StartStep(int step)
+        {
+            if (step != current)
+            {
+                Reset();
+                current = step;
+                return;
+            }
+            awaitingLaunch[0] = false;                  // повтор идёт на новой песочнице
+            awaitingLaunch[1] = false;
         }
 
         public void Reset()
         {
+            current = -1;
             for (int i = 0; i < 2; i++)
             {
                 sawLow[i] = false;
@@ -79,6 +93,18 @@ namespace Neurotlon.Games.Pong
         public bool HitDone(Side side)
         {
             return hit[(int)side];
+        }
+
+        // Сделал ли игрок свою часть шага; шаг «Счёт» общий, своей части в нём нет.
+        public bool SideDone(int step, Side side)
+        {
+            if (step == PaddleStep) return PaddleDone(side);
+            return step == HitStep && HitDone(side);
+        }
+
+        public int SidesDone(int step)
+        {
+            return (SideDone(step, Side.Left) ? 1 : 0) + (SideDone(step, Side.Right) ? 1 : 0);
         }
 
         public bool IsDone(int step)

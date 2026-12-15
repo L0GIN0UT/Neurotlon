@@ -68,7 +68,7 @@ def test_commands_are_checked_against_the_schema_before_writing() -> None:
     assert client.send({"cmd": "release", "id": "AA:01"})
     assert not client.send({"cmd": "scan", "on": "да"})
     assert not client.send({"cmd": "connect", "id": "AA:01", "kind": "kolibri"})
-    assert not client.send({"cmd": "connect", "id": "x" * 100, "kind": "callibri"})
+    assert not client.send({"cmd": "connect", "id": "x" * 200, "kind": "callibri"})
     assert not client.send({"cmd": "format_disk"})
     assert [c["cmd"] for c in process.commands] == ["scan", "connect", "release"]
     client.close()

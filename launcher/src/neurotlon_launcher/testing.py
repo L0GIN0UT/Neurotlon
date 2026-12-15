@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
+from neurotlon_contracts.electrodes import Electrode
 from neurotlon_launcher.api import DisciplineConfig, Eligibility, ReceiptWarning, Team
 from neurotlon_launcher.bridge_link import (
     BurstRecord,
@@ -17,6 +18,7 @@ from neurotlon_launcher.bridge_link import (
     LinkView,
     SampleRecord,
     SignalBatch,
+    SignalQuality,
     StepProgress,
     StrikeRecord,
     follow_progress,
@@ -197,16 +199,17 @@ class FakeLink:
         self.hello: Hello | None = None
         self.states: dict[str, str] = {}
         self.batteries: dict[str, int | None] = {}
+        self.quality: dict[str, SignalQuality] = {}
         self.calibrated: set[str] = set()
         self.focused: set[str] = set()
         self.progress: dict[str, StepProgress] = {}
         self.generation = 0
         self.calls: list[tuple[str, ...]] = []
-        self.durations: dict[str, float | None] = {}
         self.closed = False
         self.samples: list[SampleRecord] = []
         self.bursts: list[BurstRecord] = []
         self.strikes: list[StrikeRecord] = []
+        self.electrodes: tuple[Electrode, ...] = ()
 
     def view(self) -> LinkView:
         return LinkView(
@@ -218,13 +221,13 @@ class FakeLink:
             dict(self.progress),
             self.generation,
             frozenset(self.focused),
+            dict(self.quality),
+            self.electrodes,
         )
 
-    def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
+    def calibrate(self, signal: str, step: str) -> bool:
         self.calls.append(("calibrate", signal, step))
-        self.durations[signal] = duration_s
-        if step != "focus":
-            self.calibrated.discard(signal)
+        self.calibrated.discard(signal)
         self.focused.discard(signal)
         self.progress.pop(signal, None)
         return self.link == "live"
@@ -258,8 +261,7 @@ class FakeLink:
         self,
         states: dict[str, str],
         calibrated: tuple[str, ...] = (),
-        eeg_method: str | None = None,
-        features: tuple[str, ...] = ("calibration_state",),
+        features: tuple[str, ...] = ("calibration_state", "eeg_blocks", "eyes_closed"),
         focused: tuple[str, ...] = (),
     ) -> None:
         self.link = "live"
@@ -268,7 +270,7 @@ class FakeLink:
         self.calibrated = set(calibrated)
         self.focused = set(focused)
         self.progress = {}
-        self.hello = Hello(tuple(states.items()), features, eeg_method, calibrated, focused)
+        self.hello = Hello(tuple(states.items()), features, calibrated, focused)
 
     def drop(self) -> None:
         self.link = "lost"
@@ -282,13 +284,21 @@ class FakeLink:
     def finish(self, signal: str, step: str) -> None:
         self.progress[signal] = StepProgress(step, "done", 1.0)
         self.calibrated.add(signal)
-        if step == "focus":
+        if step == "blocks":
             self.focused.add(signal)
 
     def fail(self, signal: str, step: str, reason: str) -> None:
         """Как настоящий мост: без `running` перед этим — мгновенный отказ."""
         self._report(signal, StepProgress(step, "failed", 0.0, reason))
-        if step == "focus":
-            self.focused.discard(signal)
+        self.focused.discard(signal)
+        self.calibrated.discard(signal)
+
+    def fail_blocks(self, reason: str, *, fallback: bool) -> None:
+        """Блоки не приняты; с `fallback` у моста остаётся упрощённая шкала."""
+        result = StepProgress("blocks", "failed", 0.0, reason, fallback=fallback)
+        self._report("eeg", result)
+        self.focused.discard("eeg")
+        if fallback:
+            self.calibrated.add("eeg")
         else:
-            self.calibrated.discard(signal)
+            self.calibrated.discard("eeg")

@@ -59,7 +59,7 @@ function Slot({
       {taken ? (
         <span className="slot-name">
           <i style={{ background: teamColor(taken) }} />
-          {playerName(taken)}
+          <span>{playerName(taken)}</span>
         </span>
       ) : (
         <span className="slot-wait">{t.SLOT_WAITING}</span>
@@ -84,7 +84,7 @@ export function ScanScreen({ input, notice, taken, playersNeeded, camera, send }
     if (normalizeCode(text) !== null) send({ action: 'enter_code', value: text })
   }
   return (
-    <div className="scan">
+    <div className={`scan${two ? ' scan-two' : ''}`}>
       <Camera onCode={onCode} name={camera} />
       <div className="scan-side">
         <h1 className="scan-title">{prompt}</h1>

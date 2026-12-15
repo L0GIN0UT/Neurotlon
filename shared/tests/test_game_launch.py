@@ -269,6 +269,11 @@ def test_new_shapes_match_station_api(name: str) -> None:
         # порог долёта тоже настройка стенда
         assert launch["properties"].pop("reach_force") == {"$ref": "#/$defs/ReachForce"}
         assert "reach_force" not in api["properties"]
+    if name == "DartsRules":
+        # окружность прицела настраивается на стенде
+        for field, ref in (("circle_hold_s", "CircleHold"), ("circle_expand_s", "CircleExpand")):
+            assert launch["properties"].pop(field) == {"$ref": f"#/$defs/{ref}"}
+            assert field not in api["properties"]
     assert api == launch
 
 

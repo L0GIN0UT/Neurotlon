@@ -12,6 +12,13 @@ namespace Neurotlon.Games.Pong
         public const float NameGap = 24f;           // запас между счётом и именем
         public const float BarMargin = 24f;         // шкалы напряжения: отступ от внешнего края
         public const float BarClearance = 8f;       // и запас между шкалой и именем
+        public const float NameRowCentre = 50f;     // середина строки имён и шкал при высоте 1080
+
+        // Во сколько раз крупнее или мельче, чем при высоте 1080.
+        public static float HudScale(float areaHeight)
+        {
+            return Math.Max(0.5f, Math.Min(2.5f, areaHeight / 1080f));
+        }
 
         public static string Text(int left, int right)
         {
@@ -40,11 +47,11 @@ namespace Neurotlon.Games.Pong
             return Math.Max(160f, Math.Min(420f, areaWidth * 0.18f));
         }
 
-        // Поле имени: от отступа nameOffset до шкалы напряжения в углу, чтобы шкала не закрывала имя.
+        // Поле имени: всё место от отступа nameOffset до шкалы напряжения в углу, чтобы шкала не закрывала имя.
         public static float NameWidth(float areaWidth, float nameOffset)
         {
             float free = areaWidth * 0.5f - nameOffset - (BarMargin + TensionBarWidth(areaWidth) + BarClearance);
-            return Math.Max(0f, Math.Min(Math.Max(160f, areaWidth * 0.2f), free));
+            return Math.Max(0f, free);
         }
 
         // «--debug-score L:R» или «--debug-score N» (тогда N:N). Некорректное значение: false, счёт настоящий.

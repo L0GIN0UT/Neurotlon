@@ -1,11 +1,13 @@
-"""Настоящий NeuroSDK (pyneurosdk2 1.0.15). Импортируется только лениво, из `NeuroSdkBackend`.
+"""Callibri через настоящий NeuroSDK (pyneurosdk2 1.0.15), импортируется лениво.
 
 Не проверялся без железа: обход особенностей SDK взят из neuro-biathlon.
 - Callibri: первым выставляется тип сигнала EMG (он может сбросить остальное), затем частота
   1000 Гц и входы электродов.
 - Колбэки SDK не бросают исключений наружу (иначе падение в ctypes).
 - Освобождение: SDK держит ссылки на нативные колбэки, поэтому `__del__()` зовётся явно.
-- Подключения (`create_sensor`) идут строго по очереди под одним замком.
+- Подключения (`create_sensor`) идут по очереди под одним замком, но каждое в своём потоке и не
+  дольше срока: зависший вызов бросается (замок свободен), поздний датчик освобождается. Неудачное
+  подключение повторяется после паузы.
 - Фоновый поиск (`ScannerPort`): `start()`, опрос `sensors()` снаружи раз в 0,5 с, `stop()`.
   Колбэк SDK `sensorsChanged` не используется: он приходит из нативного потока.
 """
@@ -17,12 +19,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any
 
 from neurotlon_contracts.sensor_devices import MAX_ADDRESS, MAX_NAME, clean_text
 
 from .base import (
     BluetoothUnavailableError,
+    ConnectHungError,
     DeviceError,
     DeviceInfo,
     DeviceKind,
@@ -35,9 +39,14 @@ from .base import (
 log = logging.getLogger(__name__)
 
 CALLIBRI_HZ = 1000
-BRAINBIT_HZ = 250
 DEFAULT_SCAN_S = 10.0
 POLL_S = 0.5
+CREATE_TIMEOUT_S = 15.0  # одна попытка подключения
+CONNECT_BUDGET_S = 18.0  # все попытки: меньше срока поиска датчиков (20 с)
+RETRY_PAUSES_S = (1.0, 2.0)
+MIN_ATTEMPT_S = 8.0  # в остаток срока меньше этого новую попытку не начинаем
+MAX_HUNG = 2  # столько брошенных вызовов SDK терпим одновременно
+CONNECT_FAILED = "Не удалось подключить {name}: выключите и включите его и нажмите «Повторить»"
 
 SDK_HINT = (
     "Не удалось загрузить NeuroSDK (pyneurosdk2). Переустановите зависимости "
@@ -58,9 +67,17 @@ def _translate(exc: Exception) -> DeviceError:
 
 class NeuroSdkBackend:
     def __init__(
-        self, scan_s: float = DEFAULT_SCAN_S, *, sleep: Callable[[float], None] = time.sleep
+        self,
+        scan_s: float = DEFAULT_SCAN_S,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        create_timeout_s: float = CREATE_TIMEOUT_S,
+        connect_budget_s: float = CONNECT_BUDGET_S,
     ) -> None:
         self._scan_s = scan_s
+        self._create_timeout_s = create_timeout_s
+        self._connect_budget_s = connect_budget_s
+        self._hung: set[str] = set()  # адреса брошенных вызовов SDK, ещё не вернувшихся
         self._sleep = sleep
         self._scan_lock = threading.Lock()  # поиск и объект Scanner
         self._connect_lock = threading.Lock()  # create_sensor строго по очереди
@@ -76,7 +93,6 @@ class NeuroSdkBackend:
             from neurosdk.cmn_types import SensorFamily
 
             self._families = {
-                SensorFamily.LEBrainBit: "brainbit",
                 SensorFamily.LECallibri: "callibri",
                 SensorFamily.LEKolibri: "callibri",
             }
@@ -141,15 +157,19 @@ class NeuroSdkBackend:
             raise DeviceNotFoundError(NOT_FOUND_HINT)
         if claimed:
             raise DeviceError("Датчик уже подключён")
-        with self._connect_lock:
-            sensor = self._try_open(address, kind, handlers, None)
+        sensor = self._try_open(address, kind, handlers, None)
         if sensor is None:
             raise DeviceNotFoundError(NOT_FOUND_HINT)
         return sensor
 
     # --- DeviceBackend: рабочий режим ---
     def open_sensor(
-        self, serial: str, kind: DeviceKind, handlers: SensorHandlers, address: str = ""
+        self,
+        serial: str,
+        kind: DeviceKind,
+        handlers: SensorHandlers,
+        address: str = "",
+        name: str = "",
     ) -> RawSensor:
         self._refuse_when_closing()
         wanted = serial.strip().lower()
@@ -176,6 +196,9 @@ class NeuroSdkBackend:
                 else f"{kind} с адресом {address} не найден"
             )
         return sensor
+
+    def take_errors(self) -> list[str]:
+        return []
 
     def begin_close(self) -> None:
         self._closing.set()
@@ -276,32 +299,84 @@ class NeuroSdkBackend:
         by_address = [a for a, _ in candidates if address and a == address]
         named = [a for a, serial in candidates if wanted and serial == wanted]
         unnamed = [a for a, serial in candidates if wanted and not serial] if probe else []
-        with self._connect_lock:  # подключения идут по одному
-            for found in by_address + [a for a in named if a not in by_address]:
-                sensor = self._try_open(found, kind, handlers, None)
-                if sensor is not None:
-                    return sensor
-            # Серийный номер из поиска пуст: подключаем безымянные устройства по очереди.
-            for found in unnamed:
+        for found in by_address + [a for a in named if a not in by_address]:
+            sensor = self._try_open(found, kind, handlers, None)
+            if sensor is not None:
+                return sensor
+        # Серийный номер из поиска пуст: подключаем безымянные устройства по очереди.
+        # Неисправный не мешает остальным; если нужный так и не нашёлся, называем его ошибку.
+        failed: DeviceError | None = None
+        for found in unnamed:
+            try:
                 sensor = self._try_open(found, kind, handlers, wanted)
-                if sensor is not None:
-                    return sensor
+            except BluetoothUnavailableError:
+                raise
+            except DeviceError as exc:
+                failed = exc
+                continue
+            if sensor is not None:
+                return sensor
+        if failed is not None:
+            raise failed
         return None
 
     def _try_open(
         self, address: str, kind: DeviceKind, handlers: SensorHandlers, wanted: str | None
     ) -> RawSensor | None:
-        """Подключить; если задан `wanted` и серийный номер другой, освободить и вернуть None.
+        """Подключить с повторами; если задан `wanted` и серийный номер другой, вернуть None.
 
-        Адрес занят, пока жив датчик: `close()` датчика его освобождает.
+        Адрес занят, пока жив датчик: `close()` датчика его освобождает. Пробное подключение
+        (`wanted`) не повторяется: безымянных датчиков может быть много.
         """
+        with self._state_lock:
+            name = self._known[address][0].name
+        deadline = time.monotonic() + self._connect_budget_s
+        pauses = () if wanted is not None else RETRY_PAUSES_S
+        failure: Exception | None = None
+        for attempt, pause in enumerate((0.0, *pauses), 1):
+            if pause:
+                if deadline - time.monotonic() - pause < MIN_ATTEMPT_S:
+                    break
+                self._sleep(pause)
+            try:
+                with self._connect_lock:  # подключения идут по одному
+                    with self._state_lock:
+                        if address in self._claimed:
+                            return None
+                        sdk_info = self._known[address][1]
+                    self._refuse_when_closing()
+                    timeout = min(self._create_timeout_s, deadline - time.monotonic())
+                    raw = self._bounded(
+                        address,
+                        name,
+                        partial(self._create, sdk_info, address, kind, handlers, wanted),
+                        max(0.0, timeout),
+                    )
+                    if raw is not None:
+                        with self._state_lock:
+                            self._claimed.add(address)
+                return raw
+            except (ConnectHungError, BluetoothUnavailableError):
+                raise
+            except Exception as exc:
+                self._refuse_when_closing()
+                log.warning("датчик %s %s: попытка %d не удалась: %s", name, address, attempt, exc)
+                if "adapter" in str(exc).lower():
+                    raise BluetoothUnavailableError(BLUETOOTH_HINT) from exc
+                failure = exc
+        raise DeviceError(CONNECT_FAILED.format(name=name)) from failure
+
+    def _create(
+        self,
+        sdk_info: Any,
+        address: str,
+        kind: DeviceKind,
+        handlers: SensorHandlers,
+        wanted: str | None,
+    ) -> RawSensor | None:
+        """Вызовы SDK одной попытки: идут в своём потоке."""
         from neurosdk.cmn_types import SensorState
 
-        with self._state_lock:
-            if address in self._claimed:
-                return None
-            sdk_info = self._known[address][1]
-        self._refuse_when_closing()
         sdk_sensor = self._ensure_scanner().create_sensor(sdk_info)
         try:
             if sdk_sensor.state != SensorState.StateInRange:
@@ -309,13 +384,70 @@ class NeuroSdkBackend:
             if wanted is not None and str(sdk_sensor.serial_number).strip().lower() != wanted:
                 _release(sdk_sensor)
                 return None
-            raw = _SdkRawSensor(kind, sdk_sensor, handlers, lambda: self._unclaim(address))
+            return _SdkRawSensor(kind, sdk_sensor, handlers, lambda: self._unclaim(address))
         except Exception:
             _release(sdk_sensor)
             raise
+
+    def _bounded(
+        self, address: str, name: str, make: Callable[[], RawSensor | None], timeout_s: float
+    ) -> RawSensor | None:
+        """`make` в отдельном потоке не дольше срока: SDK может не вернуться из подключения.
+
+        Брошенный вызов остаётся в `_hung`, пока не вернётся; поздний датчик освобождается.
+        Для того же адреса и сверх `MAX_HUNG` новые потоки не заводятся.
+        """
+        text = CONNECT_FAILED.format(name=name)
         with self._state_lock:
-            self._claimed.add(address)
-        return raw
+            if address in self._hung or len(self._hung) >= MAX_HUNG:
+                log.warning("датчик %s %s: SDK ещё не вернулся из прошлых вызовов", name, address)
+                raise ConnectHungError(text)
+        outcome: list[RawSensor | BaseException | None] = []
+        abandoned = threading.Event()
+        done = threading.Event()
+        guard = threading.Lock()
+
+        def work() -> None:
+            result: RawSensor | BaseException | None
+            try:
+                result = make()
+            except BaseException as exc:
+                result = exc
+            with guard:
+                if not abandoned.is_set():
+                    outcome.append(result)
+                    done.set()
+                    return
+            log.info("датчик %s %s: брошенный вызов SDK вернулся", name, address)
+            if result is not None and not isinstance(result, BaseException):
+                result.close()
+            with self._state_lock:
+                self._hung.discard(address)
+
+        threading.Thread(target=work, name=f"create-{address}", daemon=True).start()
+        if not done.wait(timeout_s):
+            with guard:
+                if not outcome:
+                    abandoned.set()
+                    with self._state_lock:
+                        self._hung.add(address)
+                    log.warning(
+                        "датчик %s %s: SDK не ответил за %.0f с, вызов брошен",
+                        name,
+                        address,
+                        timeout_s,
+                    )
+                    raise ConnectHungError(text)
+        result = outcome[0]
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    @property
+    def hung(self) -> frozenset[str]:
+        """Адреса, по которым SDK ещё не вернулся из подключения."""
+        with self._state_lock:
+            return frozenset(self._hung)
 
     def _unclaim(self, address: str) -> None:
         with self._state_lock:
@@ -362,20 +494,23 @@ class _SdkRawSensor:
         self._sensor = sensor
         self._handlers = handlers
         self.notes: list[str] = []
-        self._hz = BRAINBIT_HZ
+        self._hz = CALLIBRI_HZ
         sensor.sensorStateChanged = self._on_state
         try:
             self.battery_value: int | None = int(sensor.batt_power)
             sensor.batteryChanged = self._on_battery
         except Exception:
             self.battery_value = None
-        if kind == "callibri":
-            self._configure_callibri()
-            sensor.electrodeStateChanged = self._on_electrode
+        self._configure_callibri()
+        sensor.electrodeStateChanged = self._on_electrode
 
     @property
     def sampling_hz(self) -> int:
         return self._hz
+
+    @property
+    def channel_labels(self) -> tuple[str, ...]:
+        return ()
 
     def _configure_callibri(self) -> None:
         from neurosdk.cmn_types import (
@@ -443,12 +578,13 @@ class _SdkRawSensor:
     # --- колбэки SDK ---
     def _on_signal(self, _sensor: Any, packets: Sequence[Any]) -> None:
         with contextlib.suppress(Exception):
-            rows: list[tuple[float, ...]]
-            if self._kind == "brainbit":
-                rows = [(float(p.O1), float(p.O2), float(p.T3), float(p.T4)) for p in packets]
-            else:
-                rows = [(float(v),) for p in packets for v in p.Samples]
-            self._handlers.on_samples(rows)
+            rows = [(float(v),) for p in packets for v in p.Samples]
+            marks: list[tuple[int, int]] | None
+            try:
+                marks = [(int(p.PackNum), len(p.Samples)) for p in packets]
+            except (AttributeError, TypeError, ValueError):
+                marks = None  # без номеров потери не видны, но сигнал идёт
+            self._handlers.on_samples(rows, marks)
 
     def _on_state(self, _sensor: Any, state: Any) -> None:
         with contextlib.suppress(Exception):

@@ -22,7 +22,7 @@ namespace Neurotlon.Games.Darts.Tests
         // Окружность с точку: любой долетевший бросок попадает в центр.
         static DartsRules Bullseye(bool practice = false)
         {
-            var tuning = new DartsTuning { CircleMaxFactor = 0.01f, CircleMinRadius = 0.001f };
+            var tuning = new DartsTuning { CircleMaxFactor = 0.01f };
             return new DartsRules(tuning, Seeded(2), practice);
         }
 
@@ -120,7 +120,7 @@ namespace Neurotlon.Games.Darts.Tests
         [TestCase(0.9f)]
         public void TheReachForceMovesTheThresholdAndTheSpeedScale(float reach)
         {
-            var tuning = new DartsTuning { MinForce = reach, CircleMaxFactor = 0.01f, CircleMinRadius = 0.001f };
+            var tuning = new DartsTuning { MinForce = reach, CircleMaxFactor = 0.01f };
             var weak = new DartsRules(tuning, Seeded(2));
             Assert.IsTrue(weak.Throw(reach - 0.01f));
             Assert.IsTrue(weak.ShortThrow);
@@ -170,15 +170,11 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void ConcentrationShrinksTheCircle()
+        public void ClosedEyesShrinkTheCircle()
         {
-            var focused = NewRules();
-            var calm = NewRules();
-            RunUntil(focused, () => false, 1f, 6f);
-            RunUntil(calm, () => false, 0f, 6f);
-            Assert.AreEqual(calm.Tuning.CircleMaxRadius, calm.Radius, 1e-5f);
-            Assert.AreEqual(focused.Tuning.CircleMinRadius, focused.Radius, 1e-3f);
-            Assert.Greater(focused.Concentration, 0.99f);
+            var r = NewRules();
+            for (int i = 0; i < 480; i++) r.Step(Dt, 1f, true);
+            Assert.AreEqual(r.Tuning.CircleMinRadius, r.Radius, 1e-3f);
         }
 
         [Test]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import sys
 import tomllib
 from collections.abc import Collection
@@ -13,15 +14,31 @@ from typing import Any
 from neurotlon_contracts.sensor_devices import DeviceRef, DevicesFormatError, parse_devices
 
 from .calibration_store import DEFAULT_TTL_H
-from .processing.alpha import AlphaConfig
+from .devices.recovery import RecoveryConfig
 from .processing.burst import BurstConfig
-from .processing.eeg import EegConfig
+from .processing.contact import ContactConfig
 from .processing.emg import EmgConfig
+from .processing.eyes import EyesConfig
+from .processing.link import LinkConfig
 from .source import resolve_signals
 
 CONFIG_NAME = "bridge.toml"
 DEFAULT_SCAN_S = 12.0
 MAX_TTL_H = 24.0 * 7
+# прежние разделы и ключи (BrainBit): в старых bridge.toml они есть, мост их не читает
+OBSOLETE_SECTIONS = ("alpha", "eeg_blocks", "eeg_scale")
+OBSOLETE_KEYS: dict[str, frozenset[str]] = {
+    "eeg": frozenset(
+        {
+            *("sampling_rate", "process_win_freq", "fft_window", "n_first_sec_skipped"),
+            *("num_wins_for_quality_avg", "ampl_art_extremum_border", "calibration_s"),
+            "skip_wins_after_artifact",
+        }
+    ),
+    "contact": frozenset({"rail_v", "rail_share", "offset_warn_v", "offset_bad_v"}),
+}
+
+log = logging.getLogger(__name__)
 
 
 class ConfigError(Exception):
@@ -47,7 +64,7 @@ class CalibrationConfig:
 class DebugConfig:
     """Раздел `[debug]`: отладка на стенде, по умолчанию всё выключено."""
 
-    eeg_trace: bool = False  # писать eeg-trace.csv (сырая альфа, concentration, причина, границы)
+    eeg_trace: bool = False  # писать eeg-trace.csv (сигнал окна, помехи, значение, причина)
     eeg_trace_max_kb: int = 2048  # предел файла; старый уходит в eeg-trace.old.csv
 
     def __post_init__(self) -> None:
@@ -60,11 +77,13 @@ class BridgeConfig:
     devices: dict[str, DeviceRef] = field(default_factory=dict)
     scan_s: float = DEFAULT_SCAN_S
     emg: EmgConfig = field(default_factory=EmgConfig)
-    eeg: EegConfig = field(default_factory=EegConfig)
+    eeg: EyesConfig = field(default_factory=EyesConfig)
     burst: BurstConfig = field(default_factory=BurstConfig)
-    alpha: AlphaConfig = field(default_factory=AlphaConfig)
+    link: LinkConfig = field(default_factory=LinkConfig)
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     debug: DebugConfig = field(default_factory=DebugConfig)
+    contact: ContactConfig = field(default_factory=ContactConfig)
+    recovery: RecoveryConfig = field(default_factory=RecoveryConfig)
 
 
 def default_config_path() -> Path | None:
@@ -96,7 +115,8 @@ def load_config(path: Path | None) -> BridgeConfig:
 
 
 def parse_config(data: dict[str, Any]) -> BridgeConfig:
-    unknown = set(data) - {"devices", "emg", "eeg", "burst", "alpha", "calibration", "debug"}
+    sections = {"devices", "emg", "eeg", "burst", "link", "calibration", "contact"}
+    unknown = set(data) - sections - {"debug", "recovery", *OBSOLETE_SECTIONS}
     if unknown:
         raise ConfigError(f"неизвестные разделы: {', '.join(sorted(unknown))}")
     devices_raw = dict(data.get("devices", {}))
@@ -107,19 +127,43 @@ def parse_config(data: dict[str, Any]) -> BridgeConfig:
         devices = parse_devices(devices_raw)
     except DevicesFormatError as exc:
         raise ConfigError(str(exc)) from exc
-    config = BridgeConfig(
+    ignored = [f"[{name}]" for name in OBSOLETE_SECTIONS if name in data]
+    if ignored:
+        log.warning("разделы прежней версии не используются: %s", ", ".join(ignored))
+    return BridgeConfig(
         devices=devices,
         scan_s=float(scan_s),
         emg=_section(EmgConfig, data.get("emg", {}), "emg"),
-        eeg=_section(EegConfig, data.get("eeg", {}), "eeg"),
+        eeg=_section(EyesConfig, _current(data, "eeg"), "eeg"),
         burst=_section(BurstConfig, data.get("burst", {}), "burst"),
-        alpha=_section(AlphaConfig, data.get("alpha", {}), "alpha"),
+        link=_section(LinkConfig, data.get("link", {}), "link"),
         calibration=_section(CalibrationConfig, data.get("calibration", {}), "calibration"),
         debug=_debug_section(data.get("debug", {})),
+        contact=_section(ContactConfig, _current(data, "contact"), "contact"),
+        recovery=_section(RecoveryConfig, data.get("recovery", {}), "recovery"),
     )
-    if config.alpha.band_high_hz >= config.eeg.sampling_rate / 2:
-        raise ConfigError("[alpha] band_high_hz должна быть меньше половины [eeg] sampling_rate")
-    return config
+
+
+def contact_config(path: Path | None) -> ContactConfig:
+    """Пороги `[contact]` для поиска датчиков: ему не нужны назначенные датчики, а без файла
+    или с неверным файлом действуют значения по умолчанию."""
+    if path is None and default_config_path() is None:
+        return ContactConfig()
+    try:
+        return load_config(path).contact
+    except ConfigError as exc:
+        log.warning("пороги посадки электродов по умолчанию: %s", exc)
+        return ContactConfig()
+
+
+def _current(data: dict[str, Any], section: str) -> dict[str, Any]:
+    """Раздел без ключей прежней версии; о них - строка в журнал."""
+    raw: dict[str, Any] = data.get(section, {})
+    obsolete = OBSOLETE_KEYS[section]
+    ignored = sorted(set(raw) & obsolete)
+    if ignored:
+        log.warning("[%s]: ключи прежней версии не используются: %s", section, ", ".join(ignored))
+    return {key: value for key, value in raw.items() if key not in obsolete}
 
 
 def _debug_section(raw: dict[str, Any]) -> DebugConfig:
@@ -147,7 +191,11 @@ def _section[T](cls: type[T], raw: dict[str, Any], name: str) -> T:
         if key not in defaults:
             raise ConfigError(f"[{name}] неизвестный ключ: {key}")
         default = defaults[key]
-        if isinstance(value, bool):
+        if isinstance(default, bool):
+            if not isinstance(value, bool):
+                raise ConfigError(f"[{name}] {key}: нужно true или false")
+            values[key] = value
+        elif isinstance(value, bool):
             raise ConfigError(f"[{name}] {key}: нужно число")
         if isinstance(default, int):
             if not isinstance(value, int):

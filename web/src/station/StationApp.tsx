@@ -30,7 +30,9 @@ function Body({
   config,
   send,
   commandError,
+  warnings,
 }: {
+  warnings: string[]
   snapshot: Snapshot
   config: BridgeConfig
   send: (command: Command) => void
@@ -67,7 +69,16 @@ function Body({
     case 'starting':
       return <BusyScreen title={t.STARTING} hint={t.STARTING_HINT} players={state.players} send={send} />
     case 'calibrating':
-      return <CalibrationScreen state={state} discipline={discipline} config={config} send={send} />
+      return (
+        <CalibrationScreen
+          neuroplay={snapshot.neuroplay ?? null}
+          notice={warnings.length > 0 ? <ServerWarnings warnings={warnings} send={send} /> : null}
+          state={state}
+          discipline={discipline}
+          config={config}
+          send={send}
+        />
+      )
     case 'playing':
       return (
         <PlayingScreen
@@ -142,14 +153,20 @@ function Connected({ config }: { config: BridgeConfig }) {
       <TopBar snapshot={snapshot} connection={connection} />
       {/* замечания стоят в потоке над экраном: кнопки под ними не прячутся */}
       <div className="stage-column">
-        {snapshot && snapshot.state.kind !== 'setup' && (
+        {snapshot && snapshot.state.kind !== 'setup' && snapshot.state.kind !== 'calibrating' && (
           <ServerWarnings warnings={snapshot.status.warnings ?? []} send={send} />
         )}
         <main className="stage">
           <AnimatePresence custom={direction}>
             {snapshot && (
               <Screen key={screenKey(snapshot.state)} direction={direction}>
-                <Body snapshot={snapshot} config={config} send={send} commandError={commandError} />
+                <Body
+                  snapshot={snapshot}
+                  config={config}
+                  send={send}
+                  commandError={commandError}
+                  warnings={snapshot.status.warnings ?? []}
+                />
               </Screen>
             )}
           </AnimatePresence>

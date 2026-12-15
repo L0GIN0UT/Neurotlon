@@ -137,8 +137,9 @@ namespace Neurotlon.Games.Pong.Tests
         }
 
         [TestCase(5, 1, "1 сет до 5 очков")]
-        [TestCase(7, 3, "3 сета до 7 очков, матч до 2 побед")]
-        [TestCase(1, 5, "5 сетов до 1 очка, матч до 3 побед")]
+        [TestCase(7, 3, "3 сета по 7 очков\nНужно выиграть 2 сета")]
+        [TestCase(1, 5, "5 сетов по 1 очку\nНужно выиграть 3 сета")]
+        [TestCase(21, 1, "1 сет до 21 очка")]
         public void MatchFormatText(int setPoints, int sets, string expected)
         {
             Assert.AreEqual(expected, PongTexts.MatchFormat(setPoints, sets));
@@ -148,8 +149,16 @@ namespace Neurotlon.Games.Pong.Tests
         public void SingleSetBoardDoesNotShowSetScore()
         {
             var r = new PongRules(new PongTuning(), () => 0.5f);
-            Assert.AreEqual("ДО 5", PongTexts.Caption(r, false));
-            Assert.AreEqual("подача: A", PongTexts.Hint(r, false, "A", "B"));
+            Assert.AreEqual("ДО 5 ОЧКОВ", PongTexts.Caption(r, false));
+            Assert.AreEqual("Подаёт A", PongTexts.Hint(r, false, "A", "B"));
+        }
+
+        [Test]
+        public void TheBoardKeepsTheWinnerAndNamesAnAbortedGame()
+        {
+            Assert.AreEqual("ПОБЕДА: A", PongTexts.FinalCaption(false, "A"));
+            Assert.AreEqual("ИГРА ПРЕРВАНА", PongTexts.FinalCaption(true, "A"));
+            Assert.AreEqual("ИГРА ОКОНЧЕНА", PongTexts.FinalCaption(false, null));
         }
 
         [Test]
@@ -157,14 +166,14 @@ namespace Neurotlon.Games.Pong.Tests
         {
             var r = new PongRules(new PongTuning { SetPoints = 3, Sets = 3 }, () => 0.5f);
             Assert.AreEqual("СЕТ 1", PongTexts.Caption(r, false));
-            StringAssert.Contains("по сетам 0:0", PongTexts.Hint(r, false, "A", "B"));
+            StringAssert.Contains("По сетам 0:0", PongTexts.Hint(r, false, "A", "B"));
             Points(r, Side.Left, 3);
             Assert.AreEqual("СЕТ 1 СЫГРАН", PongTexts.Caption(r, false));
-            Assert.AreEqual("сет выиграл: A\nпо сетам 1:0", PongTexts.Hint(r, false, "A", "B"));
+            Assert.AreEqual("Сет за A\nПо сетам 1:0", PongTexts.Hint(r, false, "A", "B"));
             Points(r, Side.Left, 2);
             Points(r, Side.Right, 2);
             Assert.AreEqual("РЕШАЮЩИЙ МЯЧ", PongTexts.Caption(r, false));
-            StringAssert.Contains("Сет 2 из 3", PongTexts.Hint(r, false, "A", "B"));
+            StringAssert.Contains("Сет 2 из 3\nПо сетам", PongTexts.Hint(r, false, "A", "B"));
         }
     }
 }

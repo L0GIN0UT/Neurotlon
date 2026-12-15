@@ -24,7 +24,7 @@ namespace Neurotlon.Games.Pong.Tests
         [TestCase(1920f)]
         public void TrainingNamesFitBetweenTheLabelAndTheBars(float width)
         {
-            float offset = PongScoreLayout.NameOffset(PongTexts.Practice, PongScoreLayout.PracticeFontSize);
+            float offset = PongScoreLayout.NameOffset(NeurotlonTexts.Practice, PongScoreLayout.PracticeFontSize);
             float nameWidth = PongScoreLayout.NameWidth(width, offset);
             Assert.GreaterOrEqual(nameWidth, 150f, "имя помещается");
             float barEnd = PongScoreLayout.BarMargin + PongScoreLayout.TensionBarWidth(width);

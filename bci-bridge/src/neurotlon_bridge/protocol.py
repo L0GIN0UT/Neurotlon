@@ -7,9 +7,10 @@ import math
 from dataclasses import dataclass
 from typing import Any, cast, get_args
 
+from neurotlon_contracts.eeg_blocks import BlockPhase
+from neurotlon_contracts.electrodes import Electrode, parse_items, to_items
+
 from .source import (
-    BASELINE_MAX_S,
-    BASELINE_MIN_S,
     SEGMENT_MAX_S,
     SEGMENT_MIN_S,
     SEGMENTS_MAX_COUNT,
@@ -17,9 +18,9 @@ from .source import (
     SEGMENTS_MIN_COUNT,
     CalibrationStatus,
     CalibrationStep,
-    EegMethod,
     Feature,
     InvalidReason,
+    LinkQuality,
     Phase,
     Reading,
     Segment,
@@ -34,9 +35,10 @@ _STATES = frozenset(get_args(SensorState))
 _STEPS = frozenset(get_args(CalibrationStep))
 _STATUSES = frozenset(get_args(CalibrationStatus))
 _REASONS = frozenset(get_args(InvalidReason))
-_PHASES = frozenset(get_args(Phase))
-_EEG_METHODS = frozenset(get_args(EegMethod))
+_PHASES = frozenset(get_args(Phase))  # сегменты `cycle`
+_BLOCK_PHASES = frozenset(get_args(BlockPhase))
 _FEATURES = frozenset(get_args(Feature))
+_QUALITIES = frozenset(get_args(LinkQuality))
 
 
 @dataclass(frozen=True)
@@ -44,7 +46,6 @@ class Hello:
     signals: tuple[tuple[str, SensorState], ...]
     protocol: int = PROTOCOL_VERSION
     features: tuple[Feature, ...] | None = None
-    eeg_method: EegMethod | None = None
     calibrated: tuple[str, ...] | None = None
     focused: tuple[str, ...] | None = None
 
@@ -60,6 +61,9 @@ class Sensor:
     signal: str
     state: SensorState
     battery: int | None = None
+    quality: LinkQuality | None = None  # поток ЭМГ; нет поля - замечаний нет
+    delivery: float | None = None  # доля дошедших пакетов 0…1
+    gave_up: bool = False  # попытки восстановления кончились: выключить и включить датчик
 
 
 @dataclass(frozen=True)
@@ -70,8 +74,10 @@ class Calibration:
     progress: float | None = None
     reason: str | None = None
     segment: int | None = None
-    phase: Phase | None = None
+    phase: Phase | BlockPhase | None = None
     phase_left_s: float | None = None
+    prep_left_s: float | None = None
+    fallback: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +105,6 @@ class Calibrate:
     signal: str
     step: CalibrationStep
     segments: tuple[Segment, ...] | None = None
-    duration_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +112,14 @@ class Reset:
     pass
 
 
-Message = Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset
+@dataclass(frozen=True)
+class Electrodes:
+    """Посадка электродов ЭЭГ (сигнал всегда `eeg`)."""
+
+    items: tuple[Electrode, ...]
+
+
+Message = Hello | Sample | Sensor | Calibration | Burst | Strike | Calibrate | Reset | Electrodes
 
 
 def _clamp(value: float) -> float:
@@ -118,6 +130,8 @@ def _reading_to_dict(reading: Reading) -> dict[str, Any]:
     out: dict[str, Any] = {"value": _clamp(reading.value), "valid": reading.valid}
     if not reading.valid:
         out["reason"] = reading.reason or "disconnected"
+    elif reading.eyes_closed is not None:
+        out["eyes_closed"] = reading.eyes_closed
     return out
 
 
@@ -131,8 +145,6 @@ def to_dict(msg: Message) -> dict[str, Any]:
             }
             if msg.features is not None:
                 hello["features"] = list(msg.features)
-            if msg.eeg_method is not None:
-                hello["eeg_method"] = msg.eeg_method
             if msg.calibrated is not None:
                 hello["calibrated"] = list(msg.calibrated)
             if msg.focused is not None:
@@ -148,6 +160,12 @@ def to_dict(msg: Message) -> dict[str, Any]:
             out: dict[str, Any] = {"type": "sensor", "signal": msg.signal, "state": msg.state}
             if msg.battery is not None:
                 out["battery"] = msg.battery
+            if msg.quality is not None:
+                out["quality"] = msg.quality
+            if msg.delivery is not None:
+                out["delivery"] = _clamp(msg.delivery)
+            if msg.gave_up:
+                out["gave_up"] = True
             return out
         case Calibration():
             out = {
@@ -166,6 +184,10 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 out["phase"] = msg.phase
             if msg.phase_left_s is not None:
                 out["phase_left_s"] = max(0.0, msg.phase_left_s)
+            if msg.prep_left_s is not None:
+                out["prep_left_s"] = max(0.0, msg.prep_left_s)
+            if msg.fallback is not None:
+                out["fallback"] = msg.fallback
             return out
         case Burst():
             burst: dict[str, Any] = {
@@ -193,11 +215,11 @@ def to_dict(msg: Message) -> dict[str, Any]:
             }
             if msg.segments is not None:
                 request["segments"] = [{"phase": s.phase, "s": s.s} for s in msg.segments]
-            if msg.duration_s is not None:
-                request["duration_s"] = msg.duration_s
             return request
         case Reset():
             return {"type": "reset"}
+        case Electrodes():
+            return {"type": "electrodes", "signal": "eeg", "items": to_items(msg.items)}
 
 
 def encode(msg: Message) -> bytes:
@@ -209,9 +231,8 @@ def encode(msg: Message) -> bytes:
 def calibrate_problem(msg: Calibrate) -> str | None:
     """Почему запрос не годится (текст для `calibration failed`); None — запрос допустим.
 
-    Границы заданы в схеме, но сумму длин сегментов она проверить не может. Поле, не
-    относящееся к шагу (`segments` вне `cycle`, `duration_s` вне `baseline` и `focus`),
-    игнорируется.
+    Границы заданы в схеме, но сумму длин сегментов она проверить не может. `segments` вне
+    `cycle` игнорируется.
     """
     if msg.step == "cycle" and msg.segments is not None:
         segments = msg.segments
@@ -223,12 +244,6 @@ def calibrate_problem(msg: Calibrate) -> str | None:
             return f"сумма сегментов больше {SEGMENTS_MAX_TOTAL_S:g} с"
         if {s.phase for s in segments} != _PHASES:
             return "нужен хотя бы один сегмент напряжения и один расслабления"
-    if (
-        msg.step in ("baseline", "focus")
-        and msg.duration_s is not None
-        and not BASELINE_MIN_S <= msg.duration_s <= BASELINE_MAX_S
-    ):
-        return f"duration_s должно быть от {BASELINE_MIN_S:g} до {BASELINE_MAX_S:g} с"
     return None
 
 
@@ -254,9 +269,15 @@ def _optional_int(data: dict[str, Any], field: str) -> int | None:
     return None if value is None else int(value)
 
 
-def _optional_phase(value: object) -> Phase | None:
+def _optional_phase(value: object) -> Phase | BlockPhase | None:
     """Неизвестная фаза из будущей версии не ломает сообщение."""
-    return cast(Phase, value) if isinstance(value, str) and value in _PHASES else None
+    if isinstance(value, str) and value in _PHASES | _BLOCK_PHASES:
+        return cast("Phase | BlockPhase", value)
+    return None
+
+
+def _optional_quality(value: object) -> LinkQuality | None:
+    return cast(LinkQuality, value) if isinstance(value, str) and value in _QUALITIES else None
 
 
 def _parse_reading(raw: object) -> Reading:
@@ -269,7 +290,8 @@ def _parse_reading(raw: object) -> Reading:
     reason = None
     if not valid:
         reason = cast(InvalidReason, _enum(raw.get("reason"), _REASONS, "reason"))
-    return Reading(value, valid, reason)
+    closed = raw.get("eyes_closed")
+    return Reading(value, valid, reason, closed if valid and isinstance(closed, bool) else None)
 
 
 def _parse_segments(raw: object) -> tuple[Segment, ...] | None:
@@ -336,15 +358,10 @@ def _decode_hello(data: dict[str, Any]) -> Hello:
         if isinstance(raw_features, list)
         else None
     )
-    method = data.get("eeg_method")
-    eeg_method = (
-        cast(EegMethod, method) if isinstance(method, str) and method in _EEG_METHODS else None
-    )
     return Hello(
         tuple(items),
         int(_number(data.get("protocol"), "protocol")),
         features,
-        eeg_method,
         _signal_names(data.get("calibrated")),
         _signal_names(data.get("focused")),
     )
@@ -375,6 +392,27 @@ def _decode_strike(data: dict[str, Any]) -> Strike | None:
     )
 
 
+def _decode_sensor(data: dict[str, Any]) -> Sensor:
+    battery = data.get("battery")
+    delivery = _optional_number(data, "delivery")
+    return Sensor(
+        _enum(data.get("signal"), _SIGNALS, "signal"),
+        _state(data.get("state")),
+        None if battery is None else int(_number(battery, "battery")),
+        _optional_quality(data.get("quality")),
+        None if delivery is None else _clamp(delivery),
+        data.get("gave_up") is True,
+    )
+
+
+def _decode_calibrate(data: dict[str, Any]) -> Calibrate:
+    return Calibrate(
+        _enum(data.get("signal"), _SIGNALS, "signal"),
+        _step(data),
+        _parse_segments(data.get("segments")),
+    )
+
+
 def _decode(line: bytes | str) -> Message | None:
     try:
         data = json.loads(line, parse_constant=_reject_constant)
@@ -392,12 +430,7 @@ def _decode(line: bytes | str) -> Message | None:
             readings = {n: _parse_reading(r) for n, r in raw_signals.items() if n in _SIGNALS}
             return Sample(int(_number(data.get("t_ms"), "t_ms")), readings)
         case "sensor":
-            battery = data.get("battery")
-            return Sensor(
-                _enum(data.get("signal"), _SIGNALS, "signal"),
-                _state(data.get("state")),
-                None if battery is None else int(_number(battery, "battery")),
-            )
+            return _decode_sensor(data)
         case "calibration":
             reason = data.get("reason")
             return Calibration(
@@ -409,20 +442,19 @@ def _decode(line: bytes | str) -> Message | None:
                 _optional_int(data, "segment"),
                 _optional_phase(data.get("phase")),
                 _optional_number(data, "phase_left_s"),
+                _optional_number(data, "prep_left_s"),
+                data["fallback"] if isinstance(data.get("fallback"), bool) else None,
             )
         case "burst":
             return _decode_burst(data)
         case "strike":
             return _decode_strike(data)
         case "calibrate":
-            duration = _optional_number(data, "duration_s")
-            return Calibrate(
-                _enum(data.get("signal"), _SIGNALS, "signal"),
-                _step(data),
-                _parse_segments(data.get("segments")),
-                duration or None,  # 0 — незаданное поле Unity
-            )
+            return _decode_calibrate(data)
         case "reset":
             return Reset()
+        case "electrodes":
+            items = parse_items(data.get("items"))
+            return None if items is None else Electrodes(items)
         case _:
             return None

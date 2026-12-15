@@ -7,13 +7,15 @@ import time
 import tomllib
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from neurotlon_contracts.electrodes import Electrode, to_items
 from neurotlon_contracts.sensor_devices import DeviceRef
 from neurotlon_launcher import setup, setup_station, texts
 from neurotlon_launcher.api import DisciplineConfig, Offline, Unauthorized
+from neurotlon_launcher.neuroplay import DEFAULT_EXE, NeuroPlayControl
 from neurotlon_launcher.sensor_session import SCAN_AUTO_STOP_S, SensorSession
 from neurotlon_launcher.sensors import SCAN_JSON_MARK, SensorService
 from neurotlon_launcher.setup import SENSORS_DUPLICATE, SetupService
@@ -39,7 +41,7 @@ def bridge(command: dict[str, Any]) -> list[dict[str, Any]]:
     if command["cmd"] == "scan" and command["on"]:
         return [
             devices(
-                item(BB, "brainbit", "BrainBit", "BB-1", -50),
+                item(BB, "lsl", "BrainBit", "BB-1", -50),
                 item(CA1, rssi=-60),
                 item(CA2, rssi=-70),
             )
@@ -241,7 +243,7 @@ def test_darts_flow_check_save_writes_the_new_bridge_toml_and_frees_the_sensors(
     first = rig.check()
     assert (
         first["phase"] == "form"
-        and first["error"] == "Назначьте датчики: ЭЭГ (BrainBit), ЭМГ (Callibri)"
+        and first["error"] == "Назначьте датчики: ЭЭГ (повязка, поток LSL), ЭМГ (Callibri)"
     )
     assert rig.assign("eeg", BB) and rig.assign("emg", CA1)
     wait_until(lambda: rig.row(CA1)["link"] == "connected")
@@ -417,7 +419,7 @@ def completed(stdout: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_old_blocking_scan_still_works_and_pauses_the_new_search(tmp_path: Path) -> None:
-    scan = [{"kind": "brainbit", "name": "BrainBit", "serial": "BB-777", "address": "AA:01"}]
+    scan = [{"kind": "lsl", "name": "BrainBit", "serial": "BB-777", "address": "AA:01"}]
 
     def runner(args: Sequence[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
         return completed(SCAN_JSON_MARK + json.dumps(scan))
@@ -684,12 +686,14 @@ def test_only_the_station_setting_decides_the_roles_and_is_saved(
     outcome = DisciplineConfig("football", "bci", 180, 8, {"single_sensor": server})
     made = Rig(tmp_path, "football", outcome=outcome)
     made.start()
-    assert made.station.command("setup_check", made.form(eeg_task="gaze", single_sensor=True))
+    assert made.station.command("setup_check", made.form(circle_hold_s=2, single_sensor=True))
     assert made.wait_phase("ok")["roles"] == ["emg"]
-    assert made.station.command("setup_save", made.form(eeg_task="gaze", single_sensor=True))
+    assert made.station.command("setup_save", made.form(circle_hold_s=2, single_sensor=True))
     saved = tomllib.loads((tmp_path / "cfg" / "launcher.toml").read_text(encoding="utf-8"))
     assert saved["station"] == {
-        "eeg_task": "gaze",
+        "circle_hold_s": 2.0,
+        "circle_expand_s": 3.0,
+        "neuroplay_path": DEFAULT_EXE,
         "single_sensor": True,
         "record_signals": False,
         "reach_force": 0.6,
@@ -709,18 +713,18 @@ def test_server_value_does_not_switch_the_station_to_one_sensor(
     made.station.stop()
 
 
-@pytest.mark.parametrize("changes", [{"eeg_task": 3}, {"single_sensor": "yes"}])
+@pytest.mark.parametrize("changes", [{"circle_hold_s": "3"}, {"single_sensor": "yes"}])
 def test_station_settings_from_the_window_are_type_checked(
     rig: Rig, changes: dict[str, Any]
 ) -> None:
     assert rig.station.command("setup_check", rig.form(**changes)) is False
 
 
-def test_unknown_eeg_task_fails_the_check(rig: Rig) -> None:
+def test_circle_out_of_range_fails_the_check(rig: Rig) -> None:
     rig.start()
-    assert rig.station.command("setup_check", rig.form(eeg_task="sleep"))
+    assert rig.station.command("setup_check", rig.form(circle_expand_s=60))
     wait_until(lambda: rig.state()["phase"] != "checking")
-    assert rig.state()["error"] == setup.EEG_TASK_BAD
+    assert rig.state()["error"] == setup.EXPAND_BAD
 
 
 def test_switching_the_single_sensor_mode_keeps_the_assignments(tmp_path: Path) -> None:
@@ -837,3 +841,25 @@ def test_a_failure_while_releasing_for_the_emulator_does_not_stick_on_checking(r
     wait_until(lambda: rig.state()["phase"] != "checking")
     assert rig.state()["phase"] == "form" and rig.state()["error"]
     rig.session.halt = real_halt  # type: ignore[method-assign]
+
+
+def test_the_headband_row_shows_the_grades_of_neuroplaypro(rig: Rig, tmp_path: Path) -> None:
+    control = NeuroPlayControl(tmp_path / "NeuroPlayPro.exe", cast(Any, None), cast(Any, None))
+    control.contact.update(
+        {"result": True, "currentChannelsNames": ["O1", "O2"], "quality": [95, 10]}
+    )
+    rig.station._neuroplay = control
+    rig.start()
+    rig.check()
+    assert rig.assign("eeg", BB)
+    ours = to_items((Electrode("O1", "unstable", "noise"), Electrode("O2", "good")))
+
+    def shows(expected: list[str]) -> bool:
+        items = rig.row(BB)["electrodes"] or []
+        return [i["quality"] for i in items] == expected
+
+    # имя потока не NeuroPlay: остаётся оценка моста
+    rig.spawner.last.feed({**link(BB, signal=True), "electrodes": ours})
+    wait_until(lambda: shows(["unstable", "good"]))
+    rig.spawner.last.feed(devices(item(BB, "lsl", "NeuroPlay-6C (0212)", "BB-1")))
+    wait_until(lambda: shows(["good", "bad"]))

@@ -10,6 +10,11 @@ from typing import Any
 
 SINGLE_SENSOR_RULE = "single_sensor"
 REACH_FORCE_RULE = "reach_force"
+# дартс: круг прицела после открытия глаз (shared/game-launch)
+CIRCLE_HOLD_RULE = "circle_hold_s"
+CIRCLE_EXPAND_RULE = "circle_expand_s"
+DEFAULT_CIRCLE_HOLD_S, MIN_CIRCLE_HOLD_S, MAX_CIRCLE_HOLD_S = 1.0, 0.0, 5.0
+DEFAULT_CIRCLE_EXPAND_S, MIN_CIRCLE_EXPAND_S, MAX_CIRCLE_EXPAND_S = 3.0, 1.0, 10.0
 REACH_DISCIPLINES = ("darts", "football")  # где сила рывка решает, долетит ли
 # `ReachForce` в shared/game-launch.schema.json (сверяется тестом)
 DEFAULT_REACH_FORCE = 0.6
@@ -53,6 +58,11 @@ def launch_rules(
     if discipline in REACH_DISCIPLINES:
         result[REACH_FORCE_RULE] = reach_force
     return result or None
+
+
+def with_circle(rules: Mapping[str, Any] | None, hold_s: float, expand_s: float) -> dict[str, Any]:
+    """`rules` дартса с настройками круга прицела из настроек стенда."""
+    return {**(rules or {}), CIRCLE_HOLD_RULE: hold_s, CIRCLE_EXPAND_RULE: expand_s}
 
 
 def session_duration(discipline: str, duration_s: int, rules: Mapping[str, Any] | None) -> int:

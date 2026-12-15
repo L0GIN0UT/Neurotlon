@@ -19,11 +19,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
+from neurotlon_contracts.electrodes import ELECTRODES, NO_DATA, to_items
 from neurotlon_contracts.sensor_devices import MAX_ADDRESS, MAX_NAME, clean_text
 
+from ..processing.contact import ContactConfig, ContactMonitor
+from ..processing.link import EegLink, EmgLink, LinkConfig
+from ..processing.montage import pick
 from ..source import Clock
 from .base import (
+    ConnectHungError,
     DeviceError,
     DeviceInfo,
     DeviceKind,
@@ -49,7 +55,9 @@ SIGNAL_FRESH_S = 2.0  # отсчёты не старше: `signal` истинн�
 CONNECT_TIMEOUT_S = 20.0
 LEVEL_FULL_V = 3e-4  # RMS, которой соответствует уровень 1 (300 мкВ): грубая шкала без калибровки
 LEVEL_WINDOW_S = 0.25
+DELIVERY_STEP = 0.05  # сдвиг доли дошедших пакетов, который считается изменением
 SAMPLE_BUFFER = 4000
+EEG_HZ = 125  # до метаданных потока о частоте
 PROBE_STEP_S = 0.05
 CLOSE_TIMEOUT_S = 9.0  # лаунчер ждёт выхода поиска 10 с (`launcher/discovery.py`)
 
@@ -73,7 +81,9 @@ class _Seen:
 class _Link:
     """Подключение к одному датчику; поля читает и пишет разные потоки, поэтому под замком."""
 
-    def __init__(self, address: str, kind: DeviceKind, clock: Clock) -> None:
+    def __init__(
+        self, address: str, kind: DeviceKind, clock: Clock, contact: ContactConfig
+    ) -> None:
         self.address = address
         self.kind: DeviceKind = kind
         self._clock = clock
@@ -84,9 +94,14 @@ class _Link:
         self._state = "connecting"
         self._serial = ""
         self._battery: int | None = None
-        self._contact: bool | None = None
+        self._contact: bool | None = None  # контакт Callibri, как его сообщает датчик
+        self._contact_cfg = contact
+        self._electrodes: ContactMonitor | None = None  # только поток ЭЭГ, после подключения
+        self._labels: tuple[str, ...] = ()
         self._error = ""
         self._hz = 1000
+        self._quality = EmgLink(LinkConfig(), clock)  # только Callibri
+        self._eeg_link = EegLink(LinkConfig(), clock, EEG_HZ)  # только поток ЭЭГ
         self.raw: RawSensor | None = None
         self.cancelled = False
         self.abandoned = False
@@ -95,12 +110,27 @@ class _Link:
     def handlers(self) -> SensorHandlers:
         return SensorHandlers(self._on_samples, self._on_state, self._on_battery, self._on_contact)
 
-    def _on_samples(self, rows: Sequence[Sequence[float]]) -> None:
+    def _on_samples(
+        self,
+        rows: Sequence[Sequence[float]],
+        packets: Sequence[tuple[int, int]] | None = None,
+        stamps: Sequence[float] | NDArray[np.float64] | None = None,
+    ) -> None:
         try:
-            values = [float(row[0]) for row in rows]
+            block = np.asarray(rows, dtype=float)
+            values = block[:, 0].tolist()
+            times = None if stamps is None else np.asarray(stamps, dtype=float)
             with self._lock:
+                now = self._clock()
                 self._samples.extend(values)
-                self._last_data = self._clock()
+                self._last_data = now
+                if self.kind == "callibri":
+                    microvolts = np.asarray(values, dtype=float) * 1e6
+                    self._quality.ingest(microvolts, packets, now, self._hz)
+                else:
+                    self._eeg_link.ingest(block, times, now)
+                    if self._electrodes is not None:
+                        self._electrodes.push(pick(block, self._labels, ELECTRODES))
         except Exception:
             log.debug("битый пакет отсчётов", exc_info=True)
 
@@ -122,8 +152,13 @@ class _Link:
         hz = raw.sampling_hz  # вызовы SDK: не под замком, который берут колбэки
         serial = clean_text(raw.serial_number(), MAX_NAME)
         battery = raw.battery()
+        labels = raw.channel_labels
         with self._lock:
             self.raw = raw
+            if self.kind == "lsl":
+                self._labels = labels
+                self._electrodes = ContactMonitor(hz, self._contact_cfg, self._clock)
+                self._eeg_link = EegLink(LinkConfig(), self._clock, hz)
             self._hz = hz
             self._serial = serial
             if battery is not None and self._battery is None:
@@ -160,8 +195,23 @@ class _Link:
                 "signal": signal,
                 "level": level,
             }
+            if signal:
+                if self.kind == "callibri":
+                    self._quality.monitor.refresh()
+                    status = self._quality.status()
+                else:
+                    self._eeg_link.catch_up(now)  # только пересчёт доли: отсчёты здесь не нужны
+                    status = self._eeg_link.status()
+                if status.quality != "ok":
+                    message["quality"] = status.quality
+                    if status.delivery is not None:
+                        message["delivery"] = round(status.delivery, 2)
             if self._error:
                 message["error"] = self._error
+            monitor = self._electrodes
+            if monitor is not None and self._state in ("connected", "lost"):
+                found = monitor.read() if self._state == "connected" else NO_DATA
+                message["electrodes"] = to_items(found)
             return message
 
     def _level(self) -> float | None:
@@ -218,8 +268,10 @@ class DiscoveryService:
         *,
         connect_timeout_s: float = CONNECT_TIMEOUT_S,
         probe_wait_s: float = PROBE_WAIT_S,
+        contact: ContactConfig | None = None,
     ) -> None:
         self._scanner = scanner
+        self._contact_cfg = contact or ContactConfig()
         self._clock = clock
         self._sleep = sleep
         self._connect_timeout_s = connect_timeout_s
@@ -234,6 +286,7 @@ class DiscoveryService:
         self._outbox: list[Message] = []
         self._scanning = False  # поиск включён лаунчером (может быть на паузе)
         self._paused = 0  # сколько подключений идут сейчас
+        self._stuck = False  # SDK не вернулся из подключения: ждём перезапуска процесса
         self._last_poll: float | None = None
         self._sent = _Sent()
         # Время «старения» стоит, пока поиск выключен или на паузе: список замирает, а не
@@ -248,7 +301,7 @@ class DiscoveryService:
 
     def set_scan(self, on: bool) -> None:
         with self._lock:
-            if self._scanning == on:
+            if self._scanning == on or (on and self._stuck):
                 return
             self._scanning = on
             paused = self._paused > 0
@@ -265,6 +318,7 @@ class DiscoveryService:
                     self._scanner.stop()
             except Exception as exc:
                 self._scan_failed(exc)
+            self._report_scanner()
 
     def poll(self) -> None:
         """Спросить у сканера список, если поиск включён и пора."""
@@ -284,35 +338,48 @@ class DiscoveryService:
             except Exception as exc:
                 self._scan_failed(exc)
                 return
+            self._report_scanner()
         with self._lock:
             self._remember(found, self._aged(now))
 
     def connect(self, device_id: str, kind: DeviceKind) -> None:
         """Подключиться и держать соединение (блокирует до 20 с). Результат — сообщения `link`."""
         with self._lock:
-            if device_id in self._links:
-                return  # уже подключаемся или подключены
+            if self._stuck or device_id in self._links:
+                return  # уже подключаемся или подключены; зависший процесс перезапустят
             seen = self._seen.get(device_id)
             problem = NOT_SEEN if seen is None else WRONG_KIND if seen.info.kind != kind else None
             if problem is not None:
                 self._outbox.append(_failed(device_id, problem))
                 return
-            link = _Link(device_id, kind, self._clock)
+            link = _Link(device_id, kind, self._clock, self._contact_cfg)
             self._links[device_id] = link
             self._paused += 1
             self._refresh_aging()
             first = self._link_message(link, self._clock(), force=True)
             assert first is not None
             self._outbox.append(first)
+            name = seen.info.name if seen is not None else kind
+        log.info("подключаем %s %s", name, device_id)
+        started = self._clock()
         try:
             self._pause_scanning()
             self._open(link)
+            if not link.cancelled:
+                took = self._clock() - started
+                log.info("подключён %s %s за %.1f с", name, device_id, took)
         except Exception as exc:
+            cause = exc.__cause__ or exc
+            log.warning(
+                "не подключён %s %s за %.1f с: %s", name, device_id, self._clock() - started, cause
+            )
             self._drop_link(link)
             link.close()
             if not link.cancelled:
                 with self._lock:
                     self._outbox.append(link.fail(_reason(exc)))
+                    if kind == "callibri" and isinstance(exc, ConnectHungError):
+                        self._give_up(device_id)
         finally:
             with self._lock:
                 self._paused -= 1
@@ -322,6 +389,16 @@ class DiscoveryService:
                 self._resume_scanning()
         if link.cancelled:
             link.close()
+
+    def _give_up(self, device_id: str) -> None:
+        """SDK завис на `device_id`: его больше не трогаем, лаунчер перезапустит процесс.
+
+        Позволяет ли NeuroSDK второе подключение после зависания, без железа не проверить:
+        перезапуск надёжен в обоих случаях. Вызывать под `_lock`.
+        """
+        self._stuck = True
+        self._scanning = False
+        self._outbox.append({"type": "stuck", "id": device_id})
 
     def release(self, device_id: str) -> None:
         with self._lock:
@@ -464,11 +541,9 @@ class DiscoveryService:
                 with guard:
                     if not outcome:
                         link.abandoned = True
-                        raise DeviceError(
-                            TIMEOUT_TEXT.format(seconds=self._connect_timeout_s)
-                            if expired
-                            else CANCELLED_TEXT
-                        )
+                        if not expired:
+                            raise DeviceError(CANCELLED_TEXT)
+                        raise ConnectHungError(TIMEOUT_TEXT.format(seconds=self._connect_timeout_s))
                 break
         result = outcome[0]
         if isinstance(result, BaseException):
@@ -510,6 +585,12 @@ class DiscoveryService:
                 del self._seen[address]
                 self._serials.pop(address, None)
 
+    def _report_scanner(self) -> None:
+        """Сломалась только часть поиска (Bluetooth или LSL): сказать, остальное ищется."""
+        errors = [clean_text(text, 300) for text in self._scanner.take_errors()]
+        with self._lock:
+            self._outbox.extend({"type": "error", "message": text} for text in errors if text)
+
     def _scan_failed(self, exc: Exception) -> None:
         text = str(exc) if isinstance(exc, DeviceError) else f"{SCAN_FAILED}: {exc}"
         text = clean_text(text, 300) or SCAN_FAILED  # схема: от 1 до 300 знаков
@@ -538,6 +619,12 @@ class DiscoveryService:
                     "age_ms": age_ms,
                 }
             )
+            if info.host:
+                items[-1]["host"] = clean_text(info.host, MAX_NAME)
+            if info.channels is not None:
+                items[-1]["channels"] = info.channels
+            if info.rate_hz is not None:
+                items[-1]["rate_hz"] = info.rate_hz
         return items
 
     def _visible(self) -> list[tuple[str, _Seen]]:
@@ -583,8 +670,12 @@ class DiscoveryService:
         message = link.view()
         key = tuple(
             message.get(name)
-            for name in ("state", "serial", "battery", "contact", "signal", "error")
+            for name in ("state", "serial", "battery", "contact", "signal", "error", "quality")
         )
+        delivery = message.get("delivery")
+        key += (None if delivery is None else round(delivery / DELIVERY_STEP),)
+        electrodes = message.get("electrodes", [])
+        key += (tuple((e["name"], e["quality"], e.get("reason")) for e in electrodes),)
         level = message["level"]
         previous = None if force else self._sent.links.get(link.address)
         if previous is not None:

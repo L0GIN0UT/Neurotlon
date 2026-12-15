@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,6 @@ def test_example_file_parses_with_defaults() -> None:
     assert config.devices == {}  # серийные номера в примере пустые
     assert config.emg == BridgeConfig().emg
     assert config.eeg == BridgeConfig().eeg
-    assert config.alpha == BridgeConfig().alpha
     assert config.scan_s == 12.0
 
 
@@ -29,22 +29,38 @@ def test_devices_and_overrides() -> None:
         {
             "devices": {"eeg": "BB1", "emg": 123456, "scan_s": 5},
             "emg": {"settle_s": 2, "band_high_hz": 400},
-            "eeg": {"calibration_s": 10},
+            "eeg": {"auc_min": 0.9},
         }
     )
     assert config.devices == {"eeg": DeviceRef(serial="BB1"), "emg": DeviceRef(serial="123456")}
     assert config.scan_s == 5.0
     assert config.emg.settle_s == 2.0
     assert config.emg.band_high_hz == 400.0
-    assert config.eeg.calibration_s == 10
+    assert config.eeg.auc_min == 0.9
 
 
-def test_alpha_section_overrides_numbers() -> None:
-    config = parse_config({"alpha": {"window_s": 3, "artifact_ptp_uv": 120, "calib_min_values": 8}})
-    assert config.alpha.window_s == 3.0
-    assert config.alpha.artifact_ptp_uv == 120.0
-    assert config.alpha.calib_min_values == 8
-    assert config.alpha.step_s == 0.2
+def test_eeg_section_overrides_numbers() -> None:
+    config = parse_config({"eeg": {"gap_ms": 500, "closed_at": 0.7, "smooth_n": 5}})
+    assert (config.eeg.gap_ms, config.eeg.closed_at, config.eeg.smooth_n) == (500.0, 0.7, 5)
+
+
+OLD_FILE = {
+    "alpha": {"gap_ms": 500, "focus_min_gain": 1.1},
+    "eeg_blocks": {"emg_low_hz": 60},
+    "eeg_scale": {"window_s": 3},
+    "eeg": {"sampling_rate": 250, "calibration_s": 20},
+    "contact": {"rail_v": 0.4, "offset_bad_v": 0.39},
+    "devices": {"eeg": {"address": "AA", "serial": "1", "kind": "brainbit"}},
+}
+
+
+def test_a_file_of_the_previous_version_still_loads(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO):
+        config = parse_config(OLD_FILE)
+    assert (config.eeg, config.contact) == (BridgeConfig().eeg, BridgeConfig().contact)
+    assert config.devices == {}  # прежний датчик ЭЭГ не назначен
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert all(name in text for name in ("[alpha]", "[eeg_blocks]", "sampling_rate", "rail_v"))
 
 
 @pytest.mark.parametrize(
@@ -57,22 +73,10 @@ def test_alpha_section_overrides_numbers() -> None:
         {"emg": {"nope": 1}},
         {"emg": {"settle_s": "5"}},
         {"emg": {"settle_s": True}},
-        {"eeg": {"calibration_s": 8.5}},
-        {"alpha": {"window_s": "2"}},
-        {"alpha": {"calib_min_values": 9.5}},
-        {"alpha": {"method": "alpha"}},
-        {"alpha": {"window_s": 0}},
-        {"alpha": {"step_s": -0.2}},
-        {"alpha": {"window_s": 1.0, "step_s": 2.0}},
-        {"alpha": {"band_low_hz": 40, "band_high_hz": 30}},
-        {"alpha": {"band_high_hz": 130}},
-        {"alpha": {"calib_low_pct": 60}},
-        {"alpha": {"calib_high_pct": 101}},
-        {"alpha": {"calib_low_pct": -1}},
-        {"alpha": {"gap_ms": -1}},
-        {"alpha": {"calib_min_values": 0}},
-        {"alpha": {"alpha_low_hz": 14}},
-        {"eeg": {"sampling_rate": 80}},
+        {"eeg": {"smooth_n": 1.5}},
+        {"eeg": {"step_s": 0.5}},
+        {"eeg": {"open_at": 0.9}},
+        {"eeg": {"nope": 1}},
     ],
 )
 def test_invalid_config_rejected(data: dict[str, object]) -> None:
@@ -178,12 +182,6 @@ def test_emg_cycle_keys_reject_bad_values(emg: dict[str, object]) -> None:
         parse_config({"emg": emg})
 
 
-def test_baseline_default_is_twenty_seconds() -> None:
-    assert BridgeConfig().eeg.calibration_s == 20
-
-
-# --- два вида записи [devices] ---
-
 NEW_FORM = """
 [devices]
 scan_s = 7
@@ -273,8 +271,16 @@ def test_example_documents_both_forms() -> None:
     import tomllib
 
     lines = EXAMPLE.read_text(encoding="utf-8").splitlines()
-    examples = ('# eeg = "', "# [devices.", "# address", "# serial", "# name", "# kind")
+    examples = ('# emg = "', "# [devices.", "# address", "# serial", "# name", "# kind")
     uncommented = [line.removeprefix("# ") if line.startswith(examples) else line for line in lines]
     parsed = parse_config(tomllib.loads(chr(10).join(uncommented)))
-    assert parsed.devices["eeg"] == DeviceRef(serial="BB-100200")
+    assert parsed.devices["emg"] == DeviceRef(serial="CA-204816")
+    assert parsed.devices["eeg"].name == "NeuroPlay-6C (0212)"
     assert parsed.devices["emg_left"].address == "D8:AA:00:00:00:02"
+
+
+def test_example_config_states_the_eeg_defaults() -> None:
+    import tomllib
+
+    data = tomllib.loads(EXAMPLE.read_text(encoding="utf-8"))
+    assert parse_config({"eeg": data["eeg"]}).eeg == BridgeConfig().eeg

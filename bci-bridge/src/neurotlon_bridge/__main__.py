@@ -1,4 +1,4 @@
-"""Точка входа: `neurotlon-bridge --emulate | --scan | --discover | --profile X`."""
+"""Точка входа: `neurotlon-bridge --emulate|--lsl-emulator|--scan|--discover|--profile X`."""
 
 from __future__ import annotations
 
@@ -19,16 +19,23 @@ from typing import TextIO
 from neurotlon_contracts.discovery import encode_message
 
 from .calibration_store import FileCalibrationStore
-from .config import ConfigError, default_config_path, load_config, required_devices
+from .config import (
+    ConfigError,
+    contact_config,
+    default_config_path,
+    load_config,
+    required_devices,
+)
 from .devices.base import DeviceBackend, DeviceError, ScannerPort
+from .devices.composite import CompositeBackend
 from .devices.discovery import DiscoveryService
 from .devices.scan import format_devices, scan_devices
 from .discover_session import DiscoverySession, Inbox, start_reader
-from .emulator import EmulatedSource
+from .emulator import CONTACT_PRESETS, EmulatedSource
 from .processing.trace import TRACE_NAME, CsvTraceWriter, TeeTrace, TraceSink
 from .recording import FileRecorder, SignalRecorder
 from .server import BridgeServer, BridgeThread
-from .source import EEG_METHODS, PROFILES, EegMethod, resolve_signals
+from .source import PROFILES, resolve_signals
 
 EXIT_OK = 0
 EXIT_CONFIG = 2
@@ -39,8 +46,6 @@ SCAN_SECONDS = 15.0  # BLE находит датчики не сразу: 10 с�
 SCAN_JSON_MARK = "NEUROTLON_SCAN_JSON="
 DEFAULT_RECORD_LIMIT_MB = 500
 MIN_RECORD_LIMIT_MB = 10
-
-DEFAULT_EEG_METHOD: EegMethod = "alpha"
 
 BackendFactory = Callable[[float], DeviceBackend]
 ScannerFactory = Callable[[], ScannerPort]
@@ -58,17 +63,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fake", action="store_true", help="с --discover: устройства по сценарию, без Bluetooth"
     )
+    parser.add_argument(
+        "--lsl-emulator",
+        action="store_true",
+        help="поддельная повязка: поток LSL из 6 каналов (Enter переключает «глаза закрыты», "
+        "с --auto сами)",
+    )
     parser.add_argument("--profile", choices=sorted(PROFILES), default="darts")
     parser.add_argument(
         "--signals",
         help="набор сигналов через запятую вместо набора профиля; футбол: "
         "emg_left,emg_right или emg (по умолчанию eeg,emg)",
-    )
-    parser.add_argument(
-        "--eeg-method",
-        choices=EEG_METHODS,
-        default=DEFAULT_EEG_METHOD,
-        help="метод ЭЭГ: alpha (относительная альфа) или emotions (NeuroSDK Emotions)",
     )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--config", type=Path, help="путь к bridge.toml (по умолчанию рядом)")
@@ -101,21 +106,38 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--auto",
         action="store_true",
-        help="с --emulate: сигналы подаются сами по сценарию, клавиши не нужны",
+        help="с --emulate или --lsl-emulator: сигналы подаются сами по сценарию",
+    )
+    parser.add_argument(
+        "--emulate-delivery",
+        type=float,
+        default=1.0,
+        help="с --emulate: доля дошедших пакетов ЭМГ 0…1 (проверка плохой связи)",
+    )
+    parser.add_argument(
+        "--emulate-flat", action="store_true", help="с --emulate: плоский сигнал ЭМГ"
+    )
+    parser.add_argument(
+        "--contact",
+        choices=sorted(CONTACT_PRESETS),
+        default="good",
+        help="с --emulate: посадка электродов ЭЭГ; в окне эмулятора меняется клавишей C",
     )
     return parser
 
 
 def default_backend_factory(scan_s: float) -> DeviceBackend:
-    from .devices.neurosdk_backend import NeuroSdkBackend
-
-    return NeuroSdkBackend(scan_s)
+    return CompositeBackend(lambda: _neurosdk(scan_s))
 
 
 def default_scanner_factory() -> ScannerPort:
+    return CompositeBackend(_neurosdk)
+
+
+def _neurosdk(scan_s: float | None = None) -> DeviceBackend:
     from .devices.neurosdk_backend import NeuroSdkBackend
 
-    return NeuroSdkBackend()
+    return NeuroSdkBackend() if scan_s is None else NeuroSdkBackend(scan_s)
 
 
 def fake_scanner_factory() -> ScannerPort:
@@ -141,9 +163,14 @@ def main(
     factory = backend_factory or default_backend_factory
     if args.discover:
         make = scanner_factory or (fake_scanner_factory if args.fake else default_scanner_factory)
-        return _discover(make, stdin or sys.stdin, stdout or sys.stdout)
+        return _discover(args, make, stdin or sys.stdin, stdout or sys.stdout)
     if args.scan:
         return _scan(args, factory)
+    if args.lsl_emulator:
+        from . import lsl_emulator
+
+        lsl_emulator.run(args.auto, stdin or sys.stdin)
+        return EXIT_OK
     try:
         signals = _signals(args)
     except ValueError as exc:
@@ -153,6 +180,9 @@ def main(
         print(
             f"Ошибка настроек: --record-limit-mb не меньше {MIN_RECORD_LIMIT_MB}", file=sys.stderr
         )
+        return EXIT_CONFIG
+    if not 0.0 <= args.emulate_delivery <= 1.0:
+        print("Ошибка настроек: --emulate-delivery от 0 до 1", file=sys.stderr)
         return EXIT_CONFIG
     if args.emulate:
         if args.record_dir is not None:
@@ -197,7 +227,9 @@ def _scan(args: argparse.Namespace, factory: BackendFactory) -> int:
     return EXIT_OK
 
 
-def _discover(make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO) -> int:
+def _discover(
+    args: argparse.Namespace, make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO
+) -> int:
     """Долгоживущий поиск для экрана настройки (`shared/sensor-discovery.md`)."""
     if hasattr(stdout, "reconfigure"):
         stdout.reconfigure(encoding="utf-8")  # русские сообщения не должны ломаться
@@ -209,7 +241,7 @@ def _discover(make_scanner: ScannerFactory, stdin: TextIO, stdout: TextIO) -> in
             stdout.flush()
 
     try:
-        service = DiscoveryService(make_scanner())
+        service = DiscoveryService(make_scanner(), contact=contact_config(args.config))
     except DeviceError as exc:
         write(encode_message({"type": "error", "message": str(exc)}))
         print(f"Ошибка: {exc}", file=sys.stderr)
@@ -283,8 +315,9 @@ def _wait_for_eof(
 
 
 def _emulate(args: argparse.Namespace, signals: tuple[str, ...]) -> int:
-    source = EmulatedSource(args.profile, time.monotonic, signals=signals)
-    server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
+    source = EmulatedSource(args.profile, time.monotonic, signals=signals, contact=args.contact)
+    source.set_link(args.emulate_delivery, args.emulate_flat)
+    server = BridgeServer(source, port=args.port)
     if args.auto:
         from .scripted import ScriptedInput
 
@@ -347,7 +380,6 @@ def _hardware(
             args.profile,
             config,
             backend,
-            eeg_method=args.eeg_method,
             store=store,
             eeg_trace=trace,
             signals=signals,
@@ -358,7 +390,7 @@ def _hardware(
             recorder.close()
         print(f"Ошибка: {exc}", file=sys.stderr)
         return EXIT_DEVICES
-    server = BridgeServer(source, port=args.port, eeg_method=args.eeg_method)
+    server = BridgeServer(source, port=args.port)
     source.start()
     code = EXIT_OK
     try:

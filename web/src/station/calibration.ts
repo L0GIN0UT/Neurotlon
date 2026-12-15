@@ -8,8 +8,8 @@ export type CalibratingState = Extract<StateView, { kind: 'calibrating' }>
 export const WINDOW_MS = 10_000
 /** Сколько мс после последнего кадра линия «едет» сама, пока не пришёл следующий (кадр раз в 100 мс). */
 export const EXTRAPOLATE_MS = 250
-/** Длительность шага ЭЭГ (покой и задача), с: для подсказок и если лаунчер не прислал остаток. */
-export const BASELINE_S = 20
+/** Блоков в шаге ЭЭГ (`neurotlon_contracts.eeg_blocks.BLOCKS`, сверяется тестом лаунчера). */
+export const BLOCKS_TOTAL = 4
 /** Горизонтальные линии сетки шкалы 0…1. */
 export const GRID = [0, 0.25, 0.5, 0.75, 1] as const
 /** Порог долёта по умолчанию: сила `strike`, с которой бросок или удар долетает. Настраивается
@@ -90,7 +90,8 @@ const sensorKey = (sensor: SensorView): string => sensor.status ?? sensor.state
 
 /** Подпись состояния датчика: «подключён», «подключаем», «не найден». */
 export const sensorStateText = (sensor: SensorView): string =>
-  t.CALIB.sensorState[sensorKey(sensor)] ?? sensorKey(sensor)
+  // мост отчаялся восстановить поток: «подключён» по Bluetooth уже неправда
+  sensor.gave_up ? t.CALIB.sensorGaveUp : (t.CALIB.sensorState[sensorKey(sensor)] ?? sensorKey(sensor))
 
 export const stepSubtitle = (step: CalibrationStepView): string => t.CALIB.stepSubtitles[step.step]
 
@@ -101,33 +102,59 @@ export function countdownTitle(step: CalibrationStepView): string {
   return head === t.CALIB.titleHead ? t.CALIB.countdownCalibration(rest.join(' ')) : title
 }
 
-export type EegTask = 'count' | 'gaze'
+export interface EegScene {
+  /** Фаза блока; пока мост её не назвал: `null`. */
+  phase: 'open' | 'closed' | null
+  /** Идёт отсчёт перед блоком: сколько секунд осталось, иначе `null`. */
+  prepLeft: number | null
+  /** Крупная строка волонтёру. */
+  word: string
+  hint: string
+  /** Что он скажет следом. */
+  next: string | null
+  /** Неподвижная точка: участник смотрит на неё с открытыми глазами. */
+  dot: boolean
+}
 
-export const eegTask = (state: CalibratingState): EegTask => (state.eeg_task === 'gaze' ? 'gaze' : 'count')
+/** Что на экране прямо сейчас: по ходу шага от моста. */
+export function eegScene(step: CalibrationStepView): EegScene {
+  const phase = step.phase === 'open' || step.phase === 'closed' ? step.phase : null
+  if (step.status !== 'running' || phase === null) {
+    return { phase: null, prepLeft: null, word: t.CALIB.getReady, hint: t.CALIB.readyHint, next: null, dot: false }
+  }
+  const { say, now, hint, next, startsIn, last } = t.CALIB.eeg
+  const left = step.prep_left_s
+  if (typeof left === 'number') {
+    const seconds = Math.max(1, Math.ceil(left))
+    const dot = phase === 'open'
+    return { phase, prepLeft: seconds, word: say[phase], hint: startsIn(seconds), next: null, dot }
+  }
+  const other = phase === 'open' ? 'closed' : 'open'
+  const after = (step.segment ?? 0) >= BLOCKS_TOTAL ? last : next[other]
+  return { phase, prepLeft: null, word: now[phase], hint: hint[phase], next: after, dot: phase === 'open' }
+}
 
-/** Что делать участнику на шаге ЭЭГ: покой или выбранная в настройках задача. */
-export const eegPrompt = (step: CalibrationStepView, task: EegTask): { word: string; hint: string } =>
-  step.step === 'focus' ? t.CALIB.focus[task] : { word: t.CALIB.baselineLook, hint: t.CALIB.baselineHint }
+/** «Блок 2 из 4»; пока мост блок не назвал: `null`. */
+export function blockNumber(step: CalibrationStepView): string | null {
+  if (step.status !== 'running' || !step.segment) return null
+  return t.CALIB.blockNumber(step.segment, BLOCKS_TOTAL)
+}
 
-/** «Шаг 2 из 3 · ЭЭГ: покой»: где участник в калибровке. */
+/** Блоки уже шли или идут к концу: участник может сидеть с закрытыми глазами. */
+export const askToOpenEyes = (steps: readonly CalibrationStepView[]): boolean =>
+  steps.some((s) => s.step === 'blocks' && (s.status === 'done' || s.status === 'failed'))
+
+/** «Шаг 1 из 2 · ЭМГ»: где участник в калибровке. */
 export function stepNumber(state: CalibratingState, step: CalibrationStepView): string {
   const title = stepTitle(step)
   const prefix = `${t.CALIB.titleHead} `
-  const what =
-    step.step !== 'cycle' ? t.CALIB.eegShort[step.step] : title.startsWith(prefix) ? title.slice(prefix.length) : title
+  const what = title.startsWith(prefix) ? title.slice(prefix.length) : title
   const index = state.steps.findIndex((s) => s.id === step.id)
   return t.CALIB.stepNumber(index + 1, state.steps.length, what)
 }
 
-/** На покое ЭЭГ: что будет следующим. Задачи нет или она пропущена: обещать нечего. */
-export function nextTaskHint(state: CalibratingState, step: CalibrationStepView): string | null {
-  if (step.step !== 'baseline') return null
-  const coming = state.steps.some((s) => s.step === 'focus' && !isPassed(s))
-  return coming ? t.CALIB.focus[eegTask(state)].next(BASELINE_S) : null
-}
-
-/** Шаги, где участник смотрит и не двигается (оба шага ЭЭГ). */
-export const isEegStep = (step: CalibrationStepView): boolean => step.step !== 'cycle'
+/** Шаг, где участник смотрит на точку и не двигается. */
+export const isEegStep = (step: CalibrationStepView): boolean => step.step === 'blocks'
 
 export function statusText(step: CalibrationStepView): string {
   switch (step.status) {
@@ -167,14 +194,11 @@ export function phaseHint(step: CalibrationStepView): string {
   return t.CALIB.readyHint
 }
 
-/** Целые секунды до конца фазы (с округлением вверх); для `baseline` без остатка — по прогрессу. */
+/** Целые секунды до конца фазы (с округлением вверх); без остатка от моста — null. */
 export function secondsLeft(step: CalibrationStepView): number | null {
   if (step.status !== 'running') return null
-  if (step.phase_left_s !== null && Number.isFinite(step.phase_left_s)) {
-    return Math.max(0, Math.ceil(step.phase_left_s))
-  }
-  if (isEegStep(step)) return Math.max(0, Math.ceil((1 - clamp01(step.progress)) * BASELINE_S))
-  return null
+  if (step.phase_left_s === null || !Number.isFinite(step.phase_left_s)) return null
+  return Math.max(0, Math.ceil(step.phase_left_s))
 }
 
 export interface SegmentFill {
@@ -222,15 +246,17 @@ export function checkTips(discipline: string, state: CalibratingState): string[]
   else if (discipline === 'football' && tracks.length > 1) tips.push(t.CALIB.tipFootball)
   else if (tracks.some((s) => s.startsWith('emg'))) tips.push(t.CALIB.tipEmg)
   if (tracks.includes('eeg')) {
-    const task = state.steps.some((s) => s.step === 'focus' && s.status !== 'skipped')
-    tips.push(task ? t.CALIB.tipEegTask[eegTask(state)] : t.CALIB.tipEeg)
+    tips.push(t.CALIB.tipEeg)
   }
   return tips
 }
 
 /** Долетит ли бросок или удар такой силы. */
-export const strikeText = (force: number, reach: number = DEFAULT_REACH_FORCE): string =>
-  force >= reach ? t.CALIB.strikeReaches : t.CALIB.strikeShort
+export function strikeText(force: number, reach: number = DEFAULT_REACH_FORCE, discipline = 'darts'): string {
+  const enough = force >= reach
+  if (discipline === 'football') return enough ? t.CALIB.footballStrikeEnough : t.CALIB.footballStrikeWeak
+  return enough ? t.CALIB.strikeReaches : t.CALIB.strikeShort
+}
 
 export const forceText = (force: number): string => force.toFixed(2).replace('.', ',')
 
@@ -243,6 +269,7 @@ export const stepFor = (
 export type SensorTone = 'good' | 'warn' | 'bad' | 'muted'
 
 export function sensorTone(sensor: SensorView): SensorTone {
+  if (sensor.gave_up) return 'bad'
   switch (sensorKey(sensor)) {
     case 'connected':
     case 'ok':
@@ -260,14 +287,16 @@ export function sensorTone(sensor: SensorView): SensorTone {
   }
 }
 
-/** «Датчик мышцы: подключён, 85 %» */
-export function sensorText(sensor: SensorView): string {
-  const name = sensorName(sensor)
-  const state = sensorStateText(sensor)
-  const battery =
-    sensor.battery !== null && Number.isFinite(sensor.battery) ? `, ${Math.round(sensor.battery)} %` : ''
-  return `${name}: ${state}${battery}`
+/** «заряд 85 %» у подключённого (состояние видно по цвету и значку), иначе слово состояния. */
+export function sensorBrief(sensor: SensorView): string {
+  const connected = ['connected', 'ok', 'live'].includes(sensorKey(sensor)) && !sensor.gave_up
+  return connected && sensor.battery !== null && Number.isFinite(sensor.battery)
+    ? t.CALIB.battery(Math.round(sensor.battery))
+    : sensorStateText(sensor)
 }
+
+/** «Датчик мышцы: подключён, 85 %» */
+export const sensorText = (sensor: SensorView): string => `${sensorName(sensor)}: ${sensorBrief(sensor)}`
 
 // ---------- сигналы ----------
 

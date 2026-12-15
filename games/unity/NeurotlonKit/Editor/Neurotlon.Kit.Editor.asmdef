@@ -1,7 +1,9 @@
 {
   "name": "Neurotlon.Kit.Editor",
   "rootNamespace": "Neurotlon.Kit.Editor",
-  "references": [],
+  "references": [
+    "Neurotlon.Kit"
+  ],
   "includePlatforms": [
     "Editor"
   ],

@@ -16,7 +16,7 @@ Side = Literal["left", "right"]
 # поля `launch.rules` своей дисциплины; остальные игра игнорирует
 RULE_FIELDS: dict[str, tuple[str, ...]] = {
     "pong": ("points_to_win", "sets"),
-    "darts": ("throws", "reach_force"),
+    "darts": ("throws", "reach_force", "circle_hold_s", "circle_expand_s"),
     "football": ("goal_balls", "element_limit_s", "single_sensor", "reach_force"),
 }
 
@@ -24,13 +24,36 @@ RULE_FIELDS: dict[str, tuple[str, ...]] = {
 REACH_FORCE_MIN = 0.35
 REACH_FORCE_MAX = 0.9
 REACH_FORCE_DEFAULT = 0.6
+# `circle_hold_s` (дартс): сколько секунд после открытия глаз окружность прицела держит размер
+CIRCLE_HOLD_MIN = 0.0
+CIRCLE_HOLD_MAX = 5.0
+CIRCLE_HOLD_DEFAULT = 1.0
+# `circle_expand_s` (дартс): за сколько секунд затем окружность расширяется до исходной
+CIRCLE_EXPAND_MIN = 1.0
+CIRCLE_EXPAND_MAX = 10.0
+CIRCLE_EXPAND_DEFAULT = 3.0
+
+# дробные настройки; остальные числовые поля `launch.rules` целые
+_FRACTIONAL_RULES = ("reach_force", "circle_hold_s", "circle_expand_s")
+
+
+def _clamped(value: object, low: float, high: float, default: float) -> float:
+    """Не число или NaN: значение по умолчанию; вне границ: ближайшая граница."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value != value:
+        return default
+    return float(min(max(value, low), high))
 
 
 def normalize_reach_force(value: object) -> float:
-    """Не число или NaN: значение по умолчанию; вне границ: ближайшая граница."""
-    if isinstance(value, bool) or not isinstance(value, int | float) or value != value:
-        return REACH_FORCE_DEFAULT
-    return float(min(max(value, REACH_FORCE_MIN), REACH_FORCE_MAX))
+    return _clamped(value, REACH_FORCE_MIN, REACH_FORCE_MAX, REACH_FORCE_DEFAULT)
+
+
+def normalize_circle_hold(value: object) -> float:
+    return _clamped(value, CIRCLE_HOLD_MIN, CIRCLE_HOLD_MAX, CIRCLE_HOLD_DEFAULT)
+
+
+def normalize_circle_expand(value: object) -> float:
+    return _clamped(value, CIRCLE_EXPAND_MIN, CIRCLE_EXPAND_MAX, CIRCLE_EXPAND_DEFAULT)
 
 
 class LaunchError(ValueError):
@@ -55,9 +78,13 @@ class LaunchRules:
     element_limit_s: int = 90  # футбол
     single_sensor: bool = False  # футбол
     reach_force: float = REACH_FORCE_DEFAULT  # дартс и футбол, всегда в границах
+    circle_hold_s: float = CIRCLE_HOLD_DEFAULT  # дартс, всегда в границах
+    circle_expand_s: float = CIRCLE_EXPAND_DEFAULT  # дартс, всегда в границах
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "reach_force", normalize_reach_force(self.reach_force))
+        object.__setattr__(self, "circle_hold_s", normalize_circle_hold(self.circle_hold_s))
+        object.__setattr__(self, "circle_expand_s", normalize_circle_expand(self.circle_expand_s))
 
 
 DARTS_POINTS_PER_THROW = 2  # лучший бросок дартса: 2 очка
@@ -164,7 +191,7 @@ def _signals(raw: list[str] | None) -> tuple[str, ...] | None:
 def _rules(discipline: str, raw: dict[str, Any]) -> LaunchRules:
     values: dict[str, Any] = {k: raw[k] for k in RULE_FIELDS[discipline] if k in raw}
     for name, value in values.items():
-        if name != "reach_force" and not isinstance(value, bool):
+        if name not in _FRACTIONAL_RULES and not isinstance(value, bool):
             values[name] = int(value)  # схема считает 5.0 целым числом
     return LaunchRules(**values)
 

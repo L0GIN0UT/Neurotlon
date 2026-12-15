@@ -165,6 +165,6 @@ def test_keys_follow_the_signals() -> None:
         "emg_left",
         "emg_right",
     }
-    assert logical_keys("football", {"w", "space", "e"}, ("emg",)) == {"emg", "emg_weak"}
-    assert "eeg_up" not in key_map("football", ("emg",)).values()
-    assert logical_keys("darts", {"w", "space"}) == {"eeg_up", "emg"}
+    assert logical_keys("football", {"k", "space", "e"}, ("emg",)) == {"emg", "emg_weak"}
+    assert "eeg_closed" not in key_map("football", ("emg",)).values()
+    assert logical_keys("darts", {"k", "space"}) == {"eeg_closed", "emg"}

@@ -63,6 +63,14 @@ class Signals:
             return None
         return reading.value
 
+    def eyes_closed(self) -> bool:
+        """Глаза закрыты по действительному отсчёту `eeg`.
+
+        `False` и тогда, когда отсчёт недействителен или мост не присылает `eyes_closed`.
+        """
+        reading = self._bridge.latest("eeg")
+        return reading is not None and reading.valid and reading.eyes_closed is True
+
     def reading(self, signal: str) -> Reading | None:
         return self._bridge.latest(signal)
 

@@ -4,22 +4,31 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from typing import Literal, Protocol, get_args
+from typing import Literal, Protocol
+
+from neurotlon_contracts.eeg_blocks import BlockPhase
+from neurotlon_contracts.electrodes import Electrode
 
 SensorState = Literal["connecting", "connected", "disconnected", "emulated"]
 InvalidReason = Literal["artifact", "no_contact", "disconnected", "stale", "not_calibrated"]
-CalibrationStep = Literal["rest", "contract", "cycle", "baseline", "focus"]
+CalibrationStep = Literal["rest", "contract", "cycle", "blocks"]
 CalibrationStatus = Literal["running", "done", "failed"]
-Phase = Literal["tense", "relax"]
-EegMethod = Literal["emotions", "alpha"]
-EEG_METHODS: tuple[EegMethod, ...] = get_args(EegMethod)  # сверяется со схемой в тестах
+Phase = Literal["tense", "relax"]  # сегменты `cycle`; у `blocks` фазы `BlockPhase`
+# качество потока датчика: доставка (`poor`, `bad`), сигнал ЭМГ (`flat` - сигнала нет, `rail` -
+# упирается в предел входа), мост сам восстанавливает связь (`recovering`)
+LinkQuality = Literal["ok", "poor", "bad", "flat", "rail", "recovering"]
 Feature = Literal[
-    "burst", "emg_cycle", "baseline_duration", "calibration_state", "strike", "eeg_focus"
+    "burst",
+    "emg_cycle",
+    "calibration_state",
+    "strike",
+    "eeg_blocks",
+    "eyes_closed",
 ]
 
-# Границы `calibrate.segments` и `calibrate.duration_s` (shared/bridge-protocol.schema.json;
+# Границы `calibrate.segments` (shared/bridge-protocol.schema.json;
 # сумму длин схема выразить не может, её проверяет `protocol.calibrate_problem`).
-EEG_STEPS: frozenset[CalibrationStep] = frozenset({"baseline", "focus"})
+EEG_STEPS: frozenset[CalibrationStep] = frozenset({"blocks"})
 EMG_STEPS: frozenset[CalibrationStep] = frozenset({"rest", "contract", "cycle"})
 
 
@@ -35,9 +44,6 @@ SEGMENTS_MAX_COUNT = 8
 SEGMENT_MIN_S = 2.0
 SEGMENT_MAX_S = 15.0
 SEGMENTS_MAX_TOTAL_S = 60.0
-BASELINE_MIN_S = 5.0
-BASELINE_MAX_S = 30.0
-
 Clock = Callable[[], float]
 """Монотонные секунды."""
 
@@ -75,11 +81,6 @@ class CalibrationRefused(Exception):
     """Шаг сейчас выполнить нельзя; сообщение по-русски. Прежняя калибровка не меняется."""
 
 
-BASELINE_FIRST_REASON = "сначала пройдите шаг baseline: покой с открытыми глазами"
-NO_REST_RATIO_REASON = "в baseline не измерено отношение бета/альфа: повторите baseline"
-FOCUS_UNSUPPORTED_REASON = "метод emotions не умеет шаг focus: выберите в настройках метод alpha"
-
-
 @dataclass(frozen=True)
 class Reading:
     """Значение сигнала от нуля до единицы; если valid ложно, использовать нельзя."""
@@ -87,6 +88,7 @@ class Reading:
     value: float
     valid: bool = True
     reason: InvalidReason | None = None
+    eyes_closed: bool | None = None  # только действительный `eeg`
 
 
 @dataclass(frozen=True)
@@ -125,8 +127,19 @@ class CalibrationProgress:
     progress: float = 0.0
     reason: str | None = None
     segment: int | None = None
-    phase: Phase | None = None
+    phase: Phase | BlockPhase | None = None
     phase_left_s: float | None = None
+    prep_left_s: float | None = None  # `blocks`: только во время отсчёта
+    fallback: bool = False  # `blocks` не прошёл, но есть упрощённая шкала по открытым глазам
+
+
+@dataclass(frozen=True)
+class LinkStatus:
+    """Качество потока датчика: уровень и доля дошедших пакетов (None - пока неизвестна)."""
+
+    quality: LinkQuality
+    delivery: float | None = None
+    gave_up: bool = False  # попытки восстановления кончились: нужен человек, мост пробует редко
 
 
 class SignalSource(Protocol):
@@ -140,15 +153,22 @@ class SignalSource(Protocol):
         """Заряд датчика в процентах; None, если неизвестен."""
         ...
 
+    def link(self, signal: str) -> LinkStatus | None:
+        """Качество потока датчика; None - не измеряется (нет связи, эмулятор без помех)."""
+        ...
+
     def start_calibration(
         self,
         signal: str,
         step: CalibrationStep,
         segments: tuple[Segment, ...] | None = None,
-        duration_s: float | None = None,
     ) -> None:
-        """`segments` — ритм `cycle`, `duration_s` — длина `baseline` и `focus`; None — по
-        умолчанию. `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
+        """`segments` — ритм `cycle`; None — по умолчанию.
+        `CalibrationRefused`, если шаг сейчас выполнить нельзя."""
+        ...
+
+    def electrodes(self) -> tuple[Electrode, ...] | None:
+        """Посадка электродов ЭЭГ; None - в наборе нет `eeg`."""
         ...
 
     def calibration_status(self, signal: str) -> CalibrationProgress | None: ...
@@ -171,7 +191,7 @@ class SignalSource(Protocol):
         ...
 
     def is_focused(self, signal: str) -> bool:
-        """Действует шкала по двум фазам (`baseline` и `focus`); у эмулятора False."""
+        """Действует шкала, прошедшая приём; у эмулятора False."""
         ...
 
     def reset(self) -> None: ...

@@ -171,6 +171,46 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(expected, Launch("football", extra).ReachForce);
         }
 
+        [TestCase("")]
+        [TestCase(",\"rules\":null")]
+        [TestCase(",\"rules\":{}")]
+        [TestCase(",\"rules\":{\"reach_force\":0.8}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":null,\"circle_expand_s\":null}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":\"abc\",\"circle_expand_s\":\"5\"}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":true,\"circle_expand_s\":{}}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":[2],\"circle_expand_s\":NaN}")]
+        public void WithoutANumberTheCircleTimesAreTheDefaults(string extra)
+        {
+            var launch = Launch("darts", extra);
+            Assert.AreEqual(1f, launch.CircleHoldSeconds);
+            Assert.AreEqual(3f, launch.CircleExpandSeconds);
+        }
+
+        [TestCase("0", 0f, 1f)]
+        [TestCase("1", 1f, 1f)]
+        [TestCase("3", 3f, 3f)]
+        [TestCase("2.5", 2.5f, 2.5f)]
+        [TestCase("-1", 0f, 1f)]
+        [TestCase("7", 5f, 7f)]
+        [TestCase("45", 5f, 10f)]
+        public void TheCircleTimesAreKeptWithinTheirLimits(string value, float hold, float expand)
+        {
+            var launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":" + value + ",\"circle_expand_s\":" + value + "}");
+            Assert.AreEqual(hold, launch.CircleHoldSeconds);
+            Assert.AreEqual(expand, launch.CircleExpandSeconds);
+        }
+
+        [Test]
+        public void ABadNumberDoesNotSpoilTheOtherOne()
+        {
+            var launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":\"x\",\"reach_force\":0.8}");
+            Assert.AreEqual(1f, launch.CircleHoldSeconds);
+            Assert.AreEqual(0.8f, launch.ReachForce);
+            launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":0,\"reach_force\":null}");
+            Assert.AreEqual(0f, launch.CircleHoldSeconds);
+            Assert.AreEqual(0.6f, launch.ReachForce);
+        }
+
         static ResultEntryData FootballEntry(int snake, int goal)
         {
             var entry = NeurotlonResult.Completed("NT07", snake + goal);

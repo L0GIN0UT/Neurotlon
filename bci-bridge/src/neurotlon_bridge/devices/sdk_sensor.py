@@ -10,7 +10,9 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import partial
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -20,8 +22,13 @@ from .base import DeviceBackend, DeviceKind, DeviceNotFoundError, RawSensor, Sen
 
 log = logging.getLogger(__name__)
 
-Batch = tuple[float, NDArray[np.float64]]
-"""Момент прихода и массив (n, столбцы) в вольтах."""
+
+class Batch(NamedTuple):
+    t: float  # момент прихода
+    data: NDArray[np.float64]  # (n, столбцы) в вольтах
+    packets: tuple[tuple[int, int], ...] | None = None  # (PackNum, отсчётов) на пакет
+    stamps: NDArray[np.float64] | None = None  # LSL: метка времени каждого отсчёта, с
+
 
 SILENCE_RESTART_S = 2.0
 RESTART_INTERVAL_S = 3.0
@@ -30,6 +37,7 @@ BACKOFF_FACTORS = (1, 2, 4, 10)  # 3, 6, 12, 30 с при базовых 3 с
 FAST_RETRY_S = 1.5  # пауза после неудачи, пока идёт быстрое окно после старта
 JOIN_TIMEOUT_S = 8.0  # начатое подключение при остановке; лаунчер ждёт мост 10 с
 BUFFER_BATCHES = 20000
+START_WAIT_S = 0.5  # сколько `poll` ждёт повторный StartSignal; дольше он идёт в фоне
 
 
 class SdkSensor:
@@ -44,11 +52,13 @@ class SdkSensor:
         restart_interval_s: float = RESTART_INTERVAL_S,
         retry_interval_s: float = RETRY_INTERVAL_S,
         address: str = "",
+        name: str = "",
         fast_window_s: float = 0.0,
         fast_retry_s: float = FAST_RETRY_S,
     ) -> None:
         self.serial = serial
         self.address = address
+        self.name = name
         self.kind: DeviceKind = kind
         self._backend = backend
         self._clock = clock
@@ -79,6 +89,7 @@ class SdkSensor:
         self.reconnects = 0
         self.callback_errors = 0
         self.restarts = 0
+        self._start_failed = False  # о неудачном повторном StartSignal уже сказано
         self.error = ""
 
     # --- состояние ---
@@ -101,6 +112,72 @@ class SdkSensor:
         raw = self._raw
         return None if raw is None else raw.sampling_hz
 
+    @property
+    def channel_labels(self) -> tuple[str, ...]:
+        raw = self._raw
+        return () if raw is None else raw.channel_labels
+
+    def silent_for(self, now: float) -> float:
+        """Сколько секунд нет отсчётов при живой связи (с начала потока, если их не было)."""
+        baseline = self._last_data if self._last_data is not None else self._signal_started
+        return 0.0 if baseline is None else max(0.0, now - baseline)
+
+    # --- самовосстановление (команды из рабочего потока, выполняются в фоне) ---
+    def restart_stream(self) -> bool:
+        """StopSignal + StartSignal в фоне. False - датчик занят подключением или закрывается."""
+        return self._background("restart", self._restart_worker)
+
+    def reconnect(self) -> bool:
+        """Освободить и подключить заново только этот датчик, в фоне."""
+        if self._closing or self._connect_thread_alive():
+            return False
+        self._accepting = False
+        self._state = "connecting"
+        self.reconnects += 1  # канал сбросит поток, как после потери связи
+        return self._background("reconnect", self._reconnect_worker)
+
+    def _background(self, what: str, target: Callable[[], None]) -> bool:
+        if self._closing or self._connect_thread_alive():
+            return False
+        self._connect_thread = threading.Thread(
+            target=target, name=f"{what}-{self._title}", daemon=True
+        )
+        self._connect_thread.start()
+        return True
+
+    def _restart_worker(self) -> None:
+        with self._life:
+            raw = self._raw
+            if raw is None or self._closing:
+                return
+            try:
+                raw.stop_signal()
+            except Exception as exc:  # поток мог уже стоять: всё равно запускаем
+                self.error = f"StopSignal: {exc}"
+            try:
+                raw.start_signal()
+            except Exception as exc:
+                self.error = f"StartSignal: {exc}"
+                log.warning("датчик %s: перезапуск потока не удался: %s", self.kind, exc)
+                return
+            self.restarts += 1
+            self._signal_started = self._clock()
+            self._last_data = None
+
+    def _reconnect_worker(self) -> None:
+        with self._life:
+            self._release_locked(self._raw)
+            self._state = "disconnected"
+            if self._closing:
+                return
+        self._last_attempt = None
+        self._failed_at = None
+        self.connect()
+
+    @property
+    def _title(self) -> str:
+        return self.serial or self.address or self.name
+
     # --- подключение ---
     def connect_async(self) -> None:
         if self._closing or self._state != "disconnected" or self._connect_thread_alive():
@@ -108,7 +185,7 @@ class SdkSensor:
         self._state = "connecting"
         self._last_attempt = self._clock()
         self._connect_thread = threading.Thread(
-            target=self.connect, name=f"connect-{self.serial or self.address}", daemon=True
+            target=self.connect, name=f"connect-{self._title}", daemon=True
         )
         self._connect_thread.start()
 
@@ -122,12 +199,14 @@ class SdkSensor:
         self._last_attempt = self._clock()
         self._attempts += 1
         attempt = self._attempts
-        label = f"{self.kind} {self.serial or self.address}"
+        label = f"{self.kind} {self._title}"
         raw: RawSensor | None = None
         self._battery_from_callback = False
         self._electrode_ok = None  # контакт новой связи ещё неизвестен
         try:
-            raw = self._backend.open_sensor(self.serial, self.kind, self._handlers(), self.address)
+            raw = self._backend.open_sensor(
+                self.serial, self.kind, self._handlers(), self.address, self.name
+            )
             with self._life:
                 if self._closing:
                     raw.close()
@@ -168,7 +247,12 @@ class SdkSensor:
         )
 
     # --- колбэки SDK ---
-    def _on_samples(self, rows: Sequence[Sequence[float]]) -> None:
+    def _on_samples(
+        self,
+        rows: Sequence[Sequence[float]],
+        packets: Sequence[tuple[int, int]] | None = None,
+        stamps: Sequence[float] | NDArray[np.float64] | None = None,
+    ) -> None:
         try:
             if not self._accepting:
                 return
@@ -177,7 +261,9 @@ class SdkSensor:
                 return
             now = self._clock()
             with self._buffer_lock:
-                self._buf.append((now, arr))
+                marks = None if packets is None else tuple(packets)
+                times = None if stamps is None else np.asarray(stamps, dtype=float)
+                self._buf.append(Batch(now, arr, marks, times))
                 self._last_data = now
         except Exception:
             self.callback_errors += 1
@@ -225,8 +311,8 @@ class SdkSensor:
             if self._retry_due(now):
                 self.connect_async()
             return False
-        if self._state != "connected":
-            return False
+        if self._state != "connected" or self._connect_thread_alive():
+            return False  # прошлая команда датчику ещё идёт: рабочий поток канала её не ждёт
         baseline = self._last_data if self._last_data is not None else self._signal_started
         if baseline is None:
             return False
@@ -251,17 +337,32 @@ class SdkSensor:
         return self._retry_s * BACKOFF_FACTORS[max(0, streak - 1)]
 
     def _restart_signal(self) -> bool:
+        """Повторный StartSignal. SDK может ждать пропавший датчик секунды, поэтому команда идёт
+        в своём потоке; True - уже прошла."""
+        sent = threading.Event()
+        if not self._background("start", partial(self._start_worker, sent)):
+            return False
+        thread = self._connect_thread
+        if thread is not None:
+            thread.join(START_WAIT_S)
+        return sent.is_set()
+
+    def _start_worker(self, sent: threading.Event) -> None:
         with self._life:
             raw = self._raw
             if raw is None or self._closing:
-                return False
+                return
             try:
                 raw.start_signal()
             except Exception as exc:
                 self.error = f"StartSignal: {exc}"
-                return False
+                if not self._start_failed:  # повторы каждые несколько секунд: в журнал один раз
+                    self._start_failed = True
+                    log.warning("датчик %s: повторный StartSignal не прошёл: %s", self.kind, exc)
+                return
+            self._start_failed = False
             self.restarts += 1
-            return True
+            sent.set()
 
     # --- освобождение ---
     def begin_close(self) -> None:

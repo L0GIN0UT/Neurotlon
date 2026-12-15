@@ -21,6 +21,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
+from neurotlon_contracts.electrodes import Electrode, parse_items
+
 log = logging.getLogger(__name__)
 
 LinkState = Literal["connecting", "live", "lost"]
@@ -35,15 +37,15 @@ MAX_LINE_BYTES = 64 * 1024
 CLOSE_TIMEOUT_S = 3.0
 FEATURE_CALIBRATION_STATE = "calibration_state"
 # Шаги, после которых у сигнала готова шкала (`rest` без `contract` её не даёт).
-FINAL_STEPS = frozenset({"cycle", "contract", "baseline"})
-STEP_FOCUS = "focus"  # вторая фаза ЭЭГ: дополняет `baseline` и не стирает его
+FINAL_STEPS = frozenset({"cycle", "contract"})
+STEP_BLOCKS = "blocks"  # калибровка ЭЭГ блоками
+FEATURE_EEG_BLOCKS = "eeg_blocks"
 
 
 @dataclass(frozen=True)
 class Hello:
     signals: tuple[tuple[str, str], ...]
     features: tuple[str, ...] = ()
-    eeg_method: str | None = None
     calibrated: tuple[str, ...] = ()
     focused: tuple[str, ...] = ()
 
@@ -60,6 +62,8 @@ class StepProgress:
     phase: str | None = None
     phase_left_s: float | None = None
     ran: bool = False  # в этой попытке мост присылал `running`: шаг действительно шёл
+    prep_left_s: float | None = None  # `blocks`: отсчёт перед блоком
+    fallback: bool = False  # `blocks` не прошёл, но мост построил запасную шкалу
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,15 @@ class Reading:
     v: float
     ok: bool
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class SignalQuality:
+    """Замечание моста к потоку ЭМГ: `poor`, `bad` или `flat` и доля дошедших пакетов."""
+
+    quality: str
+    delivery: float | None = None
+    gave_up: bool = False  # мост не восстановил связь сам: выключить и включить датчик
 
 
 @dataclass(frozen=True)
@@ -105,7 +118,9 @@ class LinkView:
     calibrated: frozenset[str] = frozenset()
     progress: Mapping[str, StepProgress] = field(default_factory=dict)
     generation: int = 0  # растёт с каждым новым `hello` (мост перезапускался или переподключились)
-    focused: frozenset[str] = frozenset()  # сигналы со шкалой по двум фазам (`focus` пройден)
+    focused: frozenset[str] = frozenset()  # сигналы ЭЭГ со шкалой с пройденной задачей
+    quality: Mapping[str, SignalQuality] = field(default_factory=dict)  # только с замечаниями
+    electrodes: tuple[Electrode, ...] = ()  # посадка электродов ЭЭГ; пусто: мост не сообщал
 
     @property
     def emulated(self) -> bool:
@@ -125,8 +140,8 @@ class SignalBatch:
 class BridgeLink(Protocol):
     def view(self) -> LinkView: ...
 
-    def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
-        """Запустить шаг; сигнал сразу перестаёт считаться откалиброванным."""
+    def calibrate(self, signal: str, step: str) -> bool:
+        """Запустить шаг; сигнал сразу не считается откалиброванным."""
         ...
 
     def reset(self) -> bool:
@@ -164,11 +179,19 @@ def parse_hello(data: dict[str, Any]) -> Hello:
         if isinstance(item, dict) and isinstance(item.get("name"), str):
             signals.append((item["name"], str(item.get("state", ""))))
     features = tuple(f for f in data.get("features") or [] if isinstance(f, str))
-    method = data.get("eeg_method")
     calibrated = tuple(s for s in data.get("calibrated") or [] if isinstance(s, str))
     focused = tuple(s for s in data.get("focused") or [] if isinstance(s, str))
-    name = method if isinstance(method, str) else None
-    return Hello(tuple(signals), features, name, calibrated, focused)
+    return Hello(tuple(signals), features, calibrated, focused)
+
+
+def parse_quality(data: dict[str, Any]) -> SignalQuality | None:
+    """Замечание из сообщения `sensor`; нет поля, `ok` или не строка - замечаний нет."""
+    quality = data.get("quality")
+    if not isinstance(quality, str) or quality == "ok":
+        return None
+    delivery = _number(data.get("delivery"))
+    share = None if delivery is None else min(1.0, max(0.0, delivery))
+    return SignalQuality(quality, share, data.get("gave_up") is True)
 
 
 def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
@@ -189,6 +212,8 @@ def parse_progress(data: dict[str, Any]) -> tuple[str, StepProgress] | None:
         None if segment is None else int(segment),
         phase if isinstance(phase, str) else None,
         _number(data.get("phase_left_s")),
+        prep_left_s=_number(data.get("prep_left_s")),
+        fallback=data.get("fallback") is True,
     )
 
 
@@ -232,9 +257,11 @@ class SocketBridgeLink:
         self._hello: Hello | None = None
         self._states: dict[str, str] = {}
         self._batteries: dict[str, int | None] = {}
+        self._quality: dict[str, SignalQuality] = {}
         self._calibrated: set[str] = set()
         self._focused: set[str] = set()
         self._progress: dict[str, StepProgress] = {}
+        self._electrodes: tuple[Electrode, ...] = ()
         self._generation = 0
         self._seq = 0
         self._burst_n = 0
@@ -258,6 +285,8 @@ class SocketBridgeLink:
                 dict(self._progress),
                 self._generation,
                 frozenset(self._focused),
+                dict(self._quality),
+                self._electrodes,
             )
 
     def recent(
@@ -272,10 +301,9 @@ class SocketBridgeLink:
 
     # --- команды ---
 
-    def calibrate(self, signal: str, step: str, duration_s: float | None = None) -> bool:
+    def calibrate(self, signal: str, step: str) -> bool:
         with self._lock:
-            if step != STEP_FOCUS:  # новый шаг стирает прежнюю шкалу; `focus` оставляет `baseline`
-                self._calibrated.discard(signal)
+            self._calibrated.discard(signal)  # новый шаг стирает прежнюю шкалу
             self._focused.discard(signal)
             self._progress.pop(signal, None)
             # сила прежней шкалы больше ничего не значит
@@ -283,8 +311,6 @@ class SocketBridgeLink:
             self._strikes.clear()
             self._strikes.extend(kept)
         message: dict[str, Any] = {"type": "calibrate", "signal": signal, "step": step}
-        if duration_s is not None:
-            message["duration_s"] = duration_s
         return self._send(message)
 
     def reset(self) -> bool:
@@ -338,6 +364,7 @@ class SocketBridgeLink:
             finally:
                 with self._lock:
                     self._sock = None
+                    self._electrodes = ()
                     if self._hello is not None:
                         self._link = "lost"
                 with contextlib.suppress(OSError):
@@ -381,9 +408,11 @@ class SocketBridgeLink:
                 self._generation += 1
                 self._states = dict(hello.signals)
                 self._batteries = {}
+                self._quality = {}
                 self._calibrated = set(hello.calibrated)
                 self._focused = set(hello.focused)
                 self._progress = {}
+                self._electrodes = ()
                 self._bursts.clear()
                 self._strikes.clear()
             case "sample":
@@ -397,6 +426,11 @@ class SocketBridgeLink:
                     self._states[signal] = str(data.get("state", ""))
                     battery = _number(data.get("battery"))
                     self._batteries[signal] = None if battery is None else int(battery)
+                    quality = parse_quality(data)
+                    if quality is None:
+                        self._quality.pop(signal, None)
+                    else:
+                        self._quality[signal] = quality
             case "calibration":
                 parsed = parse_progress(data)
                 if parsed is not None:
@@ -414,20 +448,24 @@ class SocketBridgeLink:
                     self._strike_n += 1
                     force = min(1.0, max(0.0, force))
                     self._strikes.append(StrikeRecord(self._strike_n, signal, int(t_ms), force))
+            case "electrodes":
+                found = parse_items(data.get("items"))
+                if data.get("signal") == "eeg" and found is not None:
+                    self._electrodes = found
             case _:
                 pass
 
     def _apply_progress(self, signal: str, progress: StepProgress) -> None:
         self._progress[signal] = follow_progress(self._progress.get(signal), progress)
-        if progress.step == STEP_FOCUS:  # неудача `focus` не стирает результат `baseline`
-            if progress.status == "done":
-                self._focused.add(signal)
-                self._calibrated.add(signal)
-            else:
-                self._focused.discard(signal)
-            return
+        done = progress.status == "done"
         self._focused.discard(signal)
-        if progress.status == "done" and progress.step in FINAL_STEPS:
+        if progress.step == STEP_BLOCKS:
+            if done:
+                self._focused.add(signal)
+            ready = done or (progress.status == "failed" and progress.fallback)
+        else:
+            ready = done and progress.step in FINAL_STEPS
+        if ready:
             self._calibrated.add(signal)
         else:
             self._calibrated.discard(signal)

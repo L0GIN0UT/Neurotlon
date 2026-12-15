@@ -7,14 +7,17 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from typing import IO, Any
+from pathlib import Path
+from typing import IO, Any, cast
 
 import pytest
 
+from neurotlon_contracts.electrodes import Electrode
 from neurotlon_launcher import web_bridge
 from neurotlon_launcher.bridge_link import BridgeLink, BurstRecord, Reading, SampleRecord
 from neurotlon_launcher.calibration import COUNTDOWN_S
 from neurotlon_launcher.machine import Calibrating, StationMachine
+from neurotlon_launcher.neuroplay import NeuroPlayControl
 from neurotlon_launcher.signal_stream import FRAME_SAMPLES, SignalCursor, next_frame
 from neurotlon_launcher.snapshot import snapshot
 from neurotlon_launcher.status import StationStatus
@@ -138,15 +141,11 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         ("emg", "connecting"),
         ("eeg", "connecting"),
     ]
-    assert [s["id"] for s in view["steps"]] == ["emg", "eeg", "eeg_focus"]
-    assert [s["title"] for s in view["steps"]] == [
-        "Калибровка ЭМГ",
-        "Калибровка ЭЭГ: покой",
-        "Калибровка ЭЭГ: задача",
-    ]
-    assert view["eeg_task"] == "count"
+    assert [s["id"] for s in view["steps"]] == ["emg", "eeg"]
+    assert [s["title"] for s in view["steps"]] == ["Калибровка ЭМГ", "Калибровка ЭЭГ"]
+    assert "eeg_task" not in view
     assert (view["current"], view["ready"]) == ("emg", False)
-    rig.link.go_live({**DARTS_STATES, "eeg": "connecting"}, eeg_method="alpha")
+    rig.link.go_live({**DARTS_STATES, "eeg": "connecting"})
     rig.link.batteries["emg"] = 64
     rig.machine.tick()
     view = snapshot(rig.machine, StationStatus())["state"]
@@ -179,6 +178,7 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         "title": "Калибровка ЭМГ",
         "stage": "running",
         "countdown_s": None,
+        "prep_left_s": None,
         "step": "cycle",
         "signals": ["emg"],
         "status": "running",
@@ -189,6 +189,7 @@ def test_snapshot_of_the_calibrating_screen() -> None:
         "phase_left_s": 3.5,
         "reason_text": None,
         "parts": [{"signal": "emg", "status": "running", "progress": 0.312, "reason_text": None}],
+        # круги калибровки только у шага ЭЭГ
     }
     assert view["steps"][1]["status"] == "pending"
     assert view["players"][0]["code"] == "NT07"
@@ -289,7 +290,7 @@ def test_frame_never_exceeds_the_per_frame_limit() -> None:
 def test_calibration_commands_drive_the_machine(rig: tuple[Rig, BridgeServer]) -> None:
     r, server = rig
     r.to_calibrating()
-    r.link.go_live(DARTS_STATES)
+    r.link.go_live(DARTS_STATES, features=("calibration_state", "eeg_blocks", "eyes_closed"))
     r.machine.tick()
     assert command(server, "calibration_restart") == 204
     assert r.link.calls[-1] == ("reset",)
@@ -297,15 +298,14 @@ def test_calibration_commands_drive_the_machine(rig: tuple[Rig, BridgeServer]) -
     r.machine.tick()
     assert list(r.link.calls[-1]) == ["calibrate", "emg", "cycle"]
     assert command(server, "calibration_retry", "eeg") == 204
-    r.link.finish("emg", "cycle")  # ЭЭГ идёт после ЭМГ и со своим отсчётом
+    r.link.finish("emg", "cycle")  # ЭЭГ идёт после ЭМГ и по кнопке «Начать»
     r.machine.tick()
-    r.time.mono += COUNTDOWN_S
-    r.machine.tick()
-    assert list(r.link.calls[-1]) == ["calibrate", "eeg", "baseline"]
+    assert command(server, "calibration_begin") == 204
+    assert list(r.link.calls[-1]) == ["calibrate", "eeg", "blocks"]
     assert command(server, "calibration_continue") == 204
     assert isinstance(r.machine.state, Calibrating)  # ещё не готово
     r.link.finish("emg", "cycle")
-    r.link.finish("eeg", "baseline")
+    r.link.finish("eeg", "blocks")
     assert command(server, "calibration_continue") == 204
     assert r.link.closed
     assert r.runner.requests
@@ -324,3 +324,18 @@ def test_calibration_commands_reject_bad_arguments(
     if value is not None:
         body["value"] = value
     assert call(server, "/api/command", method="POST", body=body)[0] == 400
+
+
+def test_calibrating_screen_shows_the_grades_of_neuroplaypro(tmp_path: Path) -> None:
+    control = NeuroPlayControl(tmp_path / "NeuroPlayPro.exe", cast(Any, None), cast(Any, None))
+    control.contact.expect_stream("NeuroPlay-6C (0212)")
+    control.contact.update(
+        {"result": True, "currentChannelsNames": ["O1", "O2"], "quality": [95, 10]}
+    )
+    rig = Rig()
+    rig.to_calibrating()
+    rig.link.link = "live"
+    rig.link.electrodes = (Electrode("O1", "bad", "mains"), Electrode("O2", "good"))
+    station = Station(rig.machine, lambda: StationStatus(0, 0, True), neuroplay=control)
+    shown = json.loads(station.body)["state"]["electrodes"]
+    assert [i["quality"] for i in shown] == ["good", "bad"]

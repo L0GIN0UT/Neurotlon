@@ -9,15 +9,16 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from neurotlon_contracts.electrodes import Electrode
+
 from . import protocol
 from .source import (
-    FOCUS_UNSUPPORTED_REASON,
     CalibrationProgress,
     CalibrationRefused,
     CalibrationStep,
     Clock,
-    EegMethod,
     Feature,
+    LinkQuality,
     SensorState,
     SignalSource,
     steps_for,
@@ -28,19 +29,21 @@ log = logging.getLogger(__name__)
 FEATURES: tuple[Feature, ...] = (
     "burst",
     "emg_cycle",
-    "baseline_duration",
     "calibration_state",
     "strike",
-    "eeg_focus",
+    "eeg_blocks",
+    "eyes_closed",
 )
+EEG_FEATURES: frozenset[Feature] = frozenset({"eeg_blocks", "eyes_closed"})
+LINK_INTERVAL_S = 1.0  # как часто повторять `sensor`, когда меняется только доля дошедших пакетов
 MAX_OPEN_STRIKES = 16  # сколько сокращений ждут своей силы; отменённые вытесняются
 
 
-def features_for(signals: tuple[str, ...], eeg_method: EegMethod | None) -> tuple[Feature, ...]:
-    """`eeg_focus` объявляется, только если этот шаг есть чем выполнить."""
-    if "eeg" in signals and eeg_method != "emotions":
+def features_for(signals: tuple[str, ...]) -> tuple[Feature, ...]:
+    """Калибровка по глазам и `eyes_closed` объявляются, только если есть ЭЭГ."""
+    if "eeg" in signals:
         return FEATURES
-    return tuple(f for f in FEATURES if f != "eeg_focus")
+    return tuple(f for f in FEATURES if f not in EEG_FEATURES)
 
 
 @dataclass
@@ -50,13 +53,17 @@ class _Tracking:
     states: dict[str, SensorState]
     calibrations: dict[str, CalibrationProgress | None]
     batteries: dict[str, int | None] = field(default_factory=dict)
+    links: dict[str, tuple[LinkQuality, float | None]] = field(default_factory=dict)
+    gave_up: set[str] = field(default_factory=set)  # о чьём отказе восстановления сказано
+    link_sent_at: dict[str, float] = field(default_factory=dict)
     calibration_sent_at: dict[str, float] = field(default_factory=dict)
     burst_seq: dict[str, int] = field(default_factory=dict)
     strike_seq: dict[str, dict[int, int]] = field(default_factory=dict)  # BurstEvent.key -> seq
+    electrodes: tuple[Electrode, ...] | None = None
 
 
 def _default_step(signal: str) -> CalibrationStep:
-    return "baseline" if signal == "eeg" else "rest"
+    return "blocks" if signal == "eeg" else "rest"
 
 
 class BridgeServer:
@@ -69,10 +76,8 @@ class BridgeServer:
         clock: Clock = time.monotonic,
         calibration_interval_s: float = 0.1,
         write_timeout_s: float = 1.0,
-        eeg_method: EegMethod | None = None,
     ) -> None:
         self._source = source
-        self._eeg_method = eeg_method
         self._host = host
         self._port = port
         self._rate_hz = rate_hz
@@ -82,6 +87,10 @@ class BridgeServer:
         self._t0 = clock()
         self._server: asyncio.Server | None = None
         self._current: asyncio.StreamWriter | None = None
+
+    @property
+    def has_client(self) -> bool:
+        return self._current is not None
 
     @property
     def port(self) -> int:
@@ -133,14 +142,13 @@ class BridgeServer:
             for name in names:  # события до подключения этой игры ей не нужны
                 await asyncio.to_thread(self._source.drain_strikes, name)
                 await asyncio.to_thread(self._source.drain_bursts, name)
-            features = features_for(names, self._eeg_method)
+            features = features_for(names)
             focused = None
-            if "eeg_focus" in features:
+            if "eeg_blocks" in features:
                 focused = await asyncio.to_thread(self._focused_signals, names)
             hello = protocol.Hello(
                 tuple((n, self._source.state(n)) for n in names),
                 features=features,
-                eeg_method=self._eeg_method if "eeg" in names else None,
                 calibrated=await asyncio.to_thread(self._calibrated_signals, names),
                 focused=focused,
             )
@@ -175,7 +183,7 @@ class BridgeServer:
         return tuple(n for n in names if self._source.is_calibrated(n))
 
     def _focused_signals(self, names: tuple[str, ...]) -> tuple[str, ...]:
-        """Сигналы с двухфазной шкалой; блокирует, как `_calibrated_signals`."""
+        """Сигналы со шкалой, прошедшей приём; блокирует, как `_calibrated_signals`."""
         return tuple(n for n in names if self._source.is_focused(n))
 
     async def _receive_loop(
@@ -202,18 +210,9 @@ class BridgeServer:
                         failed = protocol.Calibration(msg.signal, msg.step, "failed", None, problem)
                         await self._write(writer, protocol.encode(failed))
                         continue
-                    segments = msg.segments if msg.step == "cycle" else None
-                    timed = msg.step in ("baseline", "focus")
-                    duration_s = msg.duration_s if timed else None
                     try:
                         # вызов может блокировать (замки обработчиков): не в цикле событий
-                        await asyncio.to_thread(
-                            self._source.start_calibration,
-                            msg.signal,
-                            msg.step,
-                            segments,
-                            duration_s,
-                        )
+                        await asyncio.to_thread(self._start_calibration, msg)
                     except CalibrationRefused as exc:
                         log.warning("calibrate отклонён: %s", exc)
                         refused = protocol.Calibration(
@@ -238,12 +237,15 @@ class BridgeServer:
                 case _:
                     pass
 
+    def _start_calibration(self, msg: protocol.Calibrate) -> None:
+        """Передать источнику только поля, относящиеся к шагу."""
+        segments = msg.segments if msg.step == "cycle" else None
+        self._source.start_calibration(msg.signal, msg.step, segments)
+
     def _request_problem(self, msg: protocol.Calibrate) -> str | None:
         """Почему запрос нельзя выполнить; ответ `failed` идущую калибровку не трогает."""
         if msg.signal not in self._source.signals():
             return f"сигнала {msg.signal} нет в профиле"
-        if (msg.signal, msg.step) == ("eeg", "focus") and self._eeg_method == "emotions":
-            return FOCUS_UNSUPPORTED_REASON
         if msg.step not in steps_for(msg.signal):
             return f"шаг {msg.step} не подходит для {msg.signal}"
         return protocol.calibrate_problem(msg)
@@ -263,8 +265,9 @@ class BridgeServer:
             t_ms = max(0, int((now - self._t0) * 1000))
             out = [protocol.encode(protocol.Sample(t_ms, self._source.read(t_ms)))]
             out.extend(self._contraction_messages(tracking))
-            out.extend(self._sensor_messages(tracking))
+            out.extend(self._sensor_messages(tracking, now))
             out.extend(self._calibration_messages(tracking, now))
+            out.extend(self._electrode_messages(tracking))
             await self._write(writer, b"".join(out))
             next_t += period
             now = self._clock()
@@ -298,16 +301,44 @@ class BridgeServer:
     def _t_ms(self, t_s: float) -> int:
         return max(0, int((t_s - self._t0) * 1000))
 
-    def _sensor_messages(self, tracking: _Tracking) -> list[bytes]:
+    def _sensor_messages(self, tracking: _Tracking, now: float) -> list[bytes]:
         out: list[bytes] = []
         for name in self._source.signals():
             state = self._source.state(name)
             battery = self._source.battery(name)
-            if state != tracking.states.get(name) or battery != tracking.batteries.get(name):
-                tracking.states[name] = state
-                tracking.batteries[name] = battery
-                out.append(protocol.encode(protocol.Sensor(name, state, battery)))
+            status = self._source.link(name)
+            quality: LinkQuality = "ok" if status is None else status.quality
+            delivery = None
+            if status is not None and quality != "ok" and status.delivery is not None:
+                delivery = round(status.delivery, 2)
+            known, sent = tracking.links.get(name, ("ok", None))
+            due = now - tracking.link_sent_at.get(name, -1e9) >= LINK_INTERVAL_S
+            gave_up = status is not None and status.gave_up
+            verdict_news = gave_up != (name in tracking.gave_up)
+            link_news = quality != known or verdict_news or (delivery != sent and due)
+            changed = state != tracking.states.get(name) or battery != tracking.batteries.get(name)
+            if not (changed or link_news):
+                continue
+            tracking.states[name] = state
+            tracking.batteries[name] = battery
+            tracking.links[name] = (quality, delivery)
+            tracking.link_sent_at[name] = now
+            if gave_up:
+                tracking.gave_up.add(name)
+            else:
+                tracking.gave_up.discard(name)
+            mentioned = quality if quality != "ok" or known != "ok" else None
+            message = protocol.Sensor(name, state, battery, mentioned, delivery, gave_up)
+            out.append(protocol.encode(message))
         return out
+
+    def _electrode_messages(self, tracking: _Tracking) -> list[bytes]:
+        """Первое после `hello`, дальше только изменения."""
+        found = self._source.electrodes()
+        if found is None or found == tracking.electrodes:
+            return []
+        tracking.electrodes = found
+        return [protocol.encode(protocol.Electrodes(found))]
 
     def _calibration_messages(self, tracking: _Tracking, now: float) -> list[bytes]:
         out: list[bytes] = []
@@ -333,6 +364,8 @@ class BridgeServer:
                 cur.segment if running else None,
                 cur.phase if running else None,
                 cur.phase_left_s if running else None,
+                cur.prep_left_s if running else None,
+                True if cur.status == "failed" and cur.fallback else None,
             )
             out.append(protocol.encode(message))
         return out

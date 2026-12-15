@@ -6,11 +6,6 @@ import type { SetupFields, StateView } from './types.ts'
 
 type SetupState = Extract<StateView, { kind: 'setup' }>
 
-const EEG_TASKS = [
-  { value: 'count', label: t.SETUP.eegTaskCount },
-  { value: 'gaze', label: t.SETUP.eegTaskGaze },
-]
-
 type OptionProps = {
   state: SetupState
   fields: SetupFields
@@ -60,29 +55,68 @@ export function ReachOption({ state, fields, setFields }: OptionProps) {
         options={percents.map((p) => ({ value: String(p), label: `${p} %` }))}
         onChange={(value) => setFields((f) => ({ ...f, reach_force: Number(value) / 100 }))}
       />
-      <span className="setup-hint">{t.SETUP.reachForceHint}</span>
     </div>
   )
 }
 
-/** Настройки правил на стенде: задача ЭЭГ (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
+const HOLD_SECONDS = [0, 0.5, 1, 1.5, 2, 3, 4, 5]
+const EXPAND_SECONDS = [1, 2, 3, 4, 5, 7, 10]
+
+function SecondsOption({
+  id,
+  label,
+  value,
+  list,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number
+  list: readonly number[]
+  onChange: (value: number) => void
+}) {
+  // вписанное в файл вручную значение не из списка тоже показывается
+  const values = [...new Set([...list, value])].sort((a, b) => a - b)
+  return (
+    <div className="setup-field" data-testid={id}>
+      <span className="setup-label" id={`setup-${id}-label`}>
+        {label}
+      </span>
+      <Select
+        labelId={`setup-${id}-label`}
+        value={String(value)}
+        options={values.map((v) => ({ value: String(v), label: String(v).replace('.', ',') }))}
+        onChange={(next) => onChange(Number(next))}
+      />
+    </div>
+  )
+}
+
+/** Дартс: круг прицела после открытия глаз. */
+function CircleOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
+  return (
+    <>
+      <SecondsOption
+        id="circle-hold"
+        label={t.SETUP.circleHold}
+        value={fields.circle_hold_s ?? 1}
+        list={HOLD_SECONDS}
+        onChange={(circle_hold_s) => setFields((f) => ({ ...f, circle_hold_s }))}
+      />
+      <SecondsOption
+        id="circle-expand"
+        label={t.SETUP.circleExpand}
+        value={fields.circle_expand_s ?? 3}
+        list={EXPAND_SECONDS}
+        onChange={(circle_expand_s) => setFields((f) => ({ ...f, circle_expand_s }))}
+      />
+    </>
+  )
+}
+
+/** Настройки правил на стенде: круг прицела (дартс) и один датчик (футбол). Дисциплину сообщает сервер. */
 export function StationOptions({ state, fields, setFields }: OptionProps) {
-  if (state.discipline === 'darts') {
-    return (
-      <div className="setup-field" data-testid="eeg-task">
-        <span className="setup-label" id="setup-eeg-task-label">
-          {t.SETUP.eegTask}
-        </span>
-        <Select
-          labelId="setup-eeg-task-label"
-          value={fields.eeg_task}
-          options={EEG_TASKS}
-          onChange={(eeg_task) => setFields((f) => ({ ...f, eeg_task }))}
-        />
-        <span className="setup-hint">{t.SETUP.eegTaskHint[fields.eeg_task] ?? ''}</span>
-      </div>
-    )
-  }
+  if (state.discipline === 'darts') return <CircleOptions fields={fields} setFields={setFields} />
   if (state.discipline !== 'football') return null
   return (
     <div className="setup-field" data-testid="single-sensor">
@@ -97,8 +131,7 @@ export function StationOptions({ state, fields, setFields }: OptionProps) {
         />
         <span>{t.SETUP.singleSensor}</span>
       </label>
-      <span className="setup-hint">{t.SETUP.singleSensorHint}</span>
-      {state.roles_hint && (
+      {state.roles_hint && !fields.single_sensor && (
         <Notice tone="warn" testId="roles-hint">
           {state.roles_hint}
         </Notice>

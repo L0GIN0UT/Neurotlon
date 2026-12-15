@@ -18,6 +18,12 @@ STATE_TEXT = {
     "disconnected": "нет связи",
     "emulated": "эмуляция",
 }
+PHASE_TEXT = {
+    "tense": "напрячь",
+    "relax": "расслабить",
+    "open": "глаза открыты",
+    "closed": "глаза закрыты",
+}
 REASON_TEXT = {
     "artifact": "артефакт",
     "no_contact": "нет контакта",
@@ -33,7 +39,7 @@ def calibration_text(progress: CalibrationProgress | None) -> str:
     if progress.status == "running":
         text = f"калибровка {progress.step}: {progress.progress * 100:.0f}%"
         if progress.phase is not None and progress.phase_left_s is not None:
-            action = "напрячь" if progress.phase == "tense" else "расслабить"
+            action = PHASE_TEXT.get(progress.phase, progress.phase)
             text += f", {action} ещё {progress.phase_left_s:.1f} с"
         return text
     if progress.status == "done":
@@ -91,6 +97,8 @@ def run_window(source: SignalSource, profile: str, *, keyboard: bool = True) -> 
                 reading = readings[name]
                 color = (90, 190, 120) if reading.valid else (210, 80, 80)
                 label = f"{name}: {reading.value:.2f}"
+                if reading.eyes_closed:
+                    label += ", глаза закрыты"
                 if not reading.valid:
                     label += f" ({REASON_TEXT.get(reading.reason or '', reading.reason)})"
                 screen.blit(small.render(label, True, (220, 220, 220)), (16, y))

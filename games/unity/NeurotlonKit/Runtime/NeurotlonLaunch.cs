@@ -21,7 +21,7 @@ namespace Neurotlon
         public int port;
     }
 
-    // Настройки правил всех дисциплин. 0 (у reach_force NaN): поле не передано, действует значение по умолчанию.
+    // Настройки правил всех дисциплин. 0 (у дробных reach_force, circle_hold_s и circle_expand_s NaN): поле не передано, действует значение по умолчанию.
     [Serializable]
     public class LaunchRules
     {
@@ -32,6 +32,8 @@ namespace Neurotlon
         public int element_limit_s; // футбол
         public bool single_sensor; // футбол
         public float reach_force = float.NaN; // дартс и футбол; 0 тоже значение, поэтому «не передано» это NaN
+        public float circle_hold_s = float.NaN; // дартс; 0 тоже значение
+        public float circle_expand_s = float.NaN; // дартс
     }
 
     [Serializable]
@@ -63,7 +65,14 @@ namespace Neurotlon
 
         static readonly Regex CodePattern = new Regex("^NT(0[1-9]|[1-9][0-9])$");
         // JsonUtility превращает не число (null, true, строка, объект) в 0 или разбирает строку: смотрим на сам текст
-        static readonly Regex ReachForceNotNumber = new Regex(@"""reach_force""\s*:\s*[^-0-9\s]");
+        static readonly Regex ReachForceNotNumber = NotNumber("reach_force");
+        static readonly Regex CircleHoldNotNumber = NotNumber("circle_hold_s");
+        static readonly Regex CircleExpandNotNumber = NotNumber("circle_expand_s");
+
+        static Regex NotNumber(string field)
+        {
+            return new Regex("\"" + field + @"""\s*:\s*[^-0-9\s]");
+        }
 
         public LaunchFile Data { get; private set; }
 
@@ -142,9 +151,28 @@ namespace Neurotlon
         {
             get
             {
-                float value = Rules.reach_force;
-                if (float.IsNaN(value)) return NeurotlonProtocol.ReachForceDefault;
-                return Math.Max(NeurotlonProtocol.ReachForceMin, Math.Min(NeurotlonProtocol.ReachForceMax, value));
+                return Clamped(Rules.reach_force, NeurotlonProtocol.ReachForceMin, NeurotlonProtocol.ReachForceMax,
+                    NeurotlonProtocol.ReachForceDefault);
+            }
+        }
+
+        // Сколько окружность прицела держит размер после открытия глаз и за сколько затем расширяется (дартс).
+        // Не передано или не число: по умолчанию; вне границ: ближайшая граница.
+        public float CircleHoldSeconds
+        {
+            get
+            {
+                return Clamped(Rules.circle_hold_s, NeurotlonProtocol.CircleHoldMin, NeurotlonProtocol.CircleHoldMax,
+                    NeurotlonProtocol.CircleHoldDefault);
+            }
+        }
+
+        public float CircleExpandSeconds
+        {
+            get
+            {
+                return Clamped(Rules.circle_expand_s, NeurotlonProtocol.CircleExpandMin, NeurotlonProtocol.CircleExpandMax,
+                    NeurotlonProtocol.CircleExpandDefault);
             }
         }
 
@@ -153,6 +181,11 @@ namespace Neurotlon
         static int InRange(int value, int min, int max, int fallback)
         {
             return value >= min && value <= max ? value : fallback;
+        }
+
+        static float Clamped(float value, float min, float max, float fallback)
+        {
+            return float.IsNaN(value) ? fallback : Math.Max(min, Math.Min(max, value));
         }
 
         static int Odd(int value, int min, int max, int fallback)
@@ -232,6 +265,8 @@ namespace Neurotlon
             }
             if (data == null) throw new NeurotlonLaunchException("launch.json пустой");
             if (data.rules != null && ReachForceNotNumber.IsMatch(json)) data.rules.reach_force = float.NaN;
+            if (data.rules != null && CircleHoldNotNumber.IsMatch(json)) data.rules.circle_hold_s = float.NaN;
+            if (data.rules != null && CircleExpandNotNumber.IsMatch(json)) data.rules.circle_expand_s = float.NaN;
             Validate(data);
             return new NeurotlonLaunch { Data = data };
         }

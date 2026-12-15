@@ -269,7 +269,7 @@ def test_technical_problem_retry_reuses_session_and_people() -> None:
     rig.machine.tick()
     rig.machine.tick()
     assert isinstance(rig.state, TechnicalProblem)
-    assert rig.state.reason == "код выхода 1"
+    assert rig.state.reason == texts.GAME_CRASHED  # подробности только в журнале
     assert rig.queue.items == []
     first = rig.state.session_id
 
@@ -420,7 +420,7 @@ def test_recover_without_result_shows_technical_problem() -> None:
     rig.machine.recover(active, Crashed("нет результата"))
     assert isinstance(rig.state, TechnicalProblem)
     assert [p.code for p in rig.state.players] == ["NT03", "NT14"]
-    assert rig.state.reason == "нет результата"
+    assert rig.state.reason == texts.GAME_CRASHED
     rig.machine.retry()
     rig.machine.tick()
     assert rig.runner.requests[0].session_id == uuid.UUID(int=5)
@@ -524,6 +524,8 @@ def test_without_any_settings_no_limit_and_no_rules_are_passed(
     rules: dict[str, object] = {"reach_force": 0.6}  # только настройки стенда
     if discipline == "football":
         rules["single_sensor"] = False
+    if discipline == "darts":
+        rules.update(circle_hold_s=1.0, circle_expand_s=3.0)
     assert (request.duration_s, request.max_points, request.rules) == (duration, None, rules)
     assert isinstance(rig.state, Playing) and rig.state.offline
 
