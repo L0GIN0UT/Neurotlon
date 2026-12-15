@@ -140,22 +140,26 @@ def test_escape_asks_then_resumes(tmp_path: Path) -> None:
     before = game.timer.elapsed_s
     advance(game, 2)
     assert game.timer.elapsed_s == before  # на паузе
-    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    game.tick(0.1, [key(pygame.K_RETURN)])
     assert phase_of(game) is Phase.PLAYING
     assert not (tmp_path / "result.json").exists()
 
 
-def test_escape_then_enter_aborts(tmp_path: Path) -> None:
+def test_escape_twice_aborts(tmp_path: Path) -> None:
     game, _ = make_game(tmp_path)
     to_playing(game)
     game.tick(0.1, [key(pygame.K_ESCAPE)])
-    game.tick(0.1, [key(pygame.K_RETURN)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
     assert phase_of(game) is Phase.FINISHED
-    assert game.done
-    data = read_result(tmp_path)
+    data = read_result(tmp_path)  # результат пишется сразу, экран держится ещё 3 с
     assert data["status"] == "aborted"
     assert data["entries"] == []
     assert "оператор" in data["reason"]
+    advance(game, 2.8)
+    assert not game.done
+    advance(game, 0.3)
+    assert game.done
 
 
 def test_enter_without_confirmation_does_nothing(tmp_path: Path) -> None:
@@ -165,12 +169,24 @@ def test_enter_without_confirmation_does_nothing(tmp_path: Path) -> None:
     assert phase_of(game) is Phase.PLAYING
 
 
+@pytest.mark.parametrize("pressed", [pygame.K_ESCAPE, pygame.K_RETURN])
+def test_keys_right_after_opening_are_ignored(tmp_path: Path, pressed: int) -> None:
+    game, _ = make_game(tmp_path)
+    to_playing(game)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    for _ in range(3):
+        game.tick(0.1, [key(pressed)])
+        assert phase_of(game) is Phase.CONFIRM_ABORT
+    assert not (tmp_path / "result.json").exists()
+
+
 def test_escape_during_countdown_can_abort(tmp_path: Path) -> None:
     game, _ = make_game(tmp_path)
     advance(game, 1)
     assert phase_of(game) is Phase.COUNTDOWN
     game.tick(0.1, [key(pygame.K_ESCAPE)])
-    game.tick(0.1, [key(pygame.K_RETURN)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
     assert read_result(tmp_path)["status"] == "aborted"
 
 
@@ -212,6 +228,33 @@ def test_sensor_lost_for_30_seconds_aborts(tmp_path: Path) -> None:
     assert "30" in data["reason"]
 
 
+def lose_sensor_then_open_and_close_confirm(game: Probe, bridge: FakeBridge) -> None:
+    to_playing(game)
+    bridge.readings["emg"] = Reading(0.0, False, "stale")
+    advance(game, 5)
+    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_RETURN)])
+    assert phase_of(game) is Phase.SENSOR_LOST
+
+
+def test_confirm_over_sensor_loss_still_resumes_the_game(tmp_path: Path) -> None:
+    game, bridge = make_game(tmp_path)
+    lose_sensor_then_open_and_close_confirm(game, bridge)
+    bridge.readings["emg"] = Reading(0.5)
+    advance(game, 0.2)
+    assert phase_of(game) is Phase.PLAYING
+
+
+def test_confirm_over_sensor_loss_keeps_the_30_second_abort(tmp_path: Path) -> None:
+    game, bridge = make_game(tmp_path)
+    lose_sensor_then_open_and_close_confirm(game, bridge)
+    advance(game, 26)
+    data = read_result(tmp_path)
+    assert data["status"] == "aborted"
+    assert "30" in data["reason"]
+
+
 def test_sensor_lost_during_countdown_waits(tmp_path: Path) -> None:
     game, bridge = make_game(tmp_path)
     for _ in range(100):
@@ -244,7 +287,7 @@ def test_uncalibrated_real_sensors_abort_before_the_game(tmp_path: Path) -> None
     game, bridge = make_game(tmp_path)
     bridge.make_real(calibrated=False)
     game.tick(0.1)
-    assert game.done
+    assert phase_of(game) is Phase.FINISHED
     assert game.started_calls == 0
     data = read_result(tmp_path)
     assert data["status"] == "aborted"
@@ -294,7 +337,7 @@ def test_calibration_reset_for_two_seconds_aborts(tmp_path: Path) -> None:
     advance(game, 1.9)
     assert phase_of(game) is Phase.PLAYING
     advance(game, 0.5)
-    assert game.done
+    assert phase_of(game) is Phase.FINISHED
     data = read_result(tmp_path)
     assert data["status"] == "aborted"
     assert data["reason"] == CALIBRATION_RESET_REASON
@@ -352,7 +395,8 @@ def test_render_every_phase(tmp_path: Path) -> None:
     snap()
     game.tick(0.1, [key(pygame.K_ESCAPE)])
     snap()
-    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    advance(game, 0.6)
+    game.tick(0.1, [key(pygame.K_RETURN)])
     bridge.is_connected = False
     game.tick(0.1)
     snap()
@@ -389,6 +433,18 @@ def test_pong_preparation_is_not_cut_by_time(tmp_path: Path) -> None:
     game.tick(0.1, [key(pygame.K_ESCAPE)])
     advance(game, 3600, step=1.0)
     assert phase_of(game) is Phase.CONFIRM_ABORT
-    game.tick(0.1, [key(pygame.K_ESCAPE)])
+    game.tick(0.1, [key(pygame.K_RETURN)])
     to_playing(game)
     assert not (tmp_path / "result.json").exists()
+
+
+def test_eyes_closed_comes_only_from_a_valid_eeg_reading(tmp_path: Path) -> None:
+    launch = make_launch("darts", tmp_path / "result.json")
+    signals, bridge = make_signals(launch)
+    assert signals.eyes_closed() is False
+    bridge.set_value("eeg", 0.9, eyes_closed=True)
+    assert signals.eyes_closed() is True
+    bridge.readings["eeg"] = Reading(0.9, False, "artifact", eyes_closed=True)
+    assert signals.eyes_closed() is False
+    bridge.set_value("eeg", 0.9)  # мост без `eyes_closed`
+    assert signals.eyes_closed() is False

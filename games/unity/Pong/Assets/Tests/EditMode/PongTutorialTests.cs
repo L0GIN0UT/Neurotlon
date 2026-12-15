@@ -9,9 +9,9 @@ namespace Neurotlon.Games.Pong.Tests
         {
             string[] texts = PongTutorial.Texts(5, 1);
             Assert.AreEqual(PongTutorial.StepCount, texts.Length);
-            StringAssert.Contains("двигает вашу ракетку", texts[PongTutorial.PaddleStep]);
-            StringAssert.Contains("Отбейте мяч", texts[PongTutorial.HitStep]);
-            StringAssert.Contains("расслабление ведёт влево, напряжение вправо", texts[PongTutorial.PaddleStep]);
+            StringAssert.Contains("Напрягите мышцу — ракетка вправо", texts[PongTutorial.PaddleStep]);
+            StringAssert.Contains("Расслабьте — ракетка влево", texts[PongTutorial.PaddleStep]);
+            StringAssert.Contains("Отбить должен каждый", texts[PongTutorial.HitStep]);
             StringAssert.Contains("1 сет до 5 очков", texts[PongTutorial.ScoreStep]);
         }
 

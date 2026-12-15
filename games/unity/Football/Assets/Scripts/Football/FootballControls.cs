@@ -53,10 +53,14 @@ namespace Neurotlon.Games.Football
         }
     }
 
-    // Один датчик: уровень напряжения задаёт положение (0: левый край, 1: правый).
+    // Один датчик: уровень напряжения задаёт положение (0: левый край, 1: правый). Пока мышцу ни разу не напрягли, мяч
+    // стоит: расслабление без действия игрока влево не ведёт. Новая песочница или элемент: новое руление.
     public sealed class OneSensorSteering : ISteering
     {
+        public const float TenseLevel = 0.5f;       // с этого уровня мышца напряжена: мяч пошёл бы вправо
+
         readonly FootballTuning t;
+        bool tensed;
 
         public OneSensorSteering(FootballTuning tuning) { t = tuning; }
 
@@ -64,6 +68,8 @@ namespace Neurotlon.Games.Football
         {
             if (!muscles.First.HasValue) return x;
             float level = Math.Max(0f, Math.Min(1f, muscles.First.Value));
+            tensed |= level >= TenseLevel;
+            if (!tensed) return x;
             float target = (level * 2f - 1f) * t.LateralMax;
             return x + (target - x) * (1f - (float)Math.Exp(-dt / t.SteerResponseSeconds));
         }

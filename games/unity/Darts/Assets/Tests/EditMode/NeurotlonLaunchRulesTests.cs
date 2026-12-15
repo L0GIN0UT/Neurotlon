@@ -175,40 +175,39 @@ namespace Neurotlon.Games.Darts.Tests
         [TestCase(",\"rules\":null")]
         [TestCase(",\"rules\":{}")]
         [TestCase(",\"rules\":{\"reach_force\":0.8}")]
-        [TestCase(",\"rules\":{\"aim_speed\":null}")]
-        [TestCase(",\"rules\":{\"aim_speed\":\"abc\"}")]
-        [TestCase(",\"rules\":{\"aim_speed\":\"1.4\"}")]
-        [TestCase(",\"rules\":{\"aim_speed\":true}")]
-        [TestCase(",\"rules\":{\"aim_speed\":{}}")]
-        [TestCase(",\"rules\":{\"aim_speed\":[1.4]}")]
-        [TestCase(",\"rules\":{\"aim_speed\":NaN}")]
-        public void WithoutANumberTheAimSpeedIsTheDefault(string extra)
+        [TestCase(",\"rules\":{\"circle_hold_s\":null,\"circle_expand_s\":null}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":\"abc\",\"circle_expand_s\":\"5\"}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":true,\"circle_expand_s\":{}}")]
+        [TestCase(",\"rules\":{\"circle_hold_s\":[2],\"circle_expand_s\":NaN}")]
+        public void WithoutANumberTheCircleTimesAreTheDefaults(string extra)
         {
-            Assert.AreEqual(1f, Launch("darts", extra).AimSpeed);
+            var launch = Launch("darts", extra);
+            Assert.AreEqual(1f, launch.CircleHoldSeconds);
+            Assert.AreEqual(3f, launch.CircleExpandSeconds);
         }
 
-        [TestCase("1", 1f)]
-        [TestCase("1.0", 1f)]
-        [TestCase("1.23", 1.23f)]
-        [TestCase("1.5", 1.5f)]
-        [TestCase("0", 1f)]
-        [TestCase("-1", 1f)]
-        [TestCase("0.99", 1f)]
-        [TestCase("1.51", 1.5f)]
-        [TestCase("45", 1.5f)]
-        public void TheAimSpeedIsKeptWithinItsLimits(string value, float expected)
+        [TestCase("0", 0f, 1f)]
+        [TestCase("1", 1f, 1f)]
+        [TestCase("3", 3f, 3f)]
+        [TestCase("2.5", 2.5f, 2.5f)]
+        [TestCase("-1", 0f, 1f)]
+        [TestCase("7", 5f, 7f)]
+        [TestCase("45", 5f, 10f)]
+        public void TheCircleTimesAreKeptWithinTheirLimits(string value, float hold, float expand)
         {
-            Assert.AreEqual(expected, Launch("darts", ",\"rules\":{\"aim_speed\":" + value + "}").AimSpeed);
+            var launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":" + value + ",\"circle_expand_s\":" + value + "}");
+            Assert.AreEqual(hold, launch.CircleHoldSeconds);
+            Assert.AreEqual(expand, launch.CircleExpandSeconds);
         }
 
         [Test]
         public void ABadNumberDoesNotSpoilTheOtherOne()
         {
-            var launch = Launch("darts", ",\"rules\":{\"aim_speed\":\"x\",\"reach_force\":0.8}");
-            Assert.AreEqual(1f, launch.AimSpeed);
+            var launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":\"x\",\"reach_force\":0.8}");
+            Assert.AreEqual(1f, launch.CircleHoldSeconds);
             Assert.AreEqual(0.8f, launch.ReachForce);
-            launch = Launch("darts", ",\"rules\":{\"aim_speed\":1.4,\"reach_force\":null}");
-            Assert.AreEqual(1.4f, launch.AimSpeed);
+            launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":0,\"reach_force\":null}");
+            Assert.AreEqual(0f, launch.CircleHoldSeconds);
             Assert.AreEqual(0.6f, launch.ReachForce);
         }
 

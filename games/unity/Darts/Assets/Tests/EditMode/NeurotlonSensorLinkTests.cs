@@ -37,7 +37,7 @@ namespace Neurotlon.Games.Darts.Tests
             var bridge = NewBridge();
             Assert.IsNull(bridge.SensorWarning(Darts));
             bridge.ApplyLine(Sensor("emg", Quality(quality) + ",\"delivery\":0.5"));
-            Assert.AreEqual("Плохой сигнал датчика мышцы: позовите волонтёра", bridge.SensorWarning(Darts));
+            Assert.AreEqual("Плохой сигнал датчика\nПозовите волонтёра", bridge.SensorWarning(Darts));
         }
 
         [TestCase("")]
@@ -78,7 +78,7 @@ namespace Neurotlon.Games.Darts.Tests
         {
             var bridge = NewBridge();
             bridge.ApplyLine(Sensor("emg", Quality("recovering") + ",\"gave_up\":true", "disconnected"));
-            Assert.AreEqual("Связь с датчиком не восстановилась: позовите волонтёра", bridge.SensorWarning(Darts));
+            Assert.AreEqual("Датчик не отвечает\nПозовите волонтёра", bridge.SensorWarning(Darts));
             bridge.ApplyLine(Sensor("emg", Quality("bad") + ",\"gave_up\":true"));
             Assert.AreEqual(NeurotlonTexts.MuscleLinkGaveUp, bridge.SensorWarning(Darts));
             bridge.ApplyLine(Sensor("emg", Quality("bad")));            // данные пошли: gave_up снят

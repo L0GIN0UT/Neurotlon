@@ -15,12 +15,11 @@ namespace Neurotlon.Games.Football
         const float ResultSeconds = 1.8f;
         const float RetryShowSeconds = 1.5f;
         const float CameraHeight = 1.6f;
-        const float CameraBack = 2.3f;
-        const float CameraBackAimed = 1.7f;               // у ворот камера стоит ближе к мячу: ворота крупнее
+        const float CameraBack = 2.6f;                    // отметка целиком выше нижней плашки
+        const float CameraBackAimed = 2.5f;               // у ворот камера ближе к мячу: ворота крупнее, мяч выше нижней плашки
         const float CameraSmoothSeconds = 0.55f;
         const float RetryNoticeHeight = 0.22f;            // над подсказкой обучения, не на ней
         const float TrialPopupShift = 0.12f;              // в пробе надписи ниже плашки кита
-        const string PracticeLabel = "Тренировка";
 
         [Header("Объекты сцены")]
         [SerializeField] Transform ball;
@@ -56,6 +55,8 @@ namespace Neurotlon.Games.Football
         GatesElement lastGates;                           // чей манекен на поле (ходит и после конца элемента)
         float keeperIdle;                                 // сколько он ходит после конца своего элемента
         Vector3 coast;                                    // скорость мяча после змейки
+        FootballAimView aim;                              // стрелки предполагаемого пути мяча перед ударом
+        readonly List<AimArrow> aimArrows = new List<AimArrow>();
         bool worldReady;                                  // сцена и физика мяча подготовлены (один раз: для обучения и для игры)
         bool tutorialActive;                              // идёт обучение: песочница на отдельных правилах, очки в результат не идут
         bool tutorialPlay;                                // идёт попытка шага: правила песочницы работают (пока читают подсказку, стоят)
@@ -94,6 +95,7 @@ namespace Neurotlon.Games.Football
             public Vector3 pos, vel;
             public bool entered;                       // мяч влетел в ворота через проём
             public bool resting;
+            public bool weak;                          // не докатился: лежит до следующего удара
             public int netMask;                         // с какими поверхностями сетки мяч сейчас в контакте (биты: задняя стенка, боковина, крыша)
             public float lastBumpTime = -1f;           // когда мяч в последний раз ударился о другой мяч (чтобы звук не стрекотал)
             public int contactId;
@@ -167,6 +169,15 @@ namespace Neurotlon.Games.Football
                     if (cones[i] != null) coneBodies[i] = cones[i].GetComponent<FootballCone>();
             }
             CreateBallProxy();
+            aim = FootballAimView.Build(transform);
+        }
+
+        // После всех Update: на паузе и в отсчёте картинка не обновляется, а стрелки всё равно должны пропасть.
+        void LateUpdate()
+        {
+            if (aim == null || rules == null) return;
+            FootballAim.Plan(rules.Tuning, rules.Current, ControlAllowed, keeperOffset, aimArrows);
+            aim.Show(aimArrows);
         }
 
         // Запустить правила (песочницы обучения, пробы или игры) с чистого листа: очки, надписи и физика прошлого прогона не переходят.
@@ -191,6 +202,14 @@ namespace Neurotlon.Games.Football
             var texts = new string[steps.Length];
             for (int i = 0; i < texts.Length; i++) texts[i] = FootballTutorial.TextFor(steps[i], mode);
             return texts;
+        }
+
+        // Переходы футбола: заставка и итог элемента, «Попробуйте ещё раз».
+        protected override bool InGameTransition { get { return IsTransition(phase == Phase.Playing, retryTimer); } }
+
+        public static bool IsTransition(bool elementRunning, float retryLeft)
+        {
+            return !elementRunning || retryLeft > 0f;
         }
 
         // Шаг начался (первый раз или повтор после неудачи за таймаут): песочница заводится заново и ждёт. Пока подсказку читают,
@@ -261,7 +280,7 @@ namespace Neurotlon.Games.Football
         // Подсказка обучения стоит слева (там свободно), чтобы не закрывать ворота и мяч.
         protected override Rect TutorialHintArea
         {
-            get { return new Rect(Screen.width * 0.02f, Screen.height * 0.34f, Screen.width * 0.28f, 0f); }
+            get { return new Rect(Screen.width * 0.01f, Screen.height * 0.34f, Screen.width * 0.37f, 0f); }
         }
 
         // вверху: внизу мяч и конус
@@ -284,9 +303,9 @@ namespace Neurotlon.Games.Football
             midStyle.alignment = TextAnchor.MiddleCenter;
             Color keep = midStyle.normal.textColor;
             midStyle.normal.textColor = tutorial.WentLeft ? Good : Cream;
-            OutlinedLabel(new Rect(w * 0.30f, y, w * 0.18f, 48f * s), tutorial.WentLeft ? "ВЛЕВО: есть" : "ВЛЕВО", midStyle);
+            OutlinedLabel(new Rect(w * 0.30f, y, w * 0.18f, 48f * s), tutorial.WentLeft ? "ВЛЕВО: ГОТОВО" : "ВЛЕВО", midStyle);
             midStyle.normal.textColor = tutorial.WentRight ? Good : Cream;
-            OutlinedLabel(new Rect(w * 0.52f, y, w * 0.18f, 48f * s), tutorial.WentRight ? "ВПРАВО: есть" : "ВПРАВО", midStyle);
+            OutlinedLabel(new Rect(w * 0.52f, y, w * 0.18f, 48f * s), tutorial.WentRight ? "ВПРАВО: ГОТОВО" : "ВПРАВО", midStyle);
             midStyle.normal.textColor = keep;
         }
 
@@ -315,8 +334,7 @@ namespace Neurotlon.Games.Football
             ClearSpent();
         }
 
-        protected override float TrialBannerHeight { get { return 0.19f; } }
-        protected override bool ShowsPracticeLabel { get { return true; } }
+        protected override float TrialBannerHeight { get { return 0.22f; } }
 
         // ---------- ход игры ----------
 
@@ -329,7 +347,7 @@ namespace Neurotlon.Games.Football
         void StepGame(float dt)
         {
             muscles = new Muscles(Bridge.Value(muscleSignals[0]), muscleSignals.Length > 1 ? Bridge.Value(muscleSignals[1]) : null);
-            bool running = phase == Phase.Playing && (!tutorialActive || tutorialPlay);          // пока читают подсказку, правила песочницы стоят
+            bool running = ControlAllowed;          // карточка шага, «Готово», переходы: правила стоят, рывки выбрасываются
             float? strike = strikes.Poll(dt, running && rules.Current.ReadyForStrike);
             phaseTimer -= dt;
             popupTimer -= dt;
@@ -415,7 +433,7 @@ namespace Neurotlon.Games.Football
         protected override string FinishedMessage()
         {
             if (rules == null) return base.FinishedMessage();
-            return "Змейка: " + rules.SnakePoints + "    Ворота: " + rules.GatePoints + "\nРезультат: " + rules.Score;
+            return "Конусы: " + rules.SnakePoints + "\nГолы: " + rules.GatePoints + "\nВсего очков: " + rules.Score;
         }
 
         // ---------- события правил ----------
@@ -428,10 +446,11 @@ namespace Neurotlon.Games.Football
             switch (e.Kind)
             {
                 case FootballEventKind.Kick:
+                    RemoveWeakBalls();                  // недокатившиеся не копятся на пути следующего мяча
                     if (gates != null) lastForce = gates.LastShot.Force;
                     break;
                 case FootballEventKind.Goal:
-                    ShowPopup("Гол! +1", true);
+                    ShowPopup("Гол!", true);
                     SetShot("ГОЛ!", true);
                     if (gates != null) SpawnSpent(gates);
                     break;
@@ -441,8 +460,8 @@ namespace Neurotlon.Games.Football
                     if (gates != null) SpawnSpent(gates);
                     break;
                 case FootballEventKind.Short:
-                    ShowPopup("Мяч не докатился", false);
-                    SetShot("МИМО", false);
+                    ShowPopup("Не докатился: сильнее", false);
+                    SetShot("МЯЧ НЕ ДОКАТИЛСЯ", false);
                     if (gates != null) SpawnSpent(gates);
                     break;
                 case FootballEventKind.ElementFinished:
@@ -503,7 +522,7 @@ namespace Neurotlon.Games.Football
             if (kind == FootballElement.Gates)
             {
                 pose.pos = new Vector3(start.x - CameraBackAimed, CameraHeight, start.z);
-                pose.look = new Vector3(FootballLayout.GoalMouth.x, 0.6f, FootballLayout.GoalMouth.z);
+                pose.look = new Vector3(FootballLayout.GoalMouth.x, 0.25f, FootballLayout.GoalMouth.z);
                 return pose;
             }
             Vector3 at = phase == Phase.Intro ? start : ballPos;                 // змейка: камера едет за мячом
@@ -578,7 +597,7 @@ namespace Neurotlon.Games.Football
             bool rolling = shot.Outcome == ShotOutcome.Short;
             float travelled = shot.Distance * (rolling ? 1f - (1f - progress) * (1f - progress) : progress);
             float lift = shot.HeightAt(rules.Tuning, travelled) - rules.Tuning.BallRadius;
-            return StartPosition(FootballElement.Gates) + new Vector3(travelled, lift, 0f);
+            return FootballAim.Point(travelled, FootballLayout.BallRadius + lift);
         }
 
         void VisualsKeeper(float dt)
@@ -677,6 +696,17 @@ namespace Neurotlon.Games.Football
             AddSpent(at, v, shot.Outcome == ShotOutcome.Short);
         }
 
+        void RemoveWeakBalls()
+        {
+            for (int i = spentBalls.Count - 1; i >= 0; i--)
+            {
+                if (!spentBalls[i].weak) continue;
+                ReleaseContacts(spentBalls[i]);
+                if (spentBalls[i].body != null) Destroy(spentBalls[i].body.gameObject);
+                spentBalls.RemoveAt(i);
+            }
+        }
+
         // Копия мяча, которая дальше живёт по физике.
         void AddSpent(Vector3 at, Vector3 v, bool resting)
         {
@@ -686,7 +716,7 @@ namespace Neurotlon.Games.Football
             body.position = at;
             body.rotation = ball.rotation;
             body.gameObject.SetActive(true);
-            spentBalls.Add(new SpentBall { body = body, pos = at, vel = v, resting = resting, contactId = ++contactSeq });
+            spentBalls.Add(new SpentBall { body = body, pos = at, vel = v, resting = resting, weak = resting, contactId = ++contactSeq });
         }
 
         void UpdateSpent(float dt)
@@ -893,10 +923,9 @@ namespace Neurotlon.Games.Football
 
             var top = new Rect(px, 20f * s, plaqueW, 88f * s);
             Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 36f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
+            DrawName(top, s);
             DrawElementPips(top, s);
-            if (!Practice)
+            if (!Practice && phase != Phase.Result)               // на итоге элемента не показывать время следующего
             {
                 scoreStyle.alignment = TextAnchor.MiddleLeft;
                 OutlinedLabel(FootballHud.TimerRect(top, s), TimerText(), scoreStyle);
@@ -904,7 +933,7 @@ namespace Neurotlon.Games.Football
             scoreStyle.alignment = TextAnchor.MiddleRight;
             int score = debugScore >= 0 ? debugScore : (rules != null ? rules.Score : 0);          // --debug-score меняет только подпись, в результат не идёт
             // в пробе очки не идут в результат: вместо счёта подпись
-            string scoreText = Practice ? PracticeLabel : NeurotlonHud.ScoreText(score);
+            string scoreText = Practice ? NoScoreLabel : NeurotlonHud.ScoreText(score);
             Rect scoreRect = NeurotlonHud.RightAligned(FootballHud.ScoreRightEdge(top, s), top.y, top.height, scoreText, scoreStyle.fontSize, top.width * 0.2f);
             OutlinedLabel(scoreRect, scoreText, scoreStyle);
 
@@ -916,6 +945,17 @@ namespace Neurotlon.Games.Football
             else if (popupTimer > 0f) DrawShotPopup(s);
         }
 
+        // Имя в одну строку слева от плиток элементов: длинное уменьшается, а не рвётся посреди слова.
+        void DrawName(Rect top, float s)
+        {
+            string name = PlayerName();
+            float room = top.width * 0.5f - 100f * s;
+            nameStyle.alignment = TextAnchor.MiddleLeft;
+            NeurotlonHud.SingleLine(nameStyle);
+            nameStyle.fontSize = FootballHud.FittedFontSize(nameStyle.fontSize, nameStyle.CalcSize(new GUIContent(name)).x, room);
+            OutlinedLabel(new Rect(top.x + 36f * s, top.y, room, top.height), name, nameStyle);
+        }
+
         void DrawIntro(float s)
         {
             float w = Screen.width, h = Screen.height;
@@ -924,8 +964,8 @@ namespace Neurotlon.Games.Football
             GUI.color = Color.white;
             bigStyle.alignment = TextAnchor.MiddleCenter;
             midStyle.alignment = TextAnchor.MiddleCenter;
-            OutlinedLabel(new Rect(0f, h * 0.32f, w, 50f * s), "ЭЛЕМЕНТ " + (rules.CurrentIndex + 1) + " ИЗ " + elementPoints.Length, midStyle);
-            OutlinedLabel(new Rect(0f, h * 0.38f, w, 100f * s), ElementName(shown).ToUpper(), bigStyle);
+            OutlinedLabel(new Rect(0f, h * 0.32f, w, 50f * s), "ЗАДАНИЕ " + (rules.CurrentIndex + 1) + " ИЗ " + elementPoints.Length, midStyle);
+            OutlinedLabel(new Rect(0f, h * 0.38f, w, 100f * s), IntroTitle(shown), bigStyle);
         }
 
         // Под верхней плашкой: кружки конусов змейки или мячей ворот (зелёный: балл, красный: нет, рамка: следующий).
@@ -972,10 +1012,10 @@ namespace Neurotlon.Games.Football
             float w = Screen.width, h = Screen.height;
             popupStyle.alignment = TextAnchor.MiddleCenter;
             int old = popupStyle.fontSize;
-            popupStyle.fontSize = Mathf.RoundToInt(58f * s);
+            popupStyle.fontSize = Mathf.RoundToInt(92f * s);
             popupStyle.normal.textColor = popupGood ? Good : Bad;
             float shift = trialActive ? TrialPopupShift : 0f;
-            OutlinedLabel(new Rect(0f, h * (0.25f + shift), w, 90f * s), popupText, popupStyle);                 // под плашкой и выше ворот
+            OutcomeLabel(new Rect(0f, h * (0.24f + shift) - 60f * s, w, 120f * s), popupText);                 // под плашкой и у верха ворот
             popupStyle.fontSize = old;
         }
 
@@ -988,7 +1028,7 @@ namespace Neurotlon.Games.Football
             int old = popupStyle.fontSize;
             popupStyle.fontSize = Mathf.RoundToInt((shotGood ? 150f : 96f) * s);
             float shift = trialActive ? TrialPopupShift : 0f;
-            OutlinedLabel(new Rect(0f, h * (0.17f + shift), w, 180f * s), shotText, popupStyle);
+            OutcomeLabel(new Rect(0f, h * (0.17f + shift), w, 180f * s), shotText);
             popupStyle.fontSize = old;
         }
 
@@ -996,12 +1036,21 @@ namespace Neurotlon.Games.Football
         {
             float w = Screen.width, h = Screen.height;
             popupStyle.alignment = TextAnchor.MiddleCenter;
-            midStyle.alignment = TextAnchor.MiddleCenter;
             popupStyle.normal.textColor = PointsColor(resultPoints, resultMax);
             float shift = trialActive ? TrialPopupShift : 0f;
             // в верхней части экрана, под плашкой игрока: ниже летает мяч, надпись его не закрывает
-            OutlinedLabel(new Rect(0f, h * (0.15f + shift), w, 50f * s), ElementName(resultElement).ToUpper(), midStyle);
-            OutlinedLabel(new Rect(0f, h * (0.19f + shift), w, 150f * s), resultPoints + " из " + resultMax, popupStyle);
+            OutcomeLabel(new Rect(0f, h * (0.19f + shift), w, 150f * s), ResultText(resultElement, resultPoints, resultMax));
+        }
+
+        // Исход на тёмной подложке по ширине надписи: читается и на трибунах, и на светлых щитах.
+        void OutcomeLabel(Rect area, string text)
+        {
+            Vector2 size = popupStyle.CalcSize(new GUIContent(text));
+            float width = size.x + popupStyle.fontSize * 0.8f, height = popupStyle.fontSize * 1.3f;
+            GUI.color = PlaqueFill;
+            GUI.DrawTexture(new Rect(area.center.x - width * 0.5f, area.center.y - height * 0.5f, width, height), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            OutlinedLabel(area, text, popupStyle);
         }
 
         static Color PointsColor(int points, int max)
@@ -1034,7 +1083,7 @@ namespace Neurotlon.Games.Football
             var left = new Rect(bottom.x + pad, y, barW, barH);
             var right = new Rect(bottom.x + pad * 2f + barW, y, barW, barH);
             float first = muscles.First ?? 0f, second = muscles.Second ?? 0f;
-            string muscle = NeurotlonTexts.SensorMuscle.ToUpper();
+            const string muscle = "МЫШЦА";
             if (shown == FootballElement.Gates)
             {
                 DrawBar(left, muscle, Mathf.Max(first, second), Okay, -1f, s);
@@ -1042,14 +1091,14 @@ namespace Neurotlon.Games.Football
             }
             else if (mode == SensorMode.Two)
             {
-                DrawBar(left, NeurotlonTexts.Sensor1Left.ToUpper(), first, Okay, -1f, s);
-                DrawBar(right, NeurotlonTexts.Sensor2Right.ToUpper(), second, Cyan, -1f, s);
+                DrawBar(left, NeurotlonTexts.SensorLeft.ToUpper(), first, Okay, -1f, s);
+                DrawBar(right, NeurotlonTexts.SensorRight.ToUpper(), second, Cyan, -1f, s);
             }
             else
             {
                 var snake = rules != null ? rules.Current as SnakeElement : null;
                 DrawBar(left, muscle, first, Okay, -1f, s);
-                DrawBar(right, "ПОЛОЖЕНИЕ МЯЧА", snake != null ? snake.X / (2f * tuning.LateralMax) + 0.5f : 0.5f, Cyan, -1f, s);
+                DrawBar(right, "ГДЕ МЯЧ", snake != null ? snake.X / (2f * tuning.LateralMax) + 0.5f : 0.5f, Cyan, -1f, s);
             }
         }
 
@@ -1110,9 +1159,14 @@ namespace Neurotlon.Games.Football
             return string.IsNullOrEmpty(p.display_name) ? p.code : p.display_name;
         }
 
-        static string ElementName(FootballElement e)
+        static string IntroTitle(FootballElement e)
         {
-            return e == FootballElement.Gates ? "Ворота" : "Змейка";
+            return e == FootballElement.Gates ? "ЗАБЕЙТЕ ГОЛ" : "ОБОЙДИТЕ КОНУСЫ";
+        }
+
+        static string ResultText(FootballElement e, int points, int max)
+        {
+            return (e == FootballElement.Gates ? "Голы: " : "Конусы: ") + points + " из " + max;
         }
 
         static string ReadArg(string name)

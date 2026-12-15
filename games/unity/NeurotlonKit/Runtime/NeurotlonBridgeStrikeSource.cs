@@ -30,11 +30,15 @@ namespace Neurotlon
         int generation;
         float elapsed;
         double polledAt = double.NegativeInfinity;
+        int controlEpoch;
 
         // Сколько ждать strike после рывка; задаёт игра.
         public float StrikeTimeoutSeconds { get; set; }
 
         public float LagSeconds { get; private set; }
+
+        // true: рывок, пришедший при закрытых глазах, не засчитывается вместе со своим strike (дартс).
+        public bool IgnoreWithEyesClosed { get; set; }
 
         // onLevel, offLevel: пороги уровня для моста без burst, задаёт игра. signals: хотя бы один.
         public NeurotlonBridgeStrikeSource(NeurotlonBridge bridge, float onLevel, float offLevel, params string[] signals)
@@ -55,14 +59,15 @@ namespace Neurotlon
 
         public float? Poll(float dt, bool ready)
         {
-            // перерыв в опросе (пауза игры): начатый до него рывок и взвод порога недействительны
+            // перерыв в опросе (пауза игры) и запрет управления: начатый до них рывок и взвод порога недействительны
             double now = bridge.ClockSeconds;
-            if (now - polledAt > NeurotlonBridge.StaleSeconds)
+            if (now - polledAt > NeurotlonBridge.StaleSeconds || controlEpoch != bridge.ControlEpoch)
             {
                 collecting = false;
                 Array.Clear(armed, 0, armed.Length);
             }
             polledAt = now;
+            controlEpoch = bridge.ControlEpoch;
             if (!ready)
             {
                 collecting = false;
@@ -106,8 +111,11 @@ namespace Neurotlon
             {
                 bool crossed = Crossed(i);
                 int seq = 0;
-                bool fired = bridge.BurstSupported ? bridge.TryTakeBurst(signals[i], out seq) : crossed;
+                bool eyesClosed = false;
+                bool fired = bridge.BurstSupported ? bridge.TryTakeBurst(signals[i], out seq, out eyesClosed) : crossed;
                 bridge.DiscardBursts(signals[i]);
+                if (!bridge.BurstSupported) eyesClosed = bridge.EyesClosed;
+                if (eyesClosed && IgnoreWithEyesClosed) continue;
                 if (!fired || (collecting && (windowClosed || struck[i]))) continue;
                 struck[i] = true;
                 seqs[i] = seq;

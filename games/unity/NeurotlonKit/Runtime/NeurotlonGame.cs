@@ -26,6 +26,8 @@ namespace Neurotlon
         public const float CountdownSeconds = 3f;
         public const float LostAbortSeconds = 30f;
         public const float FinishShowSeconds = 2f;
+        public const float FailureShowSeconds = 3f;         // «Игра прервана» и «Игра не запустилась» до закрытия
+        public const float ConfirmGuardSeconds = 0.5f;      // после открытия «Прервать игру?» клавиши не действуют
         public const float Threshold = 0.6f;
         public const float TutorialStepSeconds = NeurotlonTutorial.StepSeconds;     // на одну попытку шага обучения
         public const float TrialSeconds = NeurotlonTrial.DefaultSeconds;           // проба возможностей после обучения
@@ -36,23 +38,27 @@ namespace Neurotlon
         public NeurotlonBridge Bridge { get; private set; }
         public Stage CurrentStage { get; private set; }
         public float TimeLeft { get; private set; }
+        public bool LaunchFailed { get; private set; }      // нет launch.json: на экране только сообщение
+        public bool QuitRequested { get; private set; }     // игра попросила приложение закрыться
 
         readonly Dictionary<string, float> levels = new Dictionary<string, float>();
         readonly Dictionary<string, float> points = new Dictionary<string, float>();
         readonly Dictionary<string, float> peaks = new Dictionary<string, float>();
-        Stage resumeStage = Stage.Playing;
+        Stage resumeStage = Stage.Playing;      // куда вернуться из паузы без датчика
+        Stage confirmReturn = Stage.Playing;    // куда вернуться из «Прервать игру?» (это может быть и пауза без датчика)
         float waited;
         float countdownLeft;
         float lostFor;
         float finishedFor;
+        float confirmFor;               // сколько открыто «Прервать игру?»
         float startedAt;                // Time.realtimeSinceStartup при запуске: от него считаются предохранители
         bool prepDone;                  // зачётная часть уже началась: лимит подготовки больше не действует
         string[] tutorialTexts = new string[0];
         NeurotlonTutorial tutorial;
         NeurotlonTrial trial;
         bool aborted;
-        string startupError;
         readonly NeurotlonCalibrationWatch calibrationWatch = new NeurotlonCalibrationWatch();
+        readonly NeurotlonControl control = new NeurotlonControl();
         List<string> lostNames = new List<string>();
         GUIStyle big, medium, small, tutorialStyle;
 
@@ -71,10 +77,9 @@ namespace Neurotlon
             }
             catch (NeurotlonLaunchException e)
             {
-                // без launch.json писать результат некуда: ошибка в лог и код выхода 2
-                startupError = e.Message;
+                // без launch.json писать результат некуда: ошибка в лог, сообщение на экране и потом код выхода 2
                 Debug.LogError("Нейротлон: " + e.Message);
-                Application.Quit(2);
+                LaunchFailed = true;
                 return;
             }
             Screen.fullScreen = Launch.Fullscreen;
@@ -100,18 +105,15 @@ namespace Neurotlon
 
         void Update()
         {
+            if (LaunchFailed) TickLaunchFailed(Time.unscaledDeltaTime);
             if (Launch == null) return;
             Bridge.Pump();
             float dt = Time.unscaledDeltaTime;
-            if (Input.GetKeyDown(KeyCode.Escape)) ToggleConfirm();
-            else if (CurrentStage == Stage.ConfirmAbort && Input.GetKeyDown(KeyCode.Return))
-            {
-                bool failedTest = resumeStage == Stage.Tutorial && tutorial != null && !tutorial.CanSkipNow;
-                Abort(failedTest ? "демо-проверка не пройдена" : "игра прервана оператором");
-            }
+            bool confirming = HandleConfirmKeys(Input.GetKeyDown(KeyCode.Escape), Input.GetKeyDown(KeyCode.Return), dt);
             CheckFuses();
             WatchCalibration(dt);
-            switch (CurrentStage)
+            // кадр с открытым окном этапы не ведут: Enter «играть дальше» не должен заодно пропустить шаг или пробу
+            if (!confirming) switch (CurrentStage)
             {
                 case Stage.Connecting: TickConnecting(dt); break;
                 case Stage.Tutorial: TickTutorial(dt); break;
@@ -121,6 +123,29 @@ namespace Neurotlon
                 case Stage.SensorLost: TickLost(dt); break;
                 case Stage.Finished: TickFinished(dt); break;
             }
+            SyncControl();
+        }
+
+        // --- управление ---
+
+        // Действует ли управление игрока сейчас (правило в NeurotlonControl). Всё, что зависит от игрока (ракетки, мяч,
+        // бросок, удар, условия шага), игра делает только при true; картинка и камера живут всегда.
+        protected bool ControlAllowed
+        {
+            get
+            {
+                var phase = tutorial != null ? tutorial.State : NeurotlonTutorial.Phase.Finished;
+                return NeurotlonControl.Allows(CurrentStage, phase, InGameTransition);
+            }
+        }
+
+        // Переход внутри самой игры (карточка, объявление), когда управление тоже не действует.
+        protected virtual bool InGameTransition { get { return false; } }
+
+        // Зовётся перед игровыми методами кадра и в конце кадра: рывки из запрещённого времени не доживают до разрешённого.
+        void SyncControl()
+        {
+            if (control.Sync(CurrentStage, TutorialIndex, ControlAllowed)) Bridge.ResetControl(Launch.Signals);
         }
 
         // --- что реализует игра ---
@@ -131,7 +156,8 @@ namespace Neurotlon
 
         protected virtual void OnGameStart() { }
 
-        // Механика: dt в секундах, значения сигналов — Bridge.Value(имя) (null, пока значение недействительно).
+        // Механика: dt в секундах, значения сигналов — Bridge.Value(имя) (null, пока значение недействительно). Зовётся и в
+        // переходах игры (InGameTransition): тогда ControlAllowed == false.
         protected virtual void OnGameUpdate(float dt)
         {
             foreach (var signal in Launch.Signals)
@@ -155,15 +181,15 @@ namespace Neurotlon
         protected virtual void OnTutorialStepStart(int index) { }
 
         // Каждый кадр обучения, в том числе пока подсказку читают и пока показано «Готово» (картинка и камера живут всегда):
-        // двигайте песочницу и верните true, когда механика шага сработала. Результат учитывается только в попытке
-        // (TutorialInPlay); пока читают, подавайте в правила emg = null, чтобы игрок не успел «сделать» шаг заранее.
+        // двигайте песочницу и верните true, когда механика шага сработала. Результат учитывается только в попытке; пока
+        // ControlAllowed == false, от игрока в песочнице ничего не зависит и условия шага не копятся.
         protected virtual bool OnTutorialUpdate(int index, float dt) { return false; }
 
         // Началась попытка шага (чтение закончилось или повтор): сбросьте счётчики условия шага.
         protected virtual void OnTutorialTryStart(int index) { }
 
         // Можно ли пропустить шаг клавишей Enter. Шаги-проверки («попади сам») нельзя: при неудаче «Позовите волонтёра»,
-        // волонтёр может только завершить игру (Esc, Enter).
+        // волонтёр может только завершить игру (Esc, ещё раз Esc).
         protected virtual bool TutorialStepSkippable(int index) { return true; }
 
         // Секунд на одну попытку шага (не получилось: шаг начинается заново).
@@ -179,9 +205,6 @@ namespace Neurotlon
         // Где стоит «Позовите волонтёра»: доля высоты экрана, где центр надписи, выше нижних шкал (игра уводит её с мяча).
         protected virtual float VolunteerCallHeight { get { return 0.70f; } }
 
-        // Идёт попытка шага (не чтение подсказки): механика засчитывается.
-        protected bool TutorialInPlay { get { return tutorial != null && tutorial.InPlay; } }
-
         // Нарисовать игровые элементы шага (шкалы и т. п.) под подсказкой. Фон не затемняется: сцена остаётся видна.
         protected virtual void DrawTutorial(int index) { }
 
@@ -194,14 +217,14 @@ namespace Neurotlon
         // --- проба возможностей ---
 
         // Есть ли проба после обучения: игрок свободно пробует игру TrialSeconds, очки не идут. Волонтёр заканчивает её
-        // раньше клавишей Enter (с ЭЭГ не раньше NeurotlonTrial.EegMinSeconds; начало и конец кит сообщает мосту).
+        // раньше клавишей Enter (с ЭЭГ не раньше NeurotlonTrial.EegMinSeconds).
         // Служебный параметр --trial-seconds N меняет длительность (0: без пробы).
         protected virtual bool HasTrial { get { return true; } }
 
         // Проба началась: заведите отдельные правила (не те, что пойдут в результат).
         protected virtual void OnTrialStart() { }
 
-        // Каждый кадр пробы (на паузе не зовётся): читайте сигналы, двигайте песочницу.
+        // Каждый кадр пробы (на паузе не зовётся): читайте сигналы, двигайте песочницу (с учётом ControlAllowed).
         protected virtual void OnTrialUpdate(float dt) { }
 
         // Нарисовать игровые элементы пробы. Плашку с остатком времени и подсказкой про Enter кит рисует поверх.
@@ -210,8 +233,37 @@ namespace Neurotlon
         // Проба закончилась (время вышло или Enter): уберите песочницу.
         protected virtual void OnTrialEnd() { }
 
-        // Игра сама пишет «Тренировка» на плашке счёта во время пробы: тогда плашка кита это слово не повторяет.
-        protected virtual bool ShowsPracticeLabel { get { return false; } }
+        // Что писать на плашке счёта вместо очков: в обучении «Обучение», в пробе «Тренировка».
+        protected string NoScoreLabel { get { return CurrentStage == Stage.Tutorial ? NeurotlonTexts.Learning : NeurotlonTexts.Practice; } }
+
+        // Игра прервана (result.json с aborted), а не доиграна.
+        protected bool Aborted { get { return aborted; } }
+
+        // Сколько секунд отсчёта осталось: для табло, которое не видит надписей кита.
+        protected float CountdownLeft { get { return countdownLeft; } }
+
+        // Виден ли на этом окне экран игрока. false (вид зрителей на одном экране): кит не рисует поверх ничего,
+        // всё нужное зрителям игра показывает сама в сцене.
+        protected virtual bool ShowsPlayerScreen { get { return true; } }
+
+        // Название датчика сигнала для экрана паузы.
+        protected virtual string SensorName(string signal)
+        {
+            if (signal == NeurotlonProtocol.SignalEmgLeft) return NeurotlonTexts.Sensor1;
+            if (signal == NeurotlonProtocol.SignalEmgRight) return NeurotlonTexts.Sensor2;
+            return signal == NeurotlonProtocol.SignalEeg ? NeurotlonTexts.SensorHead : NeurotlonTexts.SensorMuscle;
+        }
+
+        // Названия потерянных сейчас датчиков, по одному в строке.
+        protected string LostSensorNames()
+        {
+            var names = new List<string>();
+            foreach (var signal in lostNames) names.Add(SensorName(signal));
+            return string.Join("\n", names.ToArray());
+        }
+
+        // Где стоит цифра отсчёта: доля высоты экрана, где её центр (подпись над ней).
+        protected virtual float CountdownHeight { get { return 0.5f; } }
 
         // Где стоит плашка пробы: доля высоты экрана, где её центр. По умолчанию под верхней плашкой игры.
         protected virtual float TrialBannerHeight { get { return 0.17f; } }
@@ -255,7 +307,7 @@ namespace Neurotlon
         bool InOutro { get { return CurrentStage == Stage.Finished && !aborted && EndStageAt(finishedFor, OutroSeconds) == EndStage.Outro; } }
 
         // Надпись на экране после окончания игры.
-        protected virtual string FinishedMessage() { return "Игра окончена"; }
+        protected virtual string FinishedMessage() { return NeurotlonTexts.GameOver; }
 
         // Очки по методике. Зовётся один раз, когда время вышло.
         protected virtual IList<ResultEntryData> BuildResult()
@@ -368,7 +420,8 @@ namespace Neurotlon
             if (Input.GetKeyDown(KeyCode.Return)) tutorial.PressEnter();
             if (tutorial.State != NeurotlonTutorial.Phase.Finished)
             {
-                // картинка живёт и при чтении подсказки, но механика засчитывается только в попытке
+                // картинка живёт и при чтении подсказки, но управление действует только в попытке
+                SyncControl();
                 bool worked = OnTutorialUpdate(tutorial.Index, dt);
                 tutorial.Update(dt, worked && tutorial.State == NeurotlonTutorial.Phase.Trying);
             }
@@ -388,7 +441,7 @@ namespace Neurotlon
                 return;
             }
             bool usesEeg = System.Array.IndexOf(Launch.Signals, NeurotlonProtocol.SignalEeg) >= 0;
-            trial = new NeurotlonTrial(seconds, usesEeg, Bridge.SendEegTrial);
+            trial = new NeurotlonTrial(seconds, usesEeg);
             OnTrialStart();
             CurrentStage = Stage.Trial;
         }
@@ -398,6 +451,7 @@ namespace Neurotlon
             if (EnterLostIfNeeded(Stage.Trial)) return;
             if (!(Input.GetKeyDown(KeyCode.Return) && trial.End()))
             {
+                SyncControl();
                 OnTrialUpdate(dt);
                 trial.Update(dt);
             }
@@ -446,6 +500,7 @@ namespace Neurotlon
         {
             if (EnterLostIfNeeded(Stage.Playing)) return;
             TimeLeft = Mathf.Max(0f, TimeLeft - dt);
+            SyncControl();
             OnGameUpdate(dt);
             if (TimeLeft <= 0f && !ExtendBeyondTime()) Finish();
         }
@@ -475,23 +530,56 @@ namespace Neurotlon
             }
         }
 
+        // Пора ли закрываться после конца игры: доигранная после доигрывания и надписи, прерванная после сообщения.
+        // result.json к этому времени уже записан.
+        public static bool QuitDue(bool aborted, float since, float outro)
+        {
+            return aborted ? since >= FailureShowSeconds : EndStageAt(since, outro) == EndStage.Quit;
+        }
+
         void TickFinished(float dt)
         {
             finishedFor += dt;
-            if (aborted || EndStageAt(finishedFor, OutroSeconds) == EndStage.Quit) Application.Quit(0);
+            if (QuitDue(aborted, finishedFor, OutroSeconds)) Quit(0);
             if (!aborted) OnFinishedUpdate(dt);
         }
 
-        void ToggleConfirm()
+        void TickLaunchFailed(float dt)
         {
-            if (CurrentStage == Stage.Finished) return;
+            finishedFor += dt;
+            if (finishedFor >= FailureShowSeconds) Quit(2);
+        }
+
+        void Quit(int code)
+        {
+            QuitRequested = true;
+            Application.Quit(code);
+        }
+
+        // Esc открывает «Прервать игру?»; в нём Enter продолжает, Esc прерывает, но не раньше ConfirmGuardSeconds (двойное
+        // нажатие игру не прервёт). true: в этом кадре окно было открыто, клавиши кадра уже разобраны.
+        bool HandleConfirmKeys(bool escape, bool enter, float dt)
+        {
             if (CurrentStage == Stage.ConfirmAbort)
             {
-                CurrentStage = resumeStage;
-                return;
+                confirmFor += dt;
+                if (confirmFor < ConfirmGuardSeconds) return true;
+                if (enter) CurrentStage = confirmReturn;
+                else if (escape)
+                {
+                    Stage interrupted = confirmReturn == Stage.SensorLost ? resumeStage : confirmReturn;
+                    bool failedTest = interrupted == Stage.Tutorial && tutorial != null && !tutorial.CanSkipNow;
+                    Abort(failedTest ? "демо-проверка не пройдена" : "игра прервана оператором");
+                }
+                return true;
             }
-            resumeStage = CurrentStage;
-            CurrentStage = Stage.ConfirmAbort;
+            if (escape && CurrentStage != Stage.Finished)
+            {
+                confirmReturn = CurrentStage;
+                CurrentStage = Stage.ConfirmAbort;
+                confirmFor = 0f;
+            }
+            return false;
         }
 
         void Finish()
@@ -525,14 +613,17 @@ namespace Neurotlon
 
         void OnGUI()
         {
+            if (!ShowsPlayerScreen) return;
             if (Launch == null)
             {
                 EnsureStyles();
-                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Нет launch.json: " + startupError, medium);
+                DrawShade(new Rect(0f, 0f, Screen.width, Screen.height));
+                GUI.Label(new Rect(0, 0, Screen.width, Screen.height), NeurotlonTexts.LaunchFailed + "\n" + NeurotlonTexts.CallVolunteer, medium);
                 return;
             }
             EnsureStyles();
             float cx = Screen.width / 2f, cy = Screen.height / 2f;
+            float s = Mathf.Clamp(Screen.height / 1080f, 0.5f, 2.5f);
             if (CurrentStage != Stage.Playing && CurrentStage != Stage.Trial && CurrentStage != Stage.Tutorial && !InOutro)          // служебные экраны читаются поверх любой картинки
             {
                 GUI.color = new Color(0f, 0f, 0f, 0.62f);
@@ -542,7 +633,7 @@ namespace Neurotlon
             switch (CurrentStage)
             {
                 case Stage.Connecting:
-                    Label(cx, cy, "Подключение к датчикам…", big);
+                    Label(cx, cy, NeurotlonTexts.Connecting, big);
                     break;
                 case Stage.Tutorial:
                     DrawTutorial(tutorial.Index);
@@ -553,26 +644,27 @@ namespace Neurotlon
                     DrawTrialBanner();
                     break;
                 case Stage.Countdown:
-                    Label(cx, cy - 120, "Приготовьтесь", medium);
-                    Label(cx, cy, Mathf.Max(1, Mathf.CeilToInt(countdownLeft)).ToString(), big);
+                    float digit = Screen.height * CountdownHeight;
+                    Label(cx, digit - 100f * s, NeurotlonTexts.CountdownTitle, medium);
+                    Label(cx, digit, Mathf.Max(1, Mathf.CeilToInt(countdownLeft)).ToString(), big);
                     break;
                 case Stage.Playing:
                     DrawGame();
                     if (!DrawsOwnTimer) Label(cx, 40, TimerText(), big);
                     break;
                 case Stage.SensorLost:
-                    Label(cx, cy - 60, "Датчик потерян", big);
-                    Label(cx, cy + 10, "Игра на паузе, проверьте датчик", medium);
-                    Label(cx, cy + 60, "Если связь не вернётся, игра прервётся через "
-                        + Mathf.Max(0, Mathf.CeilToInt(LostAbortSeconds - lostFor)) + " с", small);
+                    Label(cx, cy - 130f * s, NeurotlonTexts.SensorLostTitle, big);
+                    Label(cx, cy - 30f * s, LostSensorNames(), medium);
+                    Label(cx, cy + 70f * s, NeurotlonTexts.CallVolunteer, medium);
+                    Label(cx, cy + 140f * s, NeurotlonTexts.SensorLostCountdown(LostAbortSeconds - lostFor), medium);
                     break;
                 case Stage.ConfirmAbort:
-                    Label(cx, cy - 40, "Прервать игру?", big);
-                    Label(cx, cy + 40, "Enter: прервать    Esc: продолжить", medium);
+                    Label(cx, cy - 60, NeurotlonTexts.ConfirmAbortTitle, big);
+                    Label(cx, cy + 50, NeurotlonTexts.ConfirmAbortKeys, medium);
                     break;
                 case Stage.Finished:
                     if (InOutro) DrawOutro();
-                    else Label(cx, cy, aborted ? "Игра прервана" : FinishedMessage(), big);
+                    else Label(cx, cy, aborted ? NeurotlonTexts.GameAborted + "\n" + NeurotlonTexts.CallVolunteer : FinishedMessage(), big);
                     break;
             }
             DrawSensorWarning();
@@ -624,15 +716,13 @@ namespace Neurotlon
             GUI.color = Color.white;
         }
 
-        // Плашка пробы: тёмная полоса, на ней предупреждение, остаток времени и подсказка волонтёру.
+        // Плашка пробы: тёмная полоса по высоте текста; предупреждение, остаток времени и подсказка волонтёру.
         void DrawTrialBanner()
         {
-            bool labelled = ShowsPracticeLabel;
-            float height = labelled ? small.fontSize * 2.2f : medium.fontSize * 1.4f + small.fontSize * 1.8f;
+            string text = NeurotlonTexts.TrialText(trial.TimeLeft, trial.EndWaitLeft);
+            float height = small.CalcHeight(new GUIContent(text), Screen.width * 0.9f) + small.fontSize * 0.7f;
             Rect band = DrawBand(TrialBannerHeight, height);
-            float cx = Screen.width * 0.5f;
-            if (!labelled) Label(cx, band.y + medium.fontSize * 0.8f, NeurotlonTexts.TrialTitle, medium);
-            Label(cx, labelled ? band.center.y : band.yMax - small.fontSize, NeurotlonTexts.TrialLine(trial.TimeLeft, labelled, trial.EndWaitLeft), small);
+            Label(Screen.width * 0.5f, band.center.y, text, small);
         }
 
         // Заголовок шага: «Обучение: n из m», а у шага-проверки (его нельзя пропустить) «ПРОВЕРКА», чтобы тренировку и зачёт было видно.
@@ -670,7 +760,13 @@ namespace Neurotlon
             tutorialStyle.normal.textColor = done ? new Color(0.55f, 0.95f, 0.55f) : Color.white;
             OutlinedLabel(new Rect(box.x, box.y + 8f * scale, box.width, height), text, tutorialStyle);
             tutorialStyle.normal.textColor = keep;
-            Label(box.center.x, box.y - 22f * scale, TutorialTitle(), small);
+            string title = TutorialTitle();
+            Vector2 size = medium.CalcSize(new GUIContent(title));
+            var chip = new Rect(box.center.x - size.x * 0.5f - 20f * scale, box.y - 56f * scale, size.x + 40f * scale, 56f * scale);
+            GUI.color = new Color(0f, 0f, 0f, 0.62f);
+            GUI.DrawTexture(chip, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            Label(box.center.x, chip.center.y, title, medium);
             if (tutorial.NeedsHelp) DrawNotice(NeurotlonTexts.CallVolunteer, VolunteerCallHeight);
         }
 

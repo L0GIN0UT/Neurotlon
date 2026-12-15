@@ -3,8 +3,8 @@ using UnityEngine;
 
 namespace Neurotlon.Games.Darts
 {
-    // Дартс от первого лица. Точка прицела «гуляет» внутри окружности вокруг мишени, её радиус зависит от
-    // внимания (ЭЭГ, сигнал `eeg`); бросок по рывку мышцы с датчиком (ЭМГ, сигнал `emg`) с силой. Запуск, мост, калибровку, отсчёт, таймер, Esc, паузу и запись
+    // Дартс от первого лица. Точка прицела «гуляет» внутри окружности вокруг мишени; окружность сужается,
+    // пока глаза закрыты (ЭЭГ, сигнал `eeg`, DartsEyesCircle); бросок по рывку мышцы с датчиком (ЭМГ, сигнал `emg`) с силой. Запуск, мост, калибровку, отсчёт, таймер, Esc, паузу и запись
     // результата делает NeurotlonGame; здесь правила (DartsRules), картинка, звук и экран игрока.
     //
     // Раскладка экрана: сверху полоса (имя, броски, очки; в тренировке «Тренировка»), снизу полоса (две шкалы), мишень между ними;
@@ -19,9 +19,10 @@ namespace Neurotlon.Games.Darts
         const float DropDepth = 0.45f;                                              // насколько ниже центра мишени падает слабый бросок
         const float WallDepth = 0.07f;                                              // стена за мишенью: бросок мимо мишени втыкается в неё
         const float TrialBannerAt = 0.165f;                                         // плашка пробы между верхней плашкой и окружностью
+        const float AboveBoardAt = 0.165f;                                          // крупные надписи кита: над мишенью, не на ней
 
-        // Окружность прицела: вокруг центра светлый круг с обводкой, снаружи мишень затемнена. Чем выше сосредоточение,
-        // тем меньше круг. Точка прицела гуляет внутри него.
+        // Окружность прицела: вокруг центра светлый круг с обводкой, снаружи мишень затемнена. Пока глаза закрыты,
+        // круг сужается. Точка прицела гуляет внутри него.
         // Зоны очков нарисованы на самой мишени (ArtSource/Darts/make_face.py, радиусы из DartsTuning).
         // Окружность прицела и точка белые в тёмной обводке: читаются и на зелёном, и на оранжевом, и на красном.
         const float CircleOutline = 0.0090f;         // обводка шире линии: окружность видно на любой зоне
@@ -48,7 +49,6 @@ namespace Neurotlon.Games.Darts
         static readonly Color Cream = new Color(0.96f, 0.89f, 0.74f, 1f);
         static readonly Color PlaqueFill = new Color(0.09f, 0.055f, 0.035f, 0.90f);
         static readonly Color Cyan = new Color(0.3f, 0.9f, 1f, 1f);
-        const string PracticeLabel = "Тренировка";
         static readonly Color ReticleColor = Color.white;
         // цвета очков; на лице мишени (make_face.py) те же тона, чуть темнее
         static readonly Color ZoneTwo = new Color(0.15f, 1f, 0.40f, 1f);
@@ -98,7 +98,8 @@ namespace Neurotlon.Games.Darts
         {
             tuning.Throws = Launch.DartsThrows;
             tuning.MinForce = Launch.ReachForce;
-            tuning.AimSpeed = Launch.AimSpeed;
+            tuning.CircleHoldSeconds = Launch.CircleHoldSeconds;
+            tuning.CircleExpandSeconds = Launch.CircleExpandSeconds;
         }
 
         protected override bool ShowsSensorWarning { get { return true; } }
@@ -107,6 +108,10 @@ namespace Neurotlon.Games.Darts
         {
             StartRules(false);
         }
+
+        protected override float VolunteerCallHeight { get { return AboveBoardAt; } }
+
+        protected override float CountdownHeight { get { return AboveBoardAt; } }
 
         // Подсказка обучения стоит слева от мишени (там свободно), чтобы не закрывать её.
         protected override Rect TutorialHintArea
@@ -119,11 +124,11 @@ namespace Neurotlon.Games.Darts
         {
             return new[]
             {
-                NeurotlonTexts.EegHint(Bridge.EegTask),
-                Bridge.BurstSupported
-                    ? NeurotlonTexts.TenseSharply + ": дротик полетит в точку прицела"
-                    : NeurotlonTexts.TenseSharply + " выше линии, затем расслабьте",
-                "Теперь резко и сильно: слабый бросок не долетает до мишени",
+                "Закройте глаза\nПока закрыты, круг сужается\nОткройте сами",
+                "Закройте глаза: круг сузится\nОткройте сами\n" + (Bridge.BurstSupported
+                    ? "Пока узкий — резко напрягите мышцу"
+                    : "Напрягите мышцу выше линии\nПотом расслабьте"),
+                "Напрягите мышцу сильнее\nПри слабом броске дротик не долетит",
             };
         }
 
@@ -142,21 +147,14 @@ namespace Neurotlon.Games.Darts
 
         protected override bool OnTutorialUpdate(int index, float dt)
         {
-            if (!TutorialInPlay)
-            {
-                TickPopup(dt);
-                strikes.Poll(dt, false);        // чтение подсказки: рывки выбрасываются, правила стоят
-                UpdateVisuals();
-                return false;
-            }
-            Play(dt, index != DartsTutorial.FocusStep);     // на шаге про сосредоточение бросков нет
-            return dartsTutorial.Update(index, dt, rules.Concentration);
+            Play(dt, index != DartsTutorial.EyesStep);      // на шаге про глаза бросков нет
+            return ControlAllowed && dartsTutorial.Update(index, rules.Circle.IsNarrow);
         }
 
         // Под подсказкой: на шагах с бросками верхняя плашка тренировки, везде нижняя плашка с двумя шкалами.
         protected override void DrawTutorial(int index)
         {
-            DrawPractice(index != DartsTutorial.FocusStep);
+            DrawPractice(index != DartsTutorial.EyesStep);
         }
 
         protected override void OnTutorialEnd()
@@ -186,7 +184,6 @@ namespace Neurotlon.Games.Darts
         }
 
         protected override float TrialBannerHeight { get { return TrialBannerAt; } }
-        protected override bool ShowsPracticeLabel { get { return true; } }
 
         // Новые правила и источник рывков: тренировочные для обучения и пробы, зачётные для игры.
         void StartRules(bool practice)
@@ -197,6 +194,7 @@ namespace Neurotlon.Games.Darts
             strikes = new NeurotlonBridgeStrikeSource(Bridge, tuning.StrikeOnLevel, tuning.StrikeOffLevel, NeurotlonProtocol.SignalEmg)
             {
                 StrikeTimeoutSeconds = tuning.StrikeTimeoutSeconds,
+                IgnoreWithEyesClosed = true,            // бросок с закрытыми глазами не считается, попытка не тратится
             };
             strikes.Poll(0f, false);            // рывки, сделанные до начала, не считаются
             UpdateVisuals();                    // кольца и прицел сразу на местах
@@ -211,14 +209,16 @@ namespace Neurotlon.Games.Darts
             if (heldDart != null) heldDart.gameObject.SetActive(false);
         }
 
-        // Один кадр с живыми сигналами: прицел, рывок, картинка.
+        // Один кадр с живыми сигналами: прицел, рывок, картинка. Пока управление не действует (карточка, «Готово»), глаза
+        // не меняют круг и бросить нельзя; долетает только уже брошенный дротик.
         void Play(float dt, bool throwsAllowed)
         {
             TickPopup(dt);
             float? emg = Bridge.Value(NeurotlonProtocol.SignalEmg);
             if (emg.HasValue) lastEmg = emg.Value;
-            rules.Step(dt, Bridge.Value(NeurotlonProtocol.SignalEeg));
-            float? force = strikes.Poll(dt, throwsAllowed && rules.ReadyToThrow);
+            if (ControlAllowed) rules.Step(dt, Bridge.Value(NeurotlonProtocol.SignalEeg), Bridge.EyesClosed);
+            else rules.StepIdle(dt);
+            float? force = strikes.Poll(dt, ControlAllowed && throwsAllowed && rules.ReadyToThrow);
             if (force.HasValue) rules.Throw(force.Value, strikes.LagSeconds);
             UpdateVisuals();
         }
@@ -239,17 +239,16 @@ namespace Neurotlon.Games.Darts
             DrawPopup(s);
         }
 
-        // Верхняя плашка тренировки: имя и подпись «Тренировка» вместо счёта (бросков сколько угодно).
+        // Верхняя плашка обучения и тренировки: имя и подпись вместо счёта (бросков сколько угодно).
         void DrawPracticeTop(float px, float plaqueW, float s)
         {
             var top = new Rect(px, 22f * s, plaqueW, 92f * s);
             Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
+            DrawName(top, plaqueW, s);
             NeurotlonHud.SingleLine(scoreStyle);
             scoreStyle.alignment = TextAnchor.MiddleRight;
-            Rect label = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, PracticeLabel, scoreStyle.fontSize, plaqueW * 0.2f);
-            OutlinedLabel(label, PracticeLabel, scoreStyle);
+            Rect label = NeurotlonHud.RightAligned(top.xMax - 38f * s, top.y, top.height, NoScoreLabel, scoreStyle.fontSize, plaqueW * 0.2f);
+            OutlinedLabel(label, NoScoreLabel, scoreStyle);
         }
 
         // Убрать воткнутые и летящие дротики: песочница не должна оставлять следов на мишени.
@@ -302,7 +301,7 @@ namespace Neurotlon.Games.Darts
             if (rules == null) return base.FinishedMessage();
             int best = tuning.Throws * 2;
             if (Launch.MaxPoints > 0) best = Mathf.Min(best, Launch.MaxPoints);
-            return "Результат: " + finalPoints + " из " + best;
+            return "Ваши очки: " + finalPoints + " из " + best;
         }
 
         // --- экран игрока ---
@@ -317,8 +316,7 @@ namespace Neurotlon.Games.Darts
             // верхняя плашка: имя слева, броски по центру, таймер справа от центра, очки у правого края
             var top = new Rect(px, 22f * s, plaqueW, 92f * s);
             Plaque(top, s);
-            nameStyle.alignment = TextAnchor.MiddleLeft;
-            OutlinedLabel(new Rect(top.x + 38f * s, top.y, plaqueW * 0.3f, top.height), PlayerName(), nameStyle);
+            DrawName(top, plaqueW, s);
             DrawThrowDots(top, s);
 
             // Очки прижаты к правому краю, число растёт влево; таймер сдвигается влево, если очки подходят вплотную.
@@ -339,6 +337,19 @@ namespace Neurotlon.Games.Darts
             DrawPopup(s);
         }
 
+        // Имя слева в плашке: длинное идёт в две строки по словам или мельче, слово не разрывается.
+        void DrawName(Rect plaque, float plaqueW, float s)
+        {
+            nameStyle.alignment = TextAnchor.MiddleLeft;
+            nameStyle.wordWrap = false;
+            var area = new Rect(plaque.x + 38f * s, plaque.y, plaqueW * 0.3f, plaque.height);
+            string text;
+            int size;
+            NeurotlonHud.FitNameStyle(nameStyle, PlayerName(), area.width, out text, out size);
+            nameStyle.fontSize = size;
+            OutlinedLabel(area, text, nameStyle);
+        }
+
         // Общая ширина и левый край плашек экрана (верхней и нижней).
         static void PlaqueLayout(float s, out float px, out float plaqueW)
         {
@@ -346,29 +357,21 @@ namespace Neurotlon.Games.Darts
             px = (Screen.width - plaqueW) * 0.5f;
         }
 
-        // Нижняя плашка: две шкалы рядом (внимание и мышца с линией порога). У внимания линия только на шаге обучения
-        // про него; в задаче «счёт» вне этого шага над плашкой напоминание считать (на шаге оно в самой подсказке).
+        // Нижняя плашка: две шкалы рядом (круг и мышца с линией порога). У круга линия «узкий» только на шаге обучения
+        // про глаза.
         void DrawBars(float px, float plaqueW, float s)
         {
             float h = Screen.height;
             var bottom = new Rect(px, h - 22f * s - 124f * s, plaqueW, 124f * s);
             Plaque(bottom, s);
             float pad = 40f * s, barW = (plaqueW - pad * 3f) * 0.5f, barH = 22f * s, y = bottom.y + 72f * s;
-            bool focusStep = CurrentStage == Stage.Tutorial && TutorialIndex == DartsTutorial.FocusStep;
-            float attention = rules != null ? rules.Concentration : 0f;
-            DrawBar(new Rect(bottom.x + pad, y, barW, barH), NeurotlonTexts.AttentionBar, attention,
-                focusStep && attention >= DartsTutorial.FocusLevel ? new Color(0.4f, 1f, 0.5f) : Cyan,
-                focusStep ? DartsTutorial.FocusLevel : -1f, s);
-            if (!focusStep && Bridge.EegTask == NeurotlonProtocol.EegTaskCount) DrawCountReminder(bottom, s);
-            DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), "МЫШЦА", lastEmg,
+            bool eyesStep = CurrentStage == Stage.Tutorial && TutorialIndex == DartsTutorial.EyesStep;
+            float narrow = rules != null ? rules.Circle.Narrowness : 0f;
+            DrawBar(new Rect(bottom.x + pad, y, barW, barH), "КРУГ", narrow,
+                eyesStep && rules != null && rules.Circle.IsNarrow ? new Color(0.4f, 1f, 0.5f) : Cyan,
+                eyesStep ? tuning.NarrowFrom : -1f, s);
+            DrawBar(new Rect(bottom.x + pad * 2f + barW, y, barW, barH), "СИЛА БРОСКА", lastEmg,
                 lastEmg >= tuning.MinForce ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.75f, 0.2f), tuning.MinForce, s);
-        }
-
-        void DrawCountReminder(Rect plaque, float s)
-        {
-            labelStyle.alignment = TextAnchor.LowerCenter;
-            OutlinedLabel(new Rect(plaque.x, plaque.y - 40f * s, plaque.width, 36f * s), NeurotlonTexts.EegHintCount, labelStyle);
-            labelStyle.alignment = TextAnchor.LowerLeft;
         }
 
         void DrawPopup(float s)
@@ -383,8 +386,9 @@ namespace Neurotlon.Games.Darts
                 popupStyle.normal.textColor = c;
                 if (popupShort) popupStyle.fontSize = Mathf.RoundToInt(60f * s);      // длинная надпись мельче
                 NeurotlonHud.SingleLine(popupStyle);
-                string text = popupShort ? "не долетел" : (popupPoints > 0 ? "+" + popupPoints : "мимо");
-                OutlinedLabel(new Rect(w * 0.5f + h * 0.36f, h * 0.5f - 60f * s, w * 0.2f, 120f * s), text, popupStyle);
+                string text = popupShort ? "не долетел:\nсильнее" : (popupPoints > 0 ? "+" + popupPoints : "мимо");
+                float tall = (popupShort ? 180f : 120f) * s;          // две строки: в одну не помещается у края экрана
+                OutlinedLabel(new Rect(w * 0.5f + h * 0.36f, h * 0.5f - tall * 0.5f, w * 0.2f, tall), text, popupStyle);
             }
         }
 
@@ -657,7 +661,7 @@ namespace Neurotlon.Games.Darts
             GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = color;
             GUI.DrawTexture(new Rect(area.x, area.y, area.width * Mathf.Clamp01(value), area.height), Texture2D.whiteTexture);
-            if (threshold >= 0f)        // линия порога: долёт броска или шаг обучения про внимание
+            if (threshold >= 0f)        // линия порога: долёт броска или шаг обучения про глаза
             {
                 GUI.color = Color.white;
                 GUI.DrawTexture(new Rect(area.x + area.width * threshold - 3f * s, area.y - 8f * s, 6f * s, area.height + 16f * s), Texture2D.whiteTexture);

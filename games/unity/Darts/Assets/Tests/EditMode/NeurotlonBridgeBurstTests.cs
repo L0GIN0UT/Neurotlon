@@ -29,7 +29,7 @@ namespace Neurotlon.Games.Darts.Tests
         NeurotlonBridge WithBurstSupport()
         {
             var bridge = NewBridge();
-            bridge.ApplyLine(Hello(",\"features\":[\"burst\",\"emg_cycle\"],\"eeg_method\":\"alpha\""));
+            bridge.ApplyLine(Hello(",\"features\":[\"burst\",\"emg_cycle\"]"));
             return bridge;
         }
 
@@ -151,18 +151,15 @@ namespace Neurotlon.Games.Darts.Tests
             bridge.ApplyLine(Hello(""));
             Assert.IsFalse(bridge.BurstSupported);
             Assert.IsFalse(bridge.Supports(NeurotlonProtocol.FeatureEmgCycle));
-            Assert.IsFalse(bridge.Supports(NeurotlonProtocol.FeatureBaselineDuration));
-            Assert.IsNull(bridge.EegMethod);
         }
 
         [Test]
-        public void HelloReportsFeaturesAndEegMethod()
+        public void HelloReportsFeatures()
         {
             var bridge = WithBurstSupport();
             Assert.IsTrue(bridge.BurstSupported);
             Assert.IsTrue(bridge.Supports(NeurotlonProtocol.FeatureEmgCycle));
-            Assert.IsFalse(bridge.Supports(NeurotlonProtocol.FeatureBaselineDuration));
-            Assert.AreEqual(NeurotlonProtocol.EegMethodAlpha, bridge.EegMethod);
+            Assert.IsFalse(bridge.Supports(NeurotlonProtocol.FeatureEyesClosed));
         }
 
         [Test]
@@ -185,7 +182,6 @@ namespace Neurotlon.Games.Darts.Tests
             bridge.ApplyLine(NeurotlonBridge.DisconnectedMarker);
             Assert.IsFalse(bridge.TryTakeBurst(Emg));
             Assert.IsFalse(bridge.BurstSupported);
-            Assert.IsNull(bridge.EegMethod);
             bridge.ApplyLine(Hello(",\"features\":[\"burst\"]"));
             bridge.ApplyLine(Burst(1, 50));
             Assert.IsTrue(bridge.TryTakeBurst(Emg));

@@ -4,6 +4,7 @@
     "references": [
         "Neurotlon.Games.Football",
         "Neurotlon.Kit",
+        "Neurotlon.Kit.Editor",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

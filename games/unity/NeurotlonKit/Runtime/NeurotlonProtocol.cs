@@ -16,19 +16,7 @@ namespace Neurotlon
         public const string StepRest = "rest";
         public const string StepContract = "contract";
         public const string StepCycle = "cycle";
-        public const string StepBaseline = "baseline";
-        public const string StepFocus = "focus"; // только eeg, мост объявляет eeg_focus
         public const string StepBlocks = "blocks"; // только eeg, мост объявляет eeg_blocks
-
-        // Задача шкалы ЭЭГ по блокам (EegTask, hello.eeg_task)
-        public const string EegTaskAttention = "attention";
-        public const string EegTaskCount = "count";
-
-        // События сообщения trial (Trial.event): игра шлёт start и end, мост отвечает applied или kept
-        public const string TrialEventStart = "start";
-        public const string TrialEventEnd = "end";
-        public const string TrialEventApplied = "applied";
-        public const string TrialEventKept = "kept";
 
         // Фазы шага cycle (Phase)
         public const string PhaseTense = "tense";
@@ -37,17 +25,10 @@ namespace Neurotlon
         // Возможности моста (Feature, hello.features)
         public const string FeatureBurst = "burst";
         public const string FeatureEmgCycle = "emg_cycle";
-        public const string FeatureBaselineDuration = "baseline_duration";
         public const string FeatureCalibrationState = "calibration_state";
         public const string FeatureStrike = "strike";
-        public const string FeatureEegFocus = "eeg_focus";
         public const string FeatureEegBlocks = "eeg_blocks";
-        public const string FeatureEegTrial = "eeg_trial";
-        public const string FeatureEegRounds = "eeg_rounds";
-
-        // Метод обработки ЭЭГ (EegMethod)
-        public const string EegMethodEmotions = "emotions";
-        public const string EegMethodAlpha = "alpha";
+        public const string FeatureEyesClosed = "eyes_closed"; // sample.signals.eeg.eyes_closed
 
         // Состояние датчика (SensorState)
         public const string SensorStateConnecting = "connecting";
@@ -104,7 +85,6 @@ namespace Neurotlon
         public const string MessageStrike = "strike";
         public const string MessageCalibrate = "calibrate";
         public const string MessageReset = "reset";
-        public const string MessageTrial = "trial";
         public const string MessageElectrodes = "electrodes"; // посадка электродов для лаунчера: игра пропускает
 
         // Лимиты схемы Result
@@ -139,10 +119,14 @@ namespace Neurotlon
         public const float ReachForceMin = 0.35f;
         public const float ReachForceMax = 0.9f;
         public const float ReachForceDefault = 0.6f;
-        // aim_speed (дартс): во сколько раз быстрее обычного ходит точка прицела
-        public const float AimSpeedMin = 1f;
-        public const float AimSpeedMax = 1.5f;
-        public const float AimSpeedDefault = 1f;
+        // circle_hold_s (дартс): сколько секунд после открытия глаз окружность прицела держит размер
+        public const float CircleHoldMin = 0f;
+        public const float CircleHoldMax = 5f;
+        public const float CircleHoldDefault = 1f;
+        // circle_expand_s (дартс): за сколько секунд затем окружность расширяется до исходной
+        public const float CircleExpandMin = 1f;
+        public const float CircleExpandMax = 10f;
+        public const float CircleExpandDefault = 3f;
 
         // Набор дисциплины по умолчанию (launch.signals не передан). Чем игра пользуется на деле: NeurotlonLaunch.Signals.
         public static string[] SignalsFor(string discipline)

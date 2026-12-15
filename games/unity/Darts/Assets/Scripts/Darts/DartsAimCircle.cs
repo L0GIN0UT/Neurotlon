@@ -3,8 +3,8 @@ using System.Collections.Generic;
 
 namespace Neurotlon.Games.Darts
 {
-    // Точка прицела, случайно и плавно гуляющая внутри окружности вокруг центра мишени. Радиус окружности линейно
-    // уменьшается с ростом сосредоточения (ЭЭГ). Чистый C# без Unity: тестируется отдельно.
+    // Точка прицела, случайно и плавно гуляющая внутри окружности вокруг центра мишени. Радиус окружности задают глаза
+    // (DartsEyesCircle). Чистый C# без Unity: тестируется отдельно.
     //
     // Путь точки: равномерный кубический B-сплайн по случайным опорным точкам единичного круга. Точка сплайна есть
     // взвешенное среднее четырёх опорных, поэтому из круга не выходит, а скорость и ускорение непрерывны (нет рывков).
@@ -26,8 +26,8 @@ namespace Neurotlon.Games.Darts
         float phase;                                    // ход по текущему участку сплайна 0..1
         double time;
 
-        public float Concentration { get; private set; }
-        public float Radius { get; private set; }
+        public DartsEyesCircle Eyes { get; private set; }
+        public float Radius { get { return Eyes.Radius; } }
         public float X { get; private set; }
         public float Z { get; private set; }
 
@@ -36,21 +36,16 @@ namespace Neurotlon.Games.Darts
             t = tuning;
             this.random01 = random01;
             for (int i = 0; i < cx.Length; i++) NewControlPoint(i);
-            Radius = t.CircleMaxRadius;
+            Eyes = new DartsEyesCircle(tuning);
             Place();
         }
 
-        // eeg: текущее значение 0..1 или null, если сигнала сейчас нет (артефакт, нет контакта): радиус не меняется.
-        public void Step(float dt, float? eeg)
+        // eeg и eyesClosed: см. DartsEyesCircle.Step.
+        public void Step(float dt, float? eeg, bool eyesClosed = false)
         {
             if (dt <= 0f) return;
-            if (eeg.HasValue)
-            {
-                float k = 1f - (float)Math.Exp(-dt / t.EegSmoothSeconds);
-                Concentration += (Math.Max(0f, Math.Min(1f, eeg.Value)) - Concentration) * k;
-            }
-            Radius = t.CircleMaxRadius + (t.CircleMinRadius - t.CircleMaxRadius) * Concentration;
-            phase += dt * t.AimSpeed / t.AimSegmentSeconds;      // aim_speed ускоряет только блуждание, не радиус и историю
+            Eyes.Step(dt, eeg, eyesClosed);
+            phase += dt / t.AimSegmentSeconds;
             while (phase >= 1f)
             {
                 phase -= 1f;
