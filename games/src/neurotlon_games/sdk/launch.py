@@ -27,7 +27,7 @@ REACH_FORCE_DEFAULT = 0.6
 # `circle_hold_s` (дартс): сколько секунд после открытия глаз окружность прицела держит размер
 CIRCLE_HOLD_MIN = 0.0
 CIRCLE_HOLD_MAX = 5.0
-CIRCLE_HOLD_DEFAULT = 1.0
+CIRCLE_HOLD_DEFAULT = 2.0
 # `circle_expand_s` (дартс): за сколько секунд затем окружность расширяется до исходной
 CIRCLE_EXPAND_MIN = 1.0
 CIRCLE_EXPAND_MAX = 10.0
