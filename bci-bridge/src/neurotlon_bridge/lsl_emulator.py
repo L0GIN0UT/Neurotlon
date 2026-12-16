@@ -24,15 +24,21 @@ CHANNELS = ("O1", "T3", "Fp1", "Fp2", "T4", "O2")  # порядок NeuroPlayPro
 CHUNK_S = 0.04
 AUTO_PERIOD_S = 8.0  # половину периода глаза открыты, половину закрыты
 NOISE_UV = 3.0
+BLINK_S = 0.6  # смена глаз открыты/закрыты даёт лобный всплеск, как у человека
+BLINK_UV = 60.0
+BLINK_HZ = 3.0
 
 
 class HeadbandSignal:
-    """Отсчёты 6 каналов в мкВ по частям; `closed` меняет альфу на O1 и O2."""
+    """Отсчёты 6 каналов в мкВ по частям; `closed` меняет альфу на O1 и O2, а каждая смена -
+    синфазный всплеск на Fp1 и Fp2."""
 
     def __init__(self, *, auto: bool = False) -> None:
         self.closed = False
         self._auto = auto
         self._sent = 0
+        self._was_closed = False
+        self._blink_left = 0
         self._rng = np.random.default_rng(6)
 
     def toggle(self) -> None:
@@ -41,10 +47,20 @@ class HeadbandSignal:
     def next_chunk(self, seconds: float = CHUNK_S) -> NDArray[np.float64]:
         if self._auto:
             self.closed = (self._sent / EEG_FS) % AUTO_PERIOD_S >= AUTO_PERIOD_S / 2
+        if self.closed != self._was_closed:
+            self._was_closed = self.closed
+            self._blink_left = round(BLINK_S * EEG_FS)
         occipital = synthetic_eeg_uv(seconds, self.closed, start=self._sent, noise_uv=NOISE_UV)
         out = self._rng.normal(0.0, NOISE_UV, (len(occipital), len(CHANNELS)))
         out[:, CHANNELS.index("O1")] = occipital[:, 0]
         out[:, CHANNELS.index("O2")] = occipital[:, 1]
+        blink = min(self._blink_left, len(out))
+        if blink:
+            t = (self._sent + np.arange(blink)) / EEG_FS
+            wave = BLINK_UV * np.sin(2 * np.pi * BLINK_HZ * t)
+            out[:blink, CHANNELS.index("Fp1")] += wave
+            out[:blink, CHANNELS.index("Fp2")] += wave
+            self._blink_left -= blink
         self._sent += len(occipital)
         return out
 
