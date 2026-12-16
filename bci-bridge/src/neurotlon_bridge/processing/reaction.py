@@ -26,6 +26,16 @@ class ScaleConfig:
     release_level: float = 0.8  # «устойчиво»: личное значение не ниже этого
     mean_s: float = 1.0  # значение - среднее за столько секунд (вместо медианы последних трёх)
     beta_rise_max: float = 0.4  # бета «закрыты» выросла сильнее на столько log10: напряжение шеи
+    dip_hold_s: float = (
+        3.0  # просадка альфы без лобного всплеска: держать не дольше; 0 - как раньше
+    )
+    dip_start: float = 0.7  # просадка: значение упало ниже этого при закрытых глазах
+    dip_debounce_s: float = (
+        0.0  # без лобных каналов: просадка короче этого игнорируется (дороже 0,6 с)
+    )
+    burst_uv: float = 55.0  # лобный всплеск: размах Fp1 и Fp2 (0,5-8 Гц, 0,5 с) не меньше
+    burst_corr: float = 0.9  # лобный всплеск: Fp1 и Fp2 синфазны (корреляция не ниже)
+    burst_lookback_s: float = 1.5  # всплеск не старше этого подтверждает открытие глаз
 
     def __post_init__(self) -> None:
         if not all(math.isfinite(float(v)) for v in vars(self).values()):
@@ -42,6 +52,12 @@ class ScaleConfig:
             raise ValueError("release_level: больше 0 и не больше 1")
         if self.mean_s < 0 or self.beta_rise_max < 0:
             raise ValueError("mean_s и beta_rise_max: не меньше 0")
+        if self.dip_hold_s < 0 or self.dip_debounce_s < 0 or self.burst_lookback_s < 0:
+            raise ValueError("dip_hold_s, dip_debounce_s и burst_lookback_s: не меньше 0")
+        if not 0 < self.dip_start <= 1:
+            raise ValueError("dip_start: больше 0 и не больше 1")
+        if self.burst_uv <= 0 or not -1 <= self.burst_corr <= 1:
+            raise ValueError("burst_uv: больше 0, burst_corr: от -1 до 1")
 
     @property
     def enabled(self) -> bool:
