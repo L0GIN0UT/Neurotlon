@@ -22,6 +22,15 @@ from .disciplines import (
     MIN_REACH_FORCE,
 )
 from .neuroplay import DEFAULT_EXE
+from .sound import (
+    DEFAULT_SOUND_ENABLED,
+    DEFAULT_SOUND_TICKS,
+    DEFAULT_SOUND_VOLUME,
+    MAX_SOUND_VOLUME,
+    MIN_SOUND_VOLUME,
+    SoundSettings,
+    is_sound_volume,
+)
 
 DISCIPLINES = ("darts", "football", "pong")
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
@@ -70,6 +79,13 @@ class LauncherConfig:
     circle_hold_s: float = DEFAULT_CIRCLE_HOLD_S  # дартс: круг прицела держит размер
     circle_expand_s: float = DEFAULT_CIRCLE_EXPAND_S  # дартс: и потом расширяется
     neuroplay_path: str = DEFAULT_EXE  # дартс: программа повязки, лаунчер запускает её сам
+    calibration_sound: bool = DEFAULT_SOUND_ENABLED  # сигналы смены блока в калибровке ЭЭГ
+    sound_volume: int = DEFAULT_SOUND_VOLUME  # процентов
+    sound_ticks: bool = DEFAULT_SOUND_TICKS  # тики 3-2-1 перед блоком
+
+    @property
+    def sound(self) -> SoundSettings:
+        return SoundSettings(self.calibration_sound, self.sound_volume, self.sound_ticks)
 
     def read_token(self) -> str:
         try:
@@ -209,6 +225,15 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         raise ConfigError(
             f"в [station] circle_expand_s — число {MIN_CIRCLE_EXPAND_S:g}…{MAX_CIRCLE_EXPAND_S:g}"
         )
+    sound_on = station.get("calibration_sound", DEFAULT_SOUND_ENABLED)
+    sound_ticks = station.get("sound_ticks", DEFAULT_SOUND_TICKS)
+    if not isinstance(sound_on, bool) or not isinstance(sound_ticks, bool):
+        raise ConfigError("в [station] calibration_sound и sound_ticks — true или false")
+    volume = station.get("sound_volume", DEFAULT_SOUND_VOLUME)
+    if not is_sound_volume(volume):
+        raise ConfigError(
+            f"в [station] sound_volume — целое число {MIN_SOUND_VOLUME}…{MAX_SOUND_VOLUME}"
+        )
     program = station.get("neuroplay_path", DEFAULT_EXE)
     if not isinstance(program, str) or not program.strip():
         raise ConfigError("в [station] neuroplay_path — путь к NeuroPlayPro.exe")
@@ -233,4 +258,7 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         circle_hold_s=float(hold),
         circle_expand_s=float(expand),
         neuroplay_path=program.strip(),
+        calibration_sound=sound_on,
+        sound_volume=volume,
+        sound_ticks=sound_ticks,
     )

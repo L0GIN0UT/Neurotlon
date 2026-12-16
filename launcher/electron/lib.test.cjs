@@ -269,3 +269,10 @@ test('stepAside keeps a windowed station windowed', () => {
   window.handlers.focus()
   assert.deepEqual(window.calls, [['minimize']])
 })
+
+test('autoplay is allowed for the process and for the station window', () => {
+  assert.equal(lib.AUTOPLAY_POLICY, 'no-user-gesture-required')
+  const main = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8')
+  assert.match(main, /commandLine\.appendSwitch\('autoplay-policy', lib\.AUTOPLAY_POLICY\)/)
+  assert.match(main, /autoplayPolicy: lib\.AUTOPLAY_POLICY/)
+})

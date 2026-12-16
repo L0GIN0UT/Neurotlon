@@ -14,6 +14,8 @@ const lib = require('./lib.cjs')
 
 const SCHEME = 'app'
 
+app.commandLine.appendSwitch('autoplay-policy', lib.AUTOPLAY_POLICY)
+
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ])
@@ -306,6 +308,7 @@ function createWindow(port, token) {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      autoplayPolicy: lib.AUTOPLAY_POLICY,
       devTools: options.dev,
     },
   })

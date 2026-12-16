@@ -36,6 +36,7 @@ import {
 } from './calibration.ts'
 import type { CalibratingState } from './calibration.ts'
 import { EyesPanel, IntroPanel } from './EegPanels.tsx'
+import { useCalibrationSound } from './useCalibrationSound.ts'
 import { Chip } from './Frame.tsx'
 import { Icon } from './Icon.tsx'
 import type { IconName } from './Icon.tsx'
@@ -653,6 +654,7 @@ export function CalibrationScreen({
   const active = activeStep(state)
   const failed = state.steps.find((s) => s.status === 'failed')
   const lost = state.link === 'lost'
+  useCalibrationSound(state.steps.find(isEegStep), state.sound)
 
   const stage = calibrationStage(state)
   const review = stage === 'review'

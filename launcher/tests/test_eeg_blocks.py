@@ -353,7 +353,7 @@ BASE: dict[str, Any] = {"server_url": "https://x", "token_file": "t", "game": {"
 
 def test_new_stand_defaults(tmp_path: Path) -> None:
     config = parse_config(BASE, tmp_path)
-    assert (config.circle_hold_s, config.circle_expand_s) == (1.0, 3.0)
+    assert (config.circle_hold_s, config.circle_expand_s) == (2.0, 3.0)
     assert config.neuroplay_path.endswith("NeuroPlayPro.exe")
 
 
@@ -364,7 +364,7 @@ def test_settings_of_the_previous_version_are_ignored(tmp_path: Path) -> None:
         "station": {"eeg_task": "count", "dot_speed": "calm"},
         "bridge": {"mode": "hardware", "eeg_method": "alpha"},
     }
-    assert parse_config(old, tmp_path).circle_hold_s == 1.0
+    assert parse_config(old, tmp_path).circle_hold_s == 2.0
 
 
 @pytest.mark.parametrize(
