@@ -840,7 +840,7 @@ class HardwareSource:
                     signal,
                     sensor,
                     clock,
-                    EegProcessor(config.eeg, EEG_NOMINAL_HZ, clock, eeg_trace),
+                    EegProcessor(config.eeg, EEG_NOMINAL_HZ, clock, eeg_trace, config.eeg_scale),
                     config.contact,
                     config.link,
                     config.recovery,

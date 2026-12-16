@@ -20,13 +20,14 @@ from .processing.contact import ContactConfig
 from .processing.emg import EmgConfig
 from .processing.eyes import EyesConfig
 from .processing.link import LinkConfig
+from .processing.reaction import ScaleConfig
 from .source import resolve_signals
 
 CONFIG_NAME = "bridge.toml"
 DEFAULT_SCAN_S = 12.0
 MAX_TTL_H = 24.0 * 7
 # прежние разделы и ключи (BrainBit): в старых bridge.toml они есть, мост их не читает
-OBSOLETE_SECTIONS = ("alpha", "eeg_blocks", "eeg_scale")
+OBSOLETE_SECTIONS = ("alpha", "eeg_blocks")
 OBSOLETE_KEYS: dict[str, frozenset[str]] = {
     "eeg": frozenset(
         {
@@ -78,6 +79,7 @@ class BridgeConfig:
     scan_s: float = DEFAULT_SCAN_S
     emg: EmgConfig = field(default_factory=EmgConfig)
     eeg: EyesConfig = field(default_factory=EyesConfig)
+    eeg_scale: ScaleConfig = field(default_factory=ScaleConfig)
     burst: BurstConfig = field(default_factory=BurstConfig)
     link: LinkConfig = field(default_factory=LinkConfig)
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
@@ -115,7 +117,7 @@ def load_config(path: Path | None) -> BridgeConfig:
 
 
 def parse_config(data: dict[str, Any]) -> BridgeConfig:
-    sections = {"devices", "emg", "eeg", "burst", "link", "calibration", "contact"}
+    sections = {"devices", "emg", "eeg", "eeg_scale", "burst", "link", "calibration", "contact"}
     unknown = set(data) - sections - {"debug", "recovery", *OBSOLETE_SECTIONS}
     if unknown:
         raise ConfigError(f"неизвестные разделы: {', '.join(sorted(unknown))}")
@@ -135,6 +137,7 @@ def parse_config(data: dict[str, Any]) -> BridgeConfig:
         scan_s=float(scan_s),
         emg=_section(EmgConfig, data.get("emg", {}), "emg"),
         eeg=_section(EyesConfig, _current(data, "eeg"), "eeg"),
+        eeg_scale=_section(ScaleConfig, _scale_keys(data), "eeg_scale"),
         burst=_section(BurstConfig, data.get("burst", {}), "burst"),
         link=_section(LinkConfig, data.get("link", {}), "link"),
         calibration=_section(CalibrationConfig, data.get("calibration", {}), "calibration"),
@@ -154,6 +157,17 @@ def contact_config(path: Path | None) -> ContactConfig:
     except ConfigError as exc:
         log.warning("пороги посадки электродов по умолчанию: %s", exc)
         return ContactConfig()
+
+
+def _scale_keys(data: dict[str, Any]) -> dict[str, Any]:
+    """`[eeg_scale]`: так назывался раздел прежней версии (BrainBit), в старых `bridge.toml` он
+    есть с другими ключами. Незнакомые ключи пропускаются с предупреждением, а не ломают запуск."""
+    raw: dict[str, Any] = data.get("eeg_scale", {})
+    known = {f.name for f in dataclasses.fields(ScaleConfig)}
+    ignored = sorted(set(raw) - known)
+    if ignored:
+        log.warning("[eeg_scale]: ключи не используются: %s", ", ".join(ignored))
+    return {key: value for key, value in raw.items() if key in known}
 
 
 def _current(data: dict[str, Any], section: str) -> dict[str, Any]:
