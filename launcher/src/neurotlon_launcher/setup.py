@@ -29,6 +29,7 @@ from .config import (
     DEFAULT_BRIDGE_HOST,
     DEFAULT_BRIDGE_PORT,
     RECORDINGS_DIR,
+    SETTINGS_VERSION,
     ConfigError,
     is_circle_expand,
     is_circle_hold,
@@ -369,6 +370,7 @@ class SetupService:
             f"server_url = {_toml(url)}",
             f"token_file = {_toml(TOKEN_FILE)}",
             'data_dir = "data"',
+            f"settings_version = {SETTINGS_VERSION}",
         ]
         if ca_file is not None:
             lines.append(f"ca_file = {_toml(str(ca_file))}")

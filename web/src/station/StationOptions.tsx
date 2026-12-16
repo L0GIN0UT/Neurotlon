@@ -101,7 +101,7 @@ function CircleOptions({ fields, setFields }: Omit<OptionProps, 'state'>) {
       <SecondsOption
         id="circle-hold"
         label={t.SETUP.circleHold}
-        value={fields.circle_hold_s ?? 1}
+        value={fields.circle_hold_s ?? 2}
         list={HOLD_SECONDS}
         onChange={(circle_hold_s) => setFields((f) => ({ ...f, circle_hold_s }))}
       />

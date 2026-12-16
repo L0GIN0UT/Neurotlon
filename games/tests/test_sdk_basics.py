@@ -339,9 +339,7 @@ def test_rule_defaults_match_schema(discipline: str, schema_name: str) -> None:
     for name, spec in schema["$defs"][schema_name]["properties"].items():
         if "$ref" in spec:  # поле может ссылаться на общее определение
             spec = schema["$defs"][spec["$ref"].rsplit("/", 1)[1]]
-        # игры уже держат круг дартса 2 с; в схеме пока может стоять прежнее значение 1
-        allowed = (1.0, 2.0) if name == "circle_hold_s" else (getattr(rules, name),)
-        assert spec["default"] in allowed, name
+        assert spec["default"] == getattr(rules, name), name
 
 
 def test_launch_reads_rules_of_its_discipline_only() -> None:
