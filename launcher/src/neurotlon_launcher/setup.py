@@ -38,6 +38,12 @@ from .config import (
 from .disciplines import DEFAULT_CIRCLE_EXPAND_S, DEFAULT_CIRCLE_HOLD_S, DEFAULT_REACH_FORCE
 from .neuroplay import DEFAULT_EXE
 from .sensors import SensorService, duplicate_devices, missing_roles, roles_for
+from .sound import (
+    DEFAULT_SOUND_ENABLED,
+    DEFAULT_SOUND_TICKS,
+    DEFAULT_SOUND_VOLUME,
+    is_sound_volume,
+)
 
 TOKEN_FILE = "station.token"
 MIN_TOKEN_LENGTH = 16
@@ -56,6 +62,7 @@ SENSORS_DUPLICATE = "Один и тот же датчик назначен дв�
 REACH_BAD = "Порог долёта: выберите значение из списка"
 HOLD_BAD = "Круг держится после открытия глаз: выберите значение из списка"
 EXPAND_BAD = "Круг расходится: выберите значение из списка"
+VOLUME_BAD = "Громкость: число от 0 до 100"
 
 URL_REQUIRED = "Введите адрес сервера, например https://192.168.1.10"
 URL_SCHEME = "Адрес должен начинаться с https://: токен станции не отправляется открыто"
@@ -104,6 +111,9 @@ class SetupForm:
     single_sensor: bool = False  # футбол: запасной режим с одним датчиком
     record_signals: bool = False  # отладка: мост пишет сигналы датчиков на диск
     reach_force: float = DEFAULT_REACH_FORCE  # дартс и футбол: с этой силы рывка долетает
+    calibration_sound: bool = DEFAULT_SOUND_ENABLED  # сигналы смены блока в калибровке ЭЭГ
+    sound_volume: int = DEFAULT_SOUND_VOLUME  # процентов
+    sound_ticks: bool = DEFAULT_SOUND_TICKS  # тики 3-2-1 перед блоком
 
 
 @dataclass(frozen=True)
@@ -175,6 +185,9 @@ class SetupService:
             "single_sensor": False,
             "record_signals": False,
             "reach_force": DEFAULT_REACH_FORCE,
+            "calibration_sound": DEFAULT_SOUND_ENABLED,
+            "sound_volume": DEFAULT_SOUND_VOLUME,
+            "sound_ticks": DEFAULT_SOUND_TICKS,
             "has_token": bool(self.saved_token()),
         }
         try:
@@ -193,6 +206,9 @@ class SetupService:
         form["single_sensor"] = config.single_sensor
         form["record_signals"] = config.record_signals
         form["reach_force"] = config.reach_force
+        form["calibration_sound"] = config.calibration_sound
+        form["sound_volume"] = config.sound_volume
+        form["sound_ticks"] = config.sound_ticks
         if config.bridge_mode in ("hardware", "emulate"):
             form["sensors"] = config.bridge_mode
         elif self.sensors.available:
@@ -236,6 +252,8 @@ class SetupService:
         url = form.server_url.strip().rstrip("/")
         if not is_reach_force(form.reach_force):
             return url, "", None, REACH_BAD
+        if not is_sound_volume(form.sound_volume):
+            return url, "", None, VOLUME_BAD
         if not is_circle_hold(form.circle_hold_s):
             return url, "", None, HOLD_BAD
         if not is_circle_expand(form.circle_expand_s):
@@ -366,6 +384,9 @@ class SetupService:
             f"single_sensor = {'true' if form.single_sensor else 'false'}",
             f"record_signals = {'true' if form.record_signals else 'false'}",
             f"reach_force = {float(form.reach_force)}",
+            f"calibration_sound = {'true' if form.calibration_sound else 'false'}",
+            f"sound_volume = {int(form.sound_volume)}",
+            f"sound_ticks = {'true' if form.sound_ticks else 'false'}",
             "",
             "[game]",
             f"command = [{_toml(str(game))}]",

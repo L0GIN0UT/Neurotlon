@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react'
 import { DEFAULT_REACH_FORCE, REACH_PERCENTS } from './calibration.ts'
 import { BreakablePath, Notice } from './Notice.tsx'
 import { Select } from './Select.tsx'
+import { DEFAULT_SOUND, playTest } from './sound.ts'
 import * as t from './texts.ts'
 import type { SetupFields, StateView } from './types.ts'
 
@@ -136,6 +138,75 @@ export function StationOptions({ state, fields, setFields }: OptionProps) {
           {state.roles_hint}
         </Notice>
       )}
+    </div>
+  )
+}
+
+/** Звук калибровки ЭЭГ: только там, где она есть (дартс). */
+export function SoundOption({ state, fields, setFields }: OptionProps) {
+  const stopTest = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopTest.current?.(), [])
+  if (state.discipline !== 'darts') return null
+  const enabled = fields.calibration_sound ?? DEFAULT_SOUND.enabled
+  const volume = fields.sound_volume ?? DEFAULT_SOUND.volume
+  const ticks = fields.sound_ticks ?? DEFAULT_SOUND.ticks
+  return (
+    <div className="setup-field setup-sound" data-testid="calibration-sound">
+      <div className="setup-sound-row">
+        <label className="setup-check-row">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => {
+              const calibration_sound = event.target.checked
+              setFields((f) => ({ ...f, calibration_sound }))
+            }}
+          />
+          <span>{t.SETUP.calibrationSound}</span>
+        </label>
+        <button
+          type="button"
+          className="setup-action"
+          data-testid="sound-test"
+          onClick={() => {
+            stopTest.current?.()
+            stopTest.current = playTest(volume)
+          }}
+        >
+          {t.SETUP.soundTest}
+        </button>
+      </div>
+      <label className="setup-sound-row setup-volume">
+        <span className="setup-label" id="setup-volume-label">
+          {t.SETUP.soundVolume}
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={volume}
+          disabled={!enabled}
+          aria-labelledby="setup-volume-label"
+          onChange={(event) => {
+            const sound_volume = Number(event.target.value)
+            setFields((f) => ({ ...f, sound_volume }))
+          }}
+        />
+        <output data-testid="sound-volume">{volume} %</output>
+      </label>
+      <label className="setup-check-row setup-ticks">
+        <input
+          type="checkbox"
+          checked={ticks}
+          disabled={!enabled}
+          onChange={(event) => {
+            const sound_ticks = event.target.checked
+            setFields((f) => ({ ...f, sound_ticks }))
+          }}
+        />
+        <span>{t.SETUP.soundTicks}</span>
+      </label>
     </div>
   )
 }

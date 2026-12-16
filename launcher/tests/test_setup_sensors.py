@@ -697,6 +697,9 @@ def test_only_the_station_setting_decides_the_roles_and_is_saved(
         "single_sensor": True,
         "record_signals": False,
         "reach_force": 0.6,
+        "calibration_sound": True,
+        "sound_volume": 60,
+        "sound_ticks": False,
     }
     assert made.service.defaults()["single_sensor"] is True
     made.station.stop()
