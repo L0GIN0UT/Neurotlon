@@ -33,7 +33,8 @@ namespace Neurotlon.Games.Darts
         public float CircleMaxFactor = 1.10f;       // самая большая окружность прицела: во столько раз больше мишени
         // самая маленькая: край зелёной зоны, при ней любой долетевший бросок даёт 2 очка
         public float CircleMinRadius { get { return TwoPointRadius; } }
-        public float FullValue = 0.95f;             // eeg не ниже этого при закрытых глазах считается максимумом
+        public float EegAverageSeconds = 1f;        // цель сужения: среднее eeg за это время с закрытыми глазами
+        public float CircleTailSeconds = 1f;        // на столько запаздывает расширение: value падает раньше eyes_closed
         public float CircleHoldSeconds = NeurotlonProtocol.CircleHoldDefault;       // launch.rules.circle_hold_s
         public float CircleExpandSeconds = NeurotlonProtocol.CircleExpandDefault;   // launch.rules.circle_expand_s
         public float NarrowFrom = 0.6f;             // круг «узкий»: сузился не меньше чем на эту долю диапазона

@@ -62,20 +62,69 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(1, DartsRules.PointsFor(t, Closed().Radius + 0.001f, 0f));
         }
 
+        [TestCase(0f)]
+        [TestCase(0.25f)]
+        [TestCase(0.75f)]
         [TestCase(0.95f)]
         [TestCase(0.97f)]
         [TestCase(1f)]
-        public void AValueCloseToOneCountsAsTheMaximum(float value)
+        public void TheRadiusIsLinearInTheValue(float value)
         {
+            var t = new DartsTuning();
             var c = Closed(value);
-            Assert.AreEqual(1f, c.Narrowness);
-            Assert.AreEqual(new DartsTuning().TwoPointRadius, c.Radius);
+            Assert.AreEqual(value, c.Narrowness, 1e-5f);
+            Assert.AreEqual(t.CircleMaxRadius + (t.CircleMinRadius - t.CircleMaxRadius) * value, c.Radius, 1e-5f);
+        }
+
+        // Value качается: круг идёт к среднему за секунду, а не к наибольшему.
+        [Test]
+        public void TheTargetIsTheMeanOfTheLastSecond()
+        {
+            var c = NewCircle();
+            for (int i = 0; i < 1600; i++) c.Step(Dt, i % 2 == 0 ? 0.5f : 0.9f, true);
+            Assert.AreEqual(0.7f, c.Narrowness, 0.01f);
         }
 
         [Test]
-        public void ALowerValueDoesNotReachTheGreenZone()
+        public void OlderThanASecondIsForgotten()
         {
-            Assert.AreEqual(0.94f, Closed(0.94f).Narrowness, 1e-5f);
+            var c = Closed(1f);
+            Run(c, 8f, 0.6f, true);
+            Assert.AreEqual(0.6f, c.Narrowness, 1e-5f);
+        }
+
+        [Test]
+        public void TheWindowIsASetting()
+        {
+            var t = new DartsTuning { EegAverageSeconds = 4f, CircleTailSeconds = 0f, EegSmoothSeconds = 0.001f };
+            var c = new DartsEyesCircle(t);
+            Run(c, 4f, 0.4f, true);
+            Run(c, 1f, 0.8f, true);
+            Assert.AreEqual(0.5f, c.Narrowness, 0.01f);
+        }
+
+        // Открытые глаза и недействительные отсчёты в среднее не входят.
+        [Test]
+        public void OpenEyesAndInvalidSamplesAreNotAveraged()
+        {
+            var c = NewCircle();
+            Run(c, 3f, 0.1f, false);
+            Run(c, 0.5f, 0.8f, true);
+            Run(c, 3f, null, false);
+            Run(c, 8f, 0.8f, true);
+            Assert.AreEqual(0.8f, c.Narrowness, 1e-5f);
+        }
+
+        // Открывание глаз: value падает раньше, чем eyes_closed становится false. Круг от этого не расширяется.
+        [TestCase(0.3f)]
+        [TestCase(0.9f)]
+        public void TheFallBeforeTheEyesOpenDoesNotWidenTheHeldCircle(float tail)
+        {
+            var c = Closed(0.9f);
+            int n = (int)System.Math.Round(tail / Dt);
+            for (int i = 1; i <= n; i++) c.Step(Dt, 0.9f - 0.49f * i / n, true);
+            Run(c, 0.9f, 0.1f, false);
+            Assert.AreEqual(0.9f, c.Narrowness, 1e-5f);
         }
 
         [Test]
@@ -87,15 +136,20 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.Less(c.Narrowness, 0.1f);
         }
 
-        // К моменту открытия value уже упал (гистерезис моста): держится самый узкий круг.
         [Test]
-        public void AFallingValueDoesNotWidenItWhileTheEyesAreClosed()
+        public void ALowerValueWidensItSmoothlyWhileTheEyesAreClosed()
         {
             var c = Closed(0.9f);
-            Run(c, 2f, 0.45f, true);
-            Assert.AreEqual(0.9f, c.Narrowness, 1e-5f);
-            c.Step(Dt, 0.4f, false);
-            Assert.AreEqual(0.9f, c.Narrowness, 1e-5f);
+            Run(c, 0.9f, 0.45f, true);
+            Assert.AreEqual(0.9f, c.Narrowness, 1e-5f, "расширение запаздывает на секунду");
+            float before = c.Narrowness;
+            for (int i = 0; i < 800; i++)
+            {
+                c.Step(Dt, 0.45f, true);
+                Assert.That(before - c.Narrowness, Is.InRange(-1e-6f, 0.02f), "без скачков");
+                before = c.Narrowness;
+            }
+            Assert.AreEqual(0.45f, c.Narrowness, 1e-5f);
         }
 
         [Test]
@@ -106,7 +160,7 @@ namespace Neurotlon.Games.Darts.Tests
         }
 
         [Test]
-        public void AfterOpeningItHoldsOneSecondAndGrowsForThree()
+        public void AfterOpeningItHoldsAndGrows()
         {
             var c = Closed();
             Run(c, 1f, 0.2f, false);
@@ -115,6 +169,17 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.AreEqual(0.5f, c.Narrowness, 0.01f, "половина расхождения");
             Run(c, 1.5f, 0.2f, false);
             Assert.AreEqual(0f, c.Narrowness, 0.01f);
+        }
+
+        [Test]
+        public void ByDefaultItHoldsTwoSeconds()
+        {
+            var c = new DartsEyesCircle(new DartsTuning());
+            Run(c, 8f, 1f, true);
+            Run(c, 2f, 0.2f, false);
+            Assert.AreEqual(1f, c.Narrowness, 5e-3f);
+            Run(c, 1.5f, 0.2f, false);
+            Assert.AreEqual(0.5f, c.Narrowness, 0.01f);
         }
 
         [TestCase(0f, 3f)]
@@ -141,8 +206,8 @@ namespace Neurotlon.Games.Darts.Tests
             var c = Closed();
             Run(c, 2.5f, 0.2f, false);
             float size = c.Narrowness;
-            Run(c, 3f, 0.4f, true);
-            Assert.AreEqual(size, c.Narrowness, 1e-5f, "слабый value не расширяет");
+            c.Step(Dt, 0.8f, true);
+            Assert.AreEqual(size, c.Narrowness, 0.01f, "без скачка");
             Run(c, 8f, 0.8f, true);
             Assert.AreEqual(0.8f, c.Narrowness, 1e-5f);
             Run(c, 0.9f, 0.2f, false);
