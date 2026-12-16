@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 from neurotlon_contracts.eeg_blocks import BLOCKS
 
 from ..source import CalibrationProgress, Clock, Reading
+from .dip import FALL_PER_S, MIN_EVENT_S, DipGuard
 from .eyes import (
     FAILURE_REASONS,
     LOST_DATA_REASON,
@@ -33,6 +34,7 @@ from .eyes import (
     evaluate,
     window_features,
 )
+from .frontal import BurstCheck, FrontalBurst
 from .reaction import CeilingRelease, ScaleConfig
 from .trace import TraceRow, TraceSink
 
@@ -93,12 +95,16 @@ class EegProcessor:
         self._values: deque[float] = deque(maxlen=cfg.smooth_n)  # для `eyes_closed`: быстро
         self._means: deque[float] = deque(maxlen=1)  # для значения: среднее за `mean_s`
         self._value: float | None = None
+        self._fall_from: float | None = None  # после удержания просадки значение падает плавно
+        self._burst: bool | None = None  # лобный всплеск на этом шаге; None - лобных данных нет
         self._artifact = False
         self._filter: BandFilter | None = None
         self._raw: deque[NDArray[np.float64]] = deque()
         self._filtered: deque[NDArray[np.float64]] = deque()
         self._since_step = 0
         self._last_push: float | None = None
+        self._guard: DipGuard | None = None
+        self._frontal: FrontalBurst | None = None
         self._window_n = self._step_n = 1
         self.fs = 0.0
         self.set_fs(fs)
@@ -114,6 +120,9 @@ class EegProcessor:
         self._window_n = round(self.cfg.window_s * fs)
         self._step_n = max(1, int(self.cfg.step_s * fs))
         self._means = deque(maxlen=self._mean_n())
+        self._guard = DipGuard(self.scale_cfg, self._step_n / fs, self.cfg.open_at)
+        check = BurstCheck(self.scale_cfg.burst_uv, self.scale_cfg.burst_corr)
+        self._frontal = FrontalBurst(fs, check)
         self._raw = deque(maxlen=self._window_n)
         self._filtered = deque(maxlen=self._window_n)
         self._last_push = None
@@ -207,10 +216,13 @@ class EegProcessor:
         self._clear_value()
 
     # --- поток ---
-    def push(self, o_uv: NDArray[np.float64]) -> None:
-        """Форма (n, 2): O1 и O2 в мкВ."""
+    def push(self, o_uv: NDArray[np.float64], fp_uv: NDArray[np.float64] | None = None) -> None:
+        """Форма (n, 2): O1 и O2 в мкВ; `fp_uv` - Fp1 и Fp2 тех же отсчётов, если они есть в
+        потоке (без них просадки альфы отличаются от открытия только выдержкой)."""
         if o_uv.ndim != 2 or o_uv.shape[1] != CHANNELS or len(o_uv) == 0:
             return
+        if fp_uv is None or fp_uv.shape != o_uv.shape:
+            fp_uv = np.full(o_uv.shape, np.nan)
         now = self._clock()
         if self._last_push is not None and now - self._last_push > self.cfg.gap_ms / 1000.0:
             self._restart_stream()
@@ -229,6 +241,8 @@ class EegProcessor:
                 self._filter = BandFilter(self.fs, self.cfg)
             self._filtered.extend(self._filter.push(chunk))
             self._raw.extend(chunk)
+            if self._frontal is not None:
+                self._frontal.push(fp_uv[start - take : start])
             self._count(chunk, end_t)
             self._since_step += take
             if self._since_step >= self._step_n:
@@ -249,14 +263,19 @@ class EegProcessor:
         self._values.clear()
         self._means.clear()
         self._value = None
+        self._fall_from = None
         self._artifact = False
         self._gate.reset()
+        if self._guard is not None:
+            self._guard.reset()
 
     def _restart_stream(self) -> None:
         """Обрыв данных: окно набирается заново, пока оно неполное, значения нет (`stale`)."""
         self._filter = None
         self._raw.clear()
         self._filtered.clear()
+        if self._frontal is not None:
+            self._frontal.reset()
         self._since_step = 0
         self._clear_value()
 
@@ -288,6 +307,7 @@ class EegProcessor:
                 counted = run.schedule.counted_range(index)
                 if counted.start <= run.seen_n - self._window_n and run.seen_n <= counted.stop:
                     block.append(window)
+        self._burst = None if self._frontal is None else self._frontal.state()
         if self._scale is not None:
             self._update_value(self._scale, window)
         self._emit_trace(window)
@@ -299,18 +319,43 @@ class EegProcessor:
         raw = scale.value(window.s)
         self._values.append(raw)
         quick = float(np.median(np.asarray(self._values)))
-        closed = self._gate.update(quick)  # глаза по личному значению, потолок их не трогает
         personal = quick
         if self._means.maxlen:
             self._means.append(raw)
             personal = float(np.mean(np.asarray(self._means)))
+        guard = self._guard
+        verdict = "normal"
+        if guard is not None:
+            guard.watch(personal, self._burst)
+            verdict = guard.judge(self._gate.closed, quick)
+            self._mark_dip(guard)
+        # глаза по личному значению, потолок их не трогает; просадка без всплеска их не открывает
+        closed = True if verdict == "hold" else self._gate.update(quick)
+        dt = self._step_n / self.fs
         ceiling = self._ceiling
-        if ceiling is None:
-            self._value = personal
-            return
-        if ceiling.update(personal, closed, self._step_n / self.fs):
+        if ceiling is not None and ceiling.update(personal, closed, dt):
             self._mark_release(ceiling)
-        self._value = ceiling.cap(personal)
+        shown = personal
+        if guard is not None and math.isfinite(guard.held):
+            shown = max(personal, guard.held)  # держим прежний уровень, не поднимая выше личного
+        elif self._fall_from is not None:
+            shown = max(personal, self._fall_from - FALL_PER_S * dt)
+            self._fall_from = None if shown <= personal else shown
+        self._value = shown if ceiling is None else ceiling.cap(shown)
+
+    def _mark_dip(self, guard: DipGuard) -> None:
+        end = guard.last_end
+        if end is None:
+            return
+        if end.expired and end.frontal and self._value is not None:
+            self._fall_from = self._value  # просадка затянулась: честно падаем с удержанного
+        if end.duration_s < MIN_EVENT_S - 1e-9:
+            return  # короткое колебание в журнал не пишем
+        numbers = _finite(duration_s=end.duration_s, expired=float(end.expired))
+        self._marks.append(EegMark("dip_ignored", self._clock(), numbers=numbers))
+        log.info(
+            "просадка альфы без лобного всплеска %.1f с: глаза считались закрытыми", end.duration_s
+        )
 
     def _mark_release(self, ceiling: CeilingRelease) -> None:
         numbers = _finite(ceiling=ceiling.base, held_s=ceiling.held_s)

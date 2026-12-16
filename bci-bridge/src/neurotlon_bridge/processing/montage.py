@@ -8,6 +8,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 OCCIPITAL = ("O1", "O2")
+FRONTAL = ("Fp1", "Fp2")
 
 
 def pick(
