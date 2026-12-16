@@ -541,6 +541,7 @@ def test_football_has_no_argument_that_picks_the_sensors() -> None:
         "--debug-score",
         "--element",
         "--fps",
+        "--keeper-seed",
         "--record",
         "--record-all",
         "--record-seconds",
