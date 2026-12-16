@@ -287,7 +287,12 @@ function stepAside(window, { kiosk, fullscreen }) {
   window.once('focus', back)
 }
 
+// Звук калибровки ЭЭГ играет в момент смены блока, без нажатия: окну разрешено автовоспроизведение
+// (и для окна, и для процесса), иначе Chromium держит звуковой контекст остановленным.
+const AUTOPLAY_POLICY = 'no-user-gesture-required'
+
 module.exports = {
+  AUTOPLAY_POLICY,
   stepAside,
   AUTO_RETRIES,
   EXIT_RESTART,

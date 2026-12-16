@@ -8,7 +8,7 @@ import { Notice } from './Notice.tsx'
 import { ScrollColumn } from './ScrollColumn.tsx'
 import { Select } from './Select.tsx'
 import { SensorsSection } from './SensorsSection.tsx'
-import { ReachOption, RecordOption, StationOptions } from './StationOptions.tsx'
+import { ReachOption, RecordOption, SoundOption, StationOptions } from './StationOptions.tsx'
 import * as t from './texts.ts'
 import type { Command, SetupFields, StateView } from './types.ts'
 
@@ -244,6 +244,7 @@ export function SetupScreen({
               <div className="setup-options">
                 <StationOptions state={state} fields={fields} setFields={setFields} />
                 <ReachOption state={state} fields={fields} setFields={setFields} />
+                <SoundOption state={state} fields={fields} setFields={setFields} />
               </div>
             </ScrollColumn>
             {state.sensors_available && (
@@ -332,6 +333,9 @@ function same(a: SetupFields, b: SetupFields): boolean {
     a.sensors === b.sensors &&
     a.single_sensor === b.single_sensor &&
     a.record_signals === b.record_signals &&
-    a.reach_force === b.reach_force
+    a.reach_force === b.reach_force &&
+    a.calibration_sound === b.calibration_sound &&
+    a.sound_volume === b.sound_volume &&
+    a.sound_ticks === b.sound_ticks
   )
 }

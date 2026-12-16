@@ -43,6 +43,12 @@ export interface SetupFormView {
   record_signals: boolean
   /** Дартс и футбол: порог долёта, доля личного максимума 0.35…0.9. */
   reach_force: number
+  /** Звук калибровки ЭЭГ; у старого ядра нет (тогда включён, 60 %, без тиков). */
+  calibration_sound?: boolean
+  /** Громкость звука, процентов 0…100. */
+  sound_volume?: number
+  /** Тики 3-2-1 на отсчёте перед блоком. */
+  sound_ticks?: boolean
 }
 
 export type ElectrodeName = 'Fp1' | 'Fp2' | 'T3' | 'T4' | 'O1' | 'O2'
@@ -181,6 +187,8 @@ export type StateView =
       electrodes?: ElectrodeView[] | null
       /** Настройка стенда: порог долёта; у старого ядра нет. */
       reach_force?: number
+      /** Звук калибровки ЭЭГ; у старого ядра нет. */
+      sound?: { enabled: boolean; volume: number; ticks: boolean }
       steps: CalibrationStepView[]
       current: string | number | null
       ready: boolean

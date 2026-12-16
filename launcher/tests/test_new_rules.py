@@ -397,7 +397,7 @@ def test_game_starts_only_after_the_blocks_and_gets_signals_and_rules() -> None:
     request = rig.runner.requests[0]
     assert (request.signals, request.rules, request.max_points) == (
         ("eeg", "emg"),
-        {"throws": 3, "reach_force": 0.6, "circle_hold_s": 1.0, "circle_expand_s": 3.0},
+        {"throws": 3, "reach_force": 0.6, "circle_hold_s": 2.0, "circle_expand_s": 3.0},
         6,
     )
 

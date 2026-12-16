@@ -160,6 +160,10 @@ export const SETUP = {
   recordSignalsWarning: 'Файлы содержат биосигналы участников: после отладки удалите',
   recordSignalsFolder: 'Папка записей',
   reachForce: 'Порог долёта',
+  calibrationSound: 'Звук калибровки',
+  soundVolume: 'Громкость',
+  soundTicks: 'Тики 3-2-1 перед блоком',
+  soundTest: 'Проверить звук',
   singleSensor: 'Один датчик (запасной режим)',
   footballRoles: {
     emg_left: 'Датчик 1 (влево)',

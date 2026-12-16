@@ -31,6 +31,7 @@ from .neuroplay import DEFAULT_EXE, NEUROPLAY_OPEN, NeuroPlayControl, NeuroPlayF
 from .sensor_session import MAX_ID, SensorSession
 from .sensors import SCAN_SECONDS, SensorDevice, roles_for
 from .setup import OFFLINE, CheckResult, SetupForm, SetupService
+from .sound import DEFAULT_SOUND_ENABLED, DEFAULT_SOUND_TICKS, DEFAULT_SOUND_VOLUME
 from .web_bridge import CommandRejected, LiveState
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,18 @@ def form_from(value: Any) -> SetupForm | None:
     if not isinstance(reach, int | float) or isinstance(reach, bool):
         return None
     fields["reach_force"] = float(reach)  # границы проверяет `SetupService`
+    sound_on = value.get("calibration_sound", DEFAULT_SOUND_ENABLED)
+    ticks = value.get("sound_ticks", DEFAULT_SOUND_TICKS)
+    volume = value.get("sound_volume", DEFAULT_SOUND_VOLUME)
+    if not isinstance(sound_on, bool) or not isinstance(ticks, bool):
+        return None
+    if not isinstance(volume, int) or isinstance(volume, bool):
+        return None
+    fields["calibration_sound"], fields["sound_ticks"], fields["sound_volume"] = (
+        sound_on,
+        ticks,
+        volume,
+    )
     for key, default in (
         ("circle_hold_s", DEFAULT_CIRCLE_HOLD_S),
         ("circle_expand_s", DEFAULT_CIRCLE_EXPAND_S),
@@ -210,6 +223,9 @@ class SetupStation(LiveState):
                             "single_sensor",
                             "record_signals",
                             "reach_force",
+                            "calibration_sound",
+                            "sound_volume",
+                            "sound_ticks",
                         )
                     },
                     "has_token": defaults["has_token"],

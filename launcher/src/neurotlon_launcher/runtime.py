@@ -87,6 +87,7 @@ class StationRuntime:
             circle_hold_s=config.circle_hold_s,
             circle_expand_s=config.circle_expand_s,
             reach_force=config.reach_force,
+            sound=config.sound,
         )
         # дартс берёт ЭЭГ у NeuroPlayPro; на эмуляторе программа не нужна
         self.neuroplay: NeuroPlayControl | None = None
