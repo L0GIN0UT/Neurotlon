@@ -20,6 +20,7 @@ MESSAGES: list[protocol.Message] = [
     protocol.Calibration("emg", "rest", "running", progress=0.4),
     protocol.Calibration("emg", "rest", "done"),
     protocol.Calibration("eeg", "blocks", "failed", reason="нет контакта", fallback=True),
+    protocol.Calibration("eeg", "blocks", "done", progress=1.0, reaction=0.98),
     protocol.Calibrate("emg", "contract"),
     protocol.Reset(),
     protocol.Hello((("eeg", "connected"), ("emg", "emulated")), features=()),

@@ -33,6 +33,7 @@ from .eyes import (
     evaluate,
     window_features,
 )
+from .reaction import CeilingRelease, ScaleConfig
 from .trace import TraceRow, TraceSink
 
 log = logging.getLogger(__name__)
@@ -72,9 +73,16 @@ def _finite(**numbers: float) -> dict[str, float]:
 
 class EegProcessor:
     def __init__(
-        self, cfg: EyesConfig, fs: float, clock: Clock, trace: TraceSink | None = None
+        self,
+        cfg: EyesConfig,
+        fs: float,
+        clock: Clock,
+        trace: TraceSink | None = None,
+        scale_cfg: ScaleConfig | None = None,
     ) -> None:
         self.cfg = cfg
+        self.scale_cfg = ScaleConfig() if scale_cfg is None else scale_cfg
+        self._ceiling: CeilingRelease | None = None
         self._clock = clock
         self._trace = trace
         self._gate = EyesGate(cfg.closed_at, cfg.open_at)
@@ -82,7 +90,8 @@ class EegProcessor:
         self._scale: EyesScale | None = None
         self._run: _Run | None = None
         self._status: CalibrationProgress | None = None
-        self._values: deque[float] = deque(maxlen=cfg.smooth_n)
+        self._values: deque[float] = deque(maxlen=cfg.smooth_n)  # для `eyes_closed`: быстро
+        self._means: deque[float] = deque(maxlen=1)  # для значения: среднее за `mean_s`
         self._value: float | None = None
         self._artifact = False
         self._filter: BandFilter | None = None
@@ -104,10 +113,19 @@ class EegProcessor:
         self.fs = float(fs)
         self._window_n = round(self.cfg.window_s * fs)
         self._step_n = max(1, int(self.cfg.step_s * fs))
+        self._means = deque(maxlen=self._mean_n())
         self._raw = deque(maxlen=self._window_n)
         self._filtered = deque(maxlen=self._window_n)
         self._last_push = None
         self._restart_stream()
+
+    def _mean_n(self) -> int:
+        """Сколько последних значений усредняется для круга: с потолком среднее за `mean_s`; без
+        него (или при `mean_s = 0`) 0, и значение считается медианой `smooth_n`, как раньше.
+        `eyes_closed` в обоих случаях идёт по медиане: открытие глаз видно быстро."""
+        if not self.scale_cfg.enabled or self.scale_cfg.mean_s <= 0:
+            return 0
+        return max(1, round(self.scale_cfg.mean_s * self.fs / self._step_n))
 
     # --- состояние ---
     @property
@@ -152,7 +170,17 @@ class EegProcessor:
 
     def restore_scale(self, scale: EyesScale) -> None:
         self.reset()
+        self._set_scale(scale)
+
+    def _set_scale(self, scale: EyesScale | None) -> None:
+        """Новая шкала и потолок по её силе реакции; упрощённая шкала реакции не измеряла,
+        потолка у неё нет."""
         self._scale = scale
+        if scale is None:
+            self._ceiling = None
+            return
+        delta = scale.high - scale.low if scale.accepted else None
+        self._ceiling = CeilingRelease(self.scale_cfg, delta)
 
     def drain_marks(self) -> list[EegMark]:
         out = list(self._marks)
@@ -175,6 +203,7 @@ class EegProcessor:
         self._run = None
         self._status = None
         self._scale = None
+        self._ceiling = None
         self._clear_value()
 
     # --- поток ---
@@ -218,6 +247,7 @@ class EegProcessor:
     # --- внутреннее ---
     def _clear_value(self) -> None:
         self._values.clear()
+        self._means.clear()
         self._value = None
         self._artifact = False
         self._gate.reset()
@@ -266,9 +296,30 @@ class EegProcessor:
         self._artifact = window.artifact is not None
         if self._artifact:
             return
-        self._values.append(scale.value(window.s))
-        self._value = float(np.median(np.asarray(self._values)))
-        self._gate.update(self._value)
+        raw = scale.value(window.s)
+        self._values.append(raw)
+        quick = float(np.median(np.asarray(self._values)))
+        closed = self._gate.update(quick)  # глаза по личному значению, потолок их не трогает
+        personal = quick
+        if self._means.maxlen:
+            self._means.append(raw)
+            personal = float(np.mean(np.asarray(self._means)))
+        ceiling = self._ceiling
+        if ceiling is None:
+            self._value = personal
+            return
+        if ceiling.update(personal, closed, self._step_n / self.fs):
+            self._mark_release(ceiling)
+        self._value = ceiling.cap(personal)
+
+    def _mark_release(self, ceiling: CeilingRelease) -> None:
+        numbers = _finite(ceiling=ceiling.base, held_s=ceiling.held_s)
+        self._marks.append(EegMark("ceiling_release", self._clock(), numbers=numbers))
+        log.info(
+            "потолок ЭЭГ снят: был %.2f, закрытые глаза держались %.0f с",
+            ceiling.base,
+            ceiling.held_s,
+        )
 
     def _emit_trace(self, window: Window) -> None:
         if self._trace is None:
@@ -303,8 +354,8 @@ class EegProcessor:
         if run is None or run.seen_n < run.schedule.total_n:
             return
         self._run = None
-        found = evaluate(run.blocks, self.cfg)
-        self._scale = found.scale
+        found = evaluate(run.blocks, self.cfg, self.scale_cfg.beta_check)
+        self._set_scale(found.scale)
         self._clear_value()
         reason = None if found.failure is None else FAILURE_REASONS[found.failure]
         lost = run.lost_n / run.seen_n
@@ -317,26 +368,41 @@ class EegProcessor:
             1.0 if passed else 0.0,
             reason,
             fallback=not passed and found.scale is not None,
+            reaction=self._reaction() if passed else None,
         )
         self._mark_result(found, now, reason or "")
+
+    def _reaction(self) -> float | None:
+        """Сила реакции Δ (log10) принятой шкалы; клиенту для записи, не для показа."""
+        scale = self._scale
+        return scale.high - scale.low if scale is not None and scale.accepted else None
 
     def _mark_result(self, found: Evaluation, now: float, reason: str) -> None:
         for index, (median, clean) in enumerate(zip(found.medians, found.clean, strict=True)):
             numbers = _finite(s_med=median, clean=clean)
             self._marks.append(EegMark("block_summary", now, _block_label(index), numbers=numbers))
         scale = found.scale
+        reaction = self._reaction()
+        ceiling = self._ceiling
         numbers = _finite(
             auc=found.auc,
             low=math.nan if scale is None else scale.low,
             high=math.nan if scale is None else scale.high,
+            reaction=math.nan if reaction is None else reaction,
+            ceiling=math.nan if ceiling is None or reaction is None else ceiling.base,
+            beta_rise=found.beta_rise,
         )
         self._marks.append(EegMark("blocks_result", now, reason=reason, numbers=numbers))
         # в журнале только числа, без участника
         log.info(
-            "калибровка ЭЭГ: %s; AUC=%.2f; медианы s: %s; чистых окон: %s; шкала %s",
+            "калибровка ЭЭГ: %s; AUC=%.2f; медианы s: %s; чистых окон: %s; шкала %s; "
+            "реакция %s; потолок %s; бета %s",
             "принята" if found.failure is None else f"не принята: {reason}",
             found.auc,
             " ".join(f"{_block_label(i)}={v:.2f}" for i, v in enumerate(found.medians)),
             "/".join(str(n) for n in found.clean),
             "нет" if scale is None else f"{scale.low:.2f}..{scale.high:.2f}",
+            "нет" if reaction is None else f"{reaction:.2f}",
+            "нет" if ceiling is None or reaction is None else f"{ceiling.base:.2f}",
+            "нет" if not math.isfinite(found.beta_rise) else f"{found.beta_rise:+.2f}",
         )

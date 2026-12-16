@@ -51,6 +51,7 @@ MARKS = frozenset({"game_start", "game_end"})
 EVENT_NUMBERS = (
     *("rest", "peak", "spread", "force", "rise"),  # ЭМГ
     *("low", "high", "accepted", "auc"),  # шкала ЭЭГ
+    *("reaction", "ceiling", "beta_rise", "held_s"),  # сила реакции и потолок (не для показа)
     *("s_med", "clean"),  # блоки калибровки
     *("delivery", "lost", "received", "pack_from", "pack_to", "rail", "std_uv"),  # связь ЭМГ
     *("mains_uv", "band_uv"),  # посадка электродов

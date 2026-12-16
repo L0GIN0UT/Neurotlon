@@ -175,7 +175,8 @@
         },
         "phase_left_s": { "type": "number", "minimum": 0, "maximum": 15 },
         "prep_left_s": { "type": "number", "minimum": 0, "maximum": 5 },
-        "fallback": { "type": "boolean" }
+        "fallback": { "type": "boolean" },
+        "reaction": { "type": "number", "minimum": 0 }
       },
       "allOf": [
         {
@@ -196,6 +197,12 @@
           "if": { "required": ["prep_left_s"] },
           "then": {
             "properties": { "step": { "const": "blocks" }, "status": { "const": "running" } }
+          }
+        },
+        {
+          "if": { "required": ["reaction"] },
+          "then": {
+            "properties": { "step": { "const": "blocks" }, "status": { "const": "done" } }
           }
         },
         {

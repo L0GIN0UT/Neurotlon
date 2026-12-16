@@ -28,17 +28,23 @@ from neurotlon_contracts.eeg_blocks import (
 )
 
 MAX_STEP_S = 0.2
+BETA_LOW_HZ = 20.0  # бета для проверки напряжения шеи при калибровке (`ScaleConfig`)
+BETA_HIGH_HZ = 40.0
 MIN_FS = 110.0  # режекция 50 Гц должна помещаться ниже половины частоты
 _EPS = 1e-9
 
 Artifact = Literal["invalid", "flat", "ptp", "jump"]
-Failure = Literal["noise", "no_difference"]
+Failure = Literal["noise", "no_difference", "tension"]
 
 FAILURE_REASONS: dict[Failure, str] = {
     "noise": "много помех: поправьте повязку, не двигайтесь и повторите",
     "no_difference": (
         "нет разницы между открытыми и закрытыми глазами: "
         "закрывайте и открывайте глаза по команде и повторите"
+    ),
+    "tension": (
+        "при закрытых глазах напряжены шея или лицо: расслабьте шею и челюсть, "
+        "не напрягайтесь и повторите"
     ),
 }
 
@@ -136,18 +142,26 @@ class Window:
 
     s: float
     artifact: Artifact | None = None
+    beta: float = math.nan  # log10 мощности беты 20-40 Гц; только для проверки калибровки
 
 
-def alpha_log_power(filtered: NDArray[np.float64], fs: float, cfg: EyesConfig) -> float:
-    """log10 мощности альфы (окно Ханна), средней по каналам, мкВ²."""
+def band_log_power(
+    filtered: NDArray[np.float64], fs: float, low_hz: float, high_hz: float
+) -> float:
+    """log10 мощности полосы (окно Ханна), средней по каналам, мкВ²."""
     n = len(filtered)
     weight = np.hanning(n)
     centred = filtered - filtered.mean(axis=0)
     spectrum = np.abs(np.fft.rfft(centred * weight[:, None], axis=0)) ** 2
     freqs = np.fft.rfftfreq(n, 1.0 / fs)
-    band = (freqs >= cfg.alpha_low_hz) & (freqs <= cfg.alpha_high_hz)
+    band = (freqs >= low_hz) & (freqs <= high_hz)
     power = 2.0 * float(np.mean(np.sum(spectrum[band], axis=0))) / (n * float(np.sum(weight**2)))
     return math.log10(power) if power > 0 and math.isfinite(power) else math.nan
+
+
+def alpha_log_power(filtered: NDArray[np.float64], fs: float, cfg: EyesConfig) -> float:
+    """log10 мощности альфы (окно Ханна), средней по каналам, мкВ²."""
+    return band_log_power(filtered, fs, cfg.alpha_low_hz, cfg.alpha_high_hz)
 
 
 def window_features(
@@ -165,7 +179,7 @@ def window_features(
         return Window(s, "ptp")
     if float(np.max(np.abs(np.diff(filtered, axis=0)))) > cfg.artifact_jump_uv:
         return Window(s, "jump")
-    return Window(s)
+    return Window(s, None, band_log_power(filtered, fs, BETA_LOW_HZ, BETA_HIGH_HZ))
 
 
 @dataclass(frozen=True)
@@ -263,14 +277,30 @@ class Evaluation:
     auc: float  # nan: не из чего посчитать
     clean: tuple[int, ...]  # чистых окон в каждом блоке
     medians: tuple[float, ...]  # медиана метрики по блокам; nan - чистых окон нет
+    beta_rise: float = math.nan  # бета «закрыты» минус «открыты», log10; nan - нечем считать
 
 
 def _median(values: Sequence[float]) -> float:
     return float(np.median(np.asarray(values, dtype=np.float64))) if values else math.nan
 
 
-def evaluate(blocks: Sequence[Sequence[Window]], cfg: EyesConfig) -> Evaluation:
-    """Приём по окнам четырёх блоков (открыты, закрыты, открыты, закрыты)."""
+def _beta_rise(blocks: Sequence[Sequence[Window]]) -> float:
+    """Во сколько log10 выросла бета в блоках «закрыты» против блоков «открыты»."""
+    betas: dict[str, list[float]] = {"open": [], "closed": []}
+    for name, block in zip(BLOCKS, blocks, strict=True):
+        betas[name].extend(w.beta for w in block if w.artifact is None and math.isfinite(w.beta))
+    if not betas["open"] or not betas["closed"]:
+        return math.nan
+    return _median(betas["closed"]) - _median(betas["open"])
+
+
+def evaluate(
+    blocks: Sequence[Sequence[Window]], cfg: EyesConfig, beta_rise_max: float = 0.0
+) -> Evaluation:
+    """Приём по окнам четырёх блоков (открыты, закрыты, открыты, закрыты).
+
+    `beta_rise_max` больше нуля включает защиту от завышения реакции напряжением шеи: бета
+    в «закрыты» выросла сильнее на столько log10 - приём не пройден (`tension`)."""
     if len(blocks) != len(BLOCKS):
         raise ValueError(f"нужно {len(BLOCKS)} блока")
     clean = [[w.s for w in block if w.artifact is None] for block in blocks]
@@ -283,6 +313,7 @@ def evaluate(blocks: Sequence[Sequence[Window]], cfg: EyesConfig) -> Evaluation:
         s for name, values in zip(BLOCKS, clean, strict=True) if name == "closed" for s in values
     ]
     score = auc(opened, closed)
+    beta_rise = _beta_rise(blocks)
     enough = [
         len(values) >= max(1, math.ceil(cfg.min_clean_share * len(block) - _EPS))
         for values, block in zip(clean, blocks, strict=True)
@@ -294,9 +325,14 @@ def evaluate(blocks: Sequence[Sequence[Window]], cfg: EyesConfig) -> Evaluation:
     else:
         low, high = _median(opened), _median(closed)
         pairs_up = medians[1] > medians[0] and medians[3] > medians[2]
+        tense = beta_rise_max > 0 and math.isfinite(beta_rise) and beta_rise > beta_rise_max
         if pairs_up and score >= cfg.auc_min and high > low:
-            return Evaluation(None, EyesScale(low, high, True), score, counts, medians)
-        failure = "no_difference"
+            if not tense:
+                scale = EyesScale(low, high, True)
+                return Evaluation(None, scale, score, counts, medians, beta_rise)
+            failure = "tension"
+        else:
+            failure = "no_difference"
 
     spare: EyesScale | None = None
     total_open = sum(
@@ -305,7 +341,7 @@ def evaluate(blocks: Sequence[Sequence[Window]], cfg: EyesConfig) -> Evaluation:
     if opened and len(opened) >= cfg.min_clean_share * total_open:
         low = _median(opened)
         spare = EyesScale(low, low + cfg.fallback_span, False)
-    return Evaluation(failure, spare, score, counts, medians)
+    return Evaluation(failure, spare, score, counts, medians, beta_rise)
 
 
 class EyesGate:
