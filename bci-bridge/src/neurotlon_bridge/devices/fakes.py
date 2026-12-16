@@ -361,11 +361,14 @@ def synthetic_eeg_uv(
     noise_uv: float = 3.0,
     start: int = 0,
     seed: int = 1,
+    beta_uv: float = 0.0,
 ) -> NDArray[np.float64]:
-    """(n, 2) O1 и O2 в мкВ: белый шум и альфа 10 Гц, сильная при закрытых глазах."""
+    """(n, 2) O1 и O2 в мкВ: белый шум и альфа 10 Гц, сильная при закрытых глазах.
+
+    `beta_uv` добавляет колебание 30 Гц: так выглядит напряжение мышц шеи."""
     n = round(seconds * fs)
     rng = np.random.default_rng(seed + start)
     t = (np.arange(n) + start) / fs
     amplitude = alpha_uv if alpha_uv is not None else (EEG_CLOSED_UV if closed else EEG_OPEN_UV)
-    wave = amplitude * np.sin(2 * np.pi * 10.0 * t)
+    wave = amplitude * np.sin(2 * np.pi * 10.0 * t) + beta_uv * np.sin(2 * np.pi * 30.0 * t)
     return np.stack([wave, wave], axis=1) + rng.normal(0.0, noise_uv, (n, 2))

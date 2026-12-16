@@ -78,6 +78,7 @@ class Calibration:
     phase_left_s: float | None = None
     prep_left_s: float | None = None
     fallback: bool | None = None
+    reaction: float | None = None
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,8 @@ def to_dict(msg: Message) -> dict[str, Any]:
                 out["prep_left_s"] = max(0.0, msg.prep_left_s)
             if msg.fallback is not None:
                 out["fallback"] = msg.fallback
+            if msg.reaction is not None:
+                out["reaction"] = msg.reaction
             return out
         case Burst():
             burst: dict[str, Any] = {
@@ -444,6 +447,7 @@ def _decode(line: bytes | str) -> Message | None:
                 _optional_number(data, "phase_left_s"),
                 _optional_number(data, "prep_left_s"),
                 data["fallback"] if isinstance(data.get("fallback"), bool) else None,
+                _optional_number(data, "reaction"),
             )
         case "burst":
             return _decode_burst(data)

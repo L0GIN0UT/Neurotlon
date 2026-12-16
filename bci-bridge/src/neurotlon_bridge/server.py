@@ -366,6 +366,7 @@ class BridgeServer:
                 cur.phase_left_s if running else None,
                 cur.prep_left_s if running else None,
                 True if cur.status == "failed" and cur.fallback else None,
+                cur.reaction if cur.status == "done" else None,
             )
             out.append(protocol.encode(message))
         return out
