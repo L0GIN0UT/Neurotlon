@@ -26,9 +26,11 @@ namespace Neurotlon.Games.Football
         {
         }
 
-        public FootballRules(FootballTuning tuning, ISteering steering, FootballElement[] order)
+        // keeper: ход манекена с рывками (зачёт); без него (обучение, проба) скорость постоянна.
+        public FootballRules(FootballTuning tuning, ISteering steering, FootballElement[] order, KeeperMotion keeper = null)
         {
             t = tuning;
+            Keeper = keeper ?? new KeeperMotion(tuning);
             this.steering = steering;
             this.order = order;
             elements = new IElement[order.Length];
@@ -36,6 +38,7 @@ namespace Neurotlon.Games.Football
         }
 
         public FootballTuning Tuning { get { return t; } }
+        public KeeperMotion Keeper { get; private set; }
         public int CurrentIndex { get { return index; } }
         public bool Over { get; private set; }
         public IElement Current { get { return elements[index]; } }
@@ -96,7 +99,7 @@ namespace Neurotlon.Games.Football
             index = i;
             IElement e;
             if (order[i] == FootballElement.Snake) e = new SnakeElement(t, steering);
-            else e = new GatesElement(t);
+            else e = new GatesElement(t, Keeper);
             e.Raised += Raise;
             elements[i] = e;
             Raise(new FootballEvent(FootballEventKind.ElementStarted, e.Kind, 0));

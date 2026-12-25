@@ -22,9 +22,22 @@ from .disciplines import (
     MIN_REACH_FORCE,
 )
 from .neuroplay import DEFAULT_EXE
+from .sound import (
+    DEFAULT_SOUND_ENABLED,
+    DEFAULT_SOUND_TICKS,
+    DEFAULT_SOUND_VOLUME,
+    MAX_SOUND_VOLUME,
+    MIN_SOUND_VOLUME,
+    SoundSettings,
+    is_sound_volume,
+)
 
 DISCIPLINES = ("darts", "football", "pong")
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
+# версия `launcher.toml`: без неё (или меньше 4) файл записан до 0.9.4
+SETTINGS_VERSION = 4
+HOLD_DEFAULT_VERSION = 4  # с неё `circle_hold_s = 1` в файле - выбор админа
+RETIRED_CIRCLE_HOLD_S = 1.0  # прежнее значение по умолчанию
 DEFAULT_BRIDGE_PORT = 8765
 RECORDINGS_DIR = "recordings"  # внутри data_dir: отладочные записи сигналов моста
 
@@ -70,6 +83,15 @@ class LauncherConfig:
     circle_hold_s: float = DEFAULT_CIRCLE_HOLD_S  # дартс: круг прицела держит размер
     circle_expand_s: float = DEFAULT_CIRCLE_EXPAND_S  # дартс: и потом расширяется
     neuroplay_path: str = DEFAULT_EXE  # дартс: программа повязки, лаунчер запускает её сам
+    calibration_sound: bool = DEFAULT_SOUND_ENABLED  # сигналы смены блока в калибровке ЭЭГ
+    sound_volume: int = DEFAULT_SOUND_VOLUME  # процентов
+    sound_ticks: bool = DEFAULT_SOUND_TICKS  # тики 3-2-1 перед блоком
+
+    replaced_circle_hold_s: float | None = None  # прежнее умолчание из файла, заменённое
+
+    @property
+    def sound(self) -> SoundSettings:
+        return SoundSettings(self.calibration_sound, self.sound_volume, self.sound_ticks)
 
     def read_token(self) -> str:
         try:
@@ -90,6 +112,31 @@ def load_config(path: Path) -> LauncherConfig:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{path}: не удалось разобрать файл: {exc}") from exc
     return parse_config(data, base_dir=path.resolve().parent)
+
+
+def log_replaced_settings(config: LauncherConfig) -> None:
+    """Сказать, что из файла настроек заменено. Звать, когда журнал уже настроен."""
+    if config.replaced_circle_hold_s is not None:
+        log.info(
+            "[station] circle_hold_s = %g заменено на %g (прежнее значение по умолчанию)",
+            config.replaced_circle_hold_s,
+            config.circle_hold_s,
+        )
+
+
+def _circle_hold(station: dict[str, Any], version: object) -> tuple[float, float | None]:
+    """(значение, прежнее, если заменено). Прежнее умолчание из файла без новой версии
+    настроек не было выбором админа; другие значения не меняются."""
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ConfigError("settings_version должен быть целым числом")
+    hold = station.get("circle_hold_s", DEFAULT_CIRCLE_HOLD_S)
+    if not is_circle_hold(hold):
+        raise ConfigError(
+            f"в [station] circle_hold_s — число {MIN_CIRCLE_HOLD_S:g}…{MAX_CIRCLE_HOLD_S:g}"
+        )
+    if version < HOLD_DEFAULT_VERSION and hold == RETIRED_CIRCLE_HOLD_S:
+        return DEFAULT_CIRCLE_HOLD_S, float(hold)
+    return float(hold), None
 
 
 def _string(data: dict[str, Any], key: str, default: str | None = None) -> str:
@@ -199,15 +246,20 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
     reach = station.get("reach_force", DEFAULT_REACH_FORCE)
     if not is_reach_force(reach):
         raise ConfigError(f"в [station] reach_force — число {MIN_REACH_FORCE}…{MAX_REACH_FORCE}")
-    hold = station.get("circle_hold_s", DEFAULT_CIRCLE_HOLD_S)
-    if not is_circle_hold(hold):
-        raise ConfigError(
-            f"в [station] circle_hold_s — число {MIN_CIRCLE_HOLD_S:g}…{MAX_CIRCLE_HOLD_S:g}"
-        )
+    hold, replaced_hold = _circle_hold(station, data.get("settings_version", 1))
     expand = station.get("circle_expand_s", DEFAULT_CIRCLE_EXPAND_S)
     if not is_circle_expand(expand):
         raise ConfigError(
             f"в [station] circle_expand_s — число {MIN_CIRCLE_EXPAND_S:g}…{MAX_CIRCLE_EXPAND_S:g}"
+        )
+    sound_on = station.get("calibration_sound", DEFAULT_SOUND_ENABLED)
+    sound_ticks = station.get("sound_ticks", DEFAULT_SOUND_TICKS)
+    if not isinstance(sound_on, bool) or not isinstance(sound_ticks, bool):
+        raise ConfigError("в [station] calibration_sound и sound_ticks — true или false")
+    volume = station.get("sound_volume", DEFAULT_SOUND_VOLUME)
+    if not is_sound_volume(volume):
+        raise ConfigError(
+            f"в [station] sound_volume — целое число {MIN_SOUND_VOLUME}…{MAX_SOUND_VOLUME}"
         )
     program = station.get("neuroplay_path", DEFAULT_EXE)
     if not isinstance(program, str) or not program.strip():
@@ -230,7 +282,11 @@ def parse_config(data: dict[str, Any], base_dir: Path) -> LauncherConfig:
         single_sensor=single,
         record_signals=record,
         reach_force=float(reach),
-        circle_hold_s=float(hold),
+        circle_hold_s=hold,
+        replaced_circle_hold_s=replaced_hold,
         circle_expand_s=float(expand),
         neuroplay_path=program.strip(),
+        calibration_sound=sound_on,
+        sound_volume=volume,
+        sound_ticks=sound_ticks,
     )

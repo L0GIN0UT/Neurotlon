@@ -12,7 +12,7 @@
       "description": "Порог долёта: сила strike, с которой бросок долетает и удар докатывается. Настройка стенда."
     },
     "CircleHold": {
-      "type": "number", "minimum": 0, "maximum": 5, "default": 1.0,
+      "type": "number", "minimum": 0, "maximum": 5, "default": 2.0,
       "description": "Сколько секунд после открытия глаз окружность прицела держит достигнутый размер. Настройка стенда."
     },
     "CircleExpand": {

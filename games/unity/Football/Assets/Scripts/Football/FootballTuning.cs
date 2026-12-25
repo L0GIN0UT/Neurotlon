@@ -57,6 +57,17 @@ namespace Neurotlon.Games.Football
         public float KeeperAmplitude = 0.84f;              // отклонение от середины ворот в каждую сторону
         public const float MaxKeeperShare = 0.4f;
 
+        // рывки манекена (только в зачёте): пауза обычного хода, плавный разгон, удержание и плавное торможение
+        public float KeeperBurstSpeedMin = 2f;           // во сколько раз быстрее KeeperSpeed
+        public float KeeperBurstSpeedMax = 3f;
+        public float KeeperBurstHoldMin = 0.3f;            // сколько держится быстрый ход, с
+        public float KeeperBurstHoldMax = 0.8f;
+        public float KeeperBurstPauseMin = 0.8f;             // обычный ход от конца рывка до следующего, с
+        public float KeeperBurstPauseMax = 2f;
+        public float KeeperFirstBurstBy = 1.5f;            // первый рывок не позже этого от начала прицеливания, с
+        public float KeeperBurstRampMin = 0.08f;            // разгон и торможение, с
+        public float KeeperBurstRampMax = 0.15f;
+
         public const float TutorialElementSeconds = 150f;  // в песочнице обучения элемент не кончается раньше шага
 
         public float EffectiveKeeperWidth { get { return Math.Min(KeeperWidth, MaxKeeperShare * 2f * GoalHalfWidth); } }

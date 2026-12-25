@@ -240,6 +240,7 @@ class BridgeClient:
                         msg.phase_left_s,
                         msg.prep_left_s,
                         bool(msg.fallback),
+                        msg.reaction,
                     )
                 case protocol.Burst():
                     self._bursts.append(msg)

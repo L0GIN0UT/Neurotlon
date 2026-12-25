@@ -63,6 +63,7 @@ from .game import (
     Player,
 )
 from .outbox import ActiveSession, ResultQueue
+from .sound import SoundSettings
 
 log = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -263,6 +264,7 @@ class StationMachine:
         circle_hold_s: float = DEFAULT_CIRCLE_HOLD_S,
         circle_expand_s: float = DEFAULT_CIRCLE_EXPAND_S,
         reach_force: float = DEFAULT_REACH_FORCE,
+        sound: SoundSettings | None = None,
     ) -> None:
         self.discipline = discipline
         self.state: State = Idle()
@@ -278,6 +280,7 @@ class StationMachine:
         self._single_sensor = discipline == "football" and single_sensor
         self.circle_hold_s = circle_hold_s  # дартс: круг прицела после открытия глаз
         self.circle_expand_s = circle_expand_s
+        self.sound = sound or SoundSettings()  # звук калибровки ЭЭГ: окну
         self.reach_force = reach_force  # порог долёта: игре в `rules`, окну в проверку рывка
         self._owns_executor = executor is None
         self._executor: Executor = executor or ThreadPoolExecutor(

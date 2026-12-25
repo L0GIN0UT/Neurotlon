@@ -54,6 +54,23 @@ namespace Neurotlon.Games.Darts.Tests
             Assert.IsTrue(t.Update(DartsTutorial.EyesStep, false), "засчитанное остаётся");
         }
 
+        // Value при закрытых глазах качается вокруг порога: шаг проходит по среднему.
+        [TestCase(0.55f, 0.75f, true)]
+        [TestCase(0.6f, 0.6f, true)]
+        [TestCase(0.45f, 0.65f, false)]
+        public void TheEyesStepGoesByTheMeanValue(float low, float high, bool expected)
+        {
+            var t = new DartsTutorial();
+            var rules = Practice();
+            bool passed = false;
+            for (int i = 0; i < 600; i++)
+            {
+                rules.Step(Dt, i % 2 == 0 ? low : high, true);
+                passed = t.Update(DartsTutorial.EyesStep, rules.Circle.IsNarrow);
+            }
+            Assert.AreEqual(expected, passed);
+        }
+
         [Test]
         public void ThrowIsNotDoneWithoutAThrowEvent()
         {

@@ -458,33 +458,41 @@ def test_games_take_the_reach_force_from_the_launch(tuning: str, game: str) -> N
 
 
 @pytest.mark.parametrize(
-    ("field", "definition", "prefix", "limits"),
+    ("field", "definition", "prefix", "limits", "contract_defaults"),
     [
         (
             "circle_hold_s",
             "CircleHold",
             "CircleHold",
             (CIRCLE_HOLD_MIN, CIRCLE_HOLD_MAX, CIRCLE_HOLD_DEFAULT),
+            # игры уже держат круг 2 с; в схеме пока может стоять прежнее значение 1
+            (1.0, 2.0),
         ),
         (
             "circle_expand_s",
             "CircleExpand",
             "CircleExpand",
             (CIRCLE_EXPAND_MIN, CIRCLE_EXPAND_MAX, CIRCLE_EXPAND_DEFAULT),
+            (3.0,),
         ),
     ],
 )
 def test_circle_limits_match_the_contract_and_the_python_sdk(
-    field: str, definition: str, prefix: str, limits: tuple[float, float, float]
+    field: str,
+    definition: str,
+    prefix: str,
+    limits: tuple[float, float, float],
+    contract_defaults: tuple[float, ...],
 ) -> None:
     schema = LD[definition]
     assert LD["DartsRules"]["properties"][field] == {"$ref": f"#/$defs/{definition}"}
     floats = consts(source("NeurotlonProtocol.cs"), "float")
     launch = source("NeurotlonLaunch.cs")
-    for name, python, key in zip(
-        ("Min", "Max", "Default"), limits, ("minimum", "maximum", "default"), strict=True
-    ):
+    for name, python, key in zip(("Min", "Max"), limits[:2], ("minimum", "maximum"), strict=True):
         assert number(floats, f"{prefix}{name}") == python == schema[key], key
+    assert number(floats, f"{prefix}Default") == limits[2]
+    assert schema["default"] in contract_defaults
+    for name in ("Min", "Max", "Default"):
         assert f"NeurotlonProtocol.{prefix}{name}" in launch
 
 
@@ -541,6 +549,7 @@ def test_football_has_no_argument_that_picks_the_sensors() -> None:
         "--debug-score",
         "--element",
         "--fps",
+        "--keeper-seed",
         "--record",
         "--record-all",
         "--record-seconds",

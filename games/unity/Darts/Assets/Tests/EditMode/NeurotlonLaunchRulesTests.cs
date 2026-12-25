@@ -182,7 +182,7 @@ namespace Neurotlon.Games.Darts.Tests
         public void WithoutANumberTheCircleTimesAreTheDefaults(string extra)
         {
             var launch = Launch("darts", extra);
-            Assert.AreEqual(1f, launch.CircleHoldSeconds);
+            Assert.AreEqual(2f, launch.CircleHoldSeconds);
             Assert.AreEqual(3f, launch.CircleExpandSeconds);
         }
 
@@ -204,7 +204,7 @@ namespace Neurotlon.Games.Darts.Tests
         public void ABadNumberDoesNotSpoilTheOtherOne()
         {
             var launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":\"x\",\"reach_force\":0.8}");
-            Assert.AreEqual(1f, launch.CircleHoldSeconds);
+            Assert.AreEqual(2f, launch.CircleHoldSeconds);
             Assert.AreEqual(0.8f, launch.ReachForce);
             launch = Launch("darts", ",\"rules\":{\"circle_hold_s\":0,\"reach_force\":null}");
             Assert.AreEqual(0f, launch.CircleHoldSeconds);

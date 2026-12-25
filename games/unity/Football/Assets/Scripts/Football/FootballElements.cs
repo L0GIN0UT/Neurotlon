@@ -159,7 +159,8 @@ namespace Neurotlon.Games.Football
         }
     }
 
-    // Манекен ходит по штанге равномерно: из середины вправо, до края, обратно до другого края и так далее.
+    // Путь манекена по штанге при обычной скорости: из середины вправо, до края, обратно до другого края и так далее.
+    // Рывки добавляет KeeperMotion.
     public static class KeeperPath
     {
         // Отклонение от середины ворот (вправо с места игрока) через seconds после начала.
@@ -173,7 +174,7 @@ namespace Neurotlon.Games.Football
 
     public enum ShotOutcome { Goal, Saved, Short }
 
-    // Что будет с ударом: известно сразу, потому что манекен ходит равномерно. Мяч проводится по всей траектории мимо
+    // Что будет с ударом: известно сразу, потому что ход манекена задан заранее (KeeperMotion). Мяч проводится по всей траектории мимо
     // силуэта щита мелкими шагами: гол только если он нигде не коснулся фигуры.
     public struct Shot
     {
@@ -213,10 +214,11 @@ namespace Neurotlon.Games.Football
             return false;
         }
 
-        // clock: секунды хода манекена в момент удара.
-        public static Shot Plan(FootballTuning t, float force, float clock)
+        // clock: секунды хода манекена в момент удара. Без motion манекен ходит с постоянной скоростью.
+        public static Shot Plan(FootballTuning t, float force, float clock, KeeperMotion motion = null)
         {
-            return Plan(t, force, seconds => KeeperPath.OffsetAt(clock + seconds, t.EffectiveKeeperAmplitude, t.KeeperSpeed));
+            var keeper = motion ?? new KeeperMotion(t);
+            return Plan(t, force, seconds => keeper.OffsetAt(clock + seconds));
         }
 
         // keeperAt(секунды от удара): отклонение манекена от середины ворот (вправо с места игрока).
@@ -266,12 +268,14 @@ namespace Neurotlon.Games.Football
         public Shot LastShot { get; private set; }
         public override int MaxPoints { get { return outcomes.Length; } }
         public override bool ReadyForStrike { get { return !Finished && Phase == PhaseKind.Aiming; } }
-        public float KeeperOffset { get { return KeeperPath.OffsetAt(clock, T.EffectiveKeeperAmplitude, T.KeeperSpeed); } }
+        public KeeperMotion Keeper { get; private set; }
+        public float KeeperOffset { get { return Keeper.OffsetAt(clock); } }
         public float FlightProgress { get { return Phase == PhaseKind.Flying ? Math.Min(1f, phaseTime / LastShot.Duration) : 0f; } }
         public float SettleProgress { get { return Phase == PhaseKind.Settling ? Math.Min(1f, phaseTime / T.AttemptPauseSeconds) : 0f; } }
 
-        public GatesElement(FootballTuning t) : base(t, t.GateSeconds)
+        public GatesElement(FootballTuning t, KeeperMotion keeper = null) : base(t, t.GateSeconds)
         {
+            Keeper = keeper ?? new KeeperMotion(t);
             outcomes = new ShotOutcome[t.Balls];
         }
 
@@ -299,7 +303,7 @@ namespace Neurotlon.Games.Football
             {
                 case PhaseKind.Aiming:
                     if (!strike.HasValue) return;
-                    LastShot = Shot.Plan(T, strike.Value, clock);
+                    LastShot = Shot.Plan(T, strike.Value, clock, Keeper);
                     Enter(PhaseKind.Flying);
                     Raise(FootballEventKind.Kick, 0);
                     break;

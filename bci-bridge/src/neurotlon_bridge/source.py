@@ -131,6 +131,7 @@ class CalibrationProgress:
     phase_left_s: float | None = None
     prep_left_s: float | None = None  # `blocks`: только во время отсчёта
     fallback: bool = False  # `blocks` не прошёл, но есть упрощённая шкала по открытым глазам
+    reaction: float | None = None  # `blocks` принят: сила реакции Δ, log10; не для показа
 
 
 @dataclass(frozen=True)

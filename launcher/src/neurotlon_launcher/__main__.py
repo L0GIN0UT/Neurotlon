@@ -14,7 +14,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from .config import ConfigError, LauncherConfig, load_config
+from .config import ConfigError, LauncherConfig, load_config, log_replaced_settings
 from .neuroplay import NeuroPlayFactory, system_control
 from .runtime import StationRuntime
 from .sensors import SensorService
@@ -190,6 +190,7 @@ def main_web(args: argparse.Namespace) -> int:
             config = load_config(args.config)
             token = config.read_token()
             setup_logging(config)
+            log_replaced_settings(config)
             run_web(
                 config,
                 token,

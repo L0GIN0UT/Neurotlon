@@ -339,7 +339,7 @@ def test_rule_defaults_match_schema(discipline: str, schema_name: str) -> None:
     for name, spec in schema["$defs"][schema_name]["properties"].items():
         if "$ref" in spec:  # поле может ссылаться на общее определение
             spec = schema["$defs"][spec["$ref"].rsplit("/", 1)[1]]
-        assert getattr(rules, name) == spec["default"], name
+        assert spec["default"] == getattr(rules, name), name
 
 
 def test_launch_reads_rules_of_its_discipline_only() -> None:
@@ -403,12 +403,12 @@ def test_launch_reads_the_circle_times(hold: float, expand: float) -> None:
 @pytest.mark.parametrize("extra", [{}, {"rules": {}}])
 def test_launch_without_the_circle_times_uses_the_defaults(extra: dict[str, object]) -> None:
     rules = LaunchInfo.from_dict(launch_dict("darts", **extra)).rules
-    assert (rules.circle_hold_s, rules.circle_expand_s) == (1.0, 3.0)
+    assert (rules.circle_hold_s, rules.circle_expand_s) == (2.0, 3.0)
 
 
 def test_only_darts_reads_the_circle_times() -> None:
     info = LaunchInfo.from_dict(launch_dict("football", rules={"circle_hold_s": 4}))
-    assert info.rules.circle_hold_s == 1.0
+    assert info.rules.circle_hold_s == 2.0
 
 
 @pytest.mark.parametrize(
@@ -420,11 +420,11 @@ def test_only_darts_reads_the_circle_times() -> None:
         (45, 5.0, 10.0),
         (float("inf"), 5.0, 10.0),
         (float("-inf"), 0.0, 1.0),
-        (float("nan"), 1.0, 3.0),
-        (None, 1.0, 3.0),
-        ("2", 1.0, 3.0),
-        (True, 1.0, 3.0),
-        ([2], 1.0, 3.0),
+        (float("nan"), 2.0, 3.0),
+        (None, 2.0, 3.0),
+        ("2", 2.0, 3.0),
+        (True, 2.0, 3.0),
+        ([2], 2.0, 3.0),
     ],
 )
 def test_the_circle_times_are_normalized(value: object, hold: float, expand: float) -> None:

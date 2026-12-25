@@ -44,7 +44,7 @@ from .processing.link import (
     PacketMarks,
     link_reason,
 )
-from .processing.montage import OCCIPITAL, pick
+from .processing.montage import FRONTAL, OCCIPITAL, pick
 from .processing.trace import TraceSink
 from .recording import SignalRecorder
 from .source import (
@@ -644,7 +644,10 @@ class _EegChannel(_Channel):
             if isinstance(piece, Gap):
                 self._proc.gap(piece.samples)  # шаги по расписанию идут по часам
             else:
-                self._proc.push(pick(piece.data, labels, OCCIPITAL) * VOLTS_TO_MICROVOLTS)
+                self._proc.push(
+                    pick(piece.data, labels, OCCIPITAL) * VOLTS_TO_MICROVOLTS,
+                    pick(piece.data, labels, FRONTAL) * VOLTS_TO_MICROVOLTS,
+                )
                 self._contact.push(pick(piece.data, labels, ELECTRODES))
         self._follow_link()
 
@@ -840,7 +843,7 @@ class HardwareSource:
                     signal,
                     sensor,
                     clock,
-                    EegProcessor(config.eeg, EEG_NOMINAL_HZ, clock, eeg_trace),
+                    EegProcessor(config.eeg, EEG_NOMINAL_HZ, clock, eeg_trace, config.eeg_scale),
                     config.contact,
                     config.link,
                     config.recovery,

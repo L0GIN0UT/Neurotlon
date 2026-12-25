@@ -122,7 +122,7 @@ namespace Neurotlon
         // circle_hold_s (дартс): сколько секунд после открытия глаз окружность прицела держит размер
         public const float CircleHoldMin = 0f;
         public const float CircleHoldMax = 5f;
-        public const float CircleHoldDefault = 1f;
+        public const float CircleHoldDefault = 2f;
         // circle_expand_s (дартс): за сколько секунд затем окружность расширяется до исходной
         public const float CircleExpandMin = 1f;
         public const float CircleExpandMax = 10f;

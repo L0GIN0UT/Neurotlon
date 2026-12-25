@@ -48,7 +48,7 @@ def test_circle_settings_out_of_range_are_rejected(rules: dict[str, Any]) -> Non
 
 def test_defaults_and_no_aim_speed() -> None:
     defs = LAUNCH["$defs"]
-    assert defs["CircleHold"]["default"] == 1.0
+    assert defs["CircleHold"]["default"] == 2.0
     assert defs["CircleExpand"]["default"] == 3.0
     assert "aim_speed" not in defs["DartsRules"]["properties"]
     assert "AimSpeed" not in defs

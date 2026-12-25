@@ -141,9 +141,19 @@ namespace Neurotlon.Games.Football
             };
         }
 
-        FootballRules NewRules(FootballTuning settings)
+        FootballRules NewRules(FootballTuning settings, KeeperMotion motion = null)
         {
-            return new FootballRules(settings, Steering.Create(mode, settings), FootballRules.Order(ReadArg("--element")));
+            return new FootballRules(settings, Steering.Create(mode, settings), FootballRules.Order(ReadArg("--element")), motion);
+        }
+
+        // Зерно рывков манекена: своё на каждую сессию. Служебный параметр --keeper-seed N задаёт его для проверок и снимков.
+        int KeeperSeed()
+        {
+            int seed;
+            if (!int.TryParse(ReadArg("--keeper-seed"), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out seed))
+                seed = KeeperMotion.SeedFrom(Launch.SessionId);
+            Debug.Log("Зерно рывков манекена: " + seed);
+            return seed;
         }
 
         protected override bool ShowsSensorWarning { get { return true; } }
@@ -151,7 +161,7 @@ namespace Neurotlon.Games.Football
         protected override void OnGameStart()
         {
             PrepareWorld();
-            var real = NewRules(tuning);
+            var real = NewRules(tuning, new KeeperMotion(tuning, KeeperSeed()));
             real.MaxPoints = Launch.MaxPoints;
             StartRules(real);
         }
@@ -605,13 +615,15 @@ namespace Neurotlon.Games.Football
             if (keeper == null) return;
             if (keeper.gameObject.activeSelf != rules.Tuning.KeeperEnabled) keeper.gameObject.SetActive(rules.Tuning.KeeperEnabled);
             float offset = 0f;
+            float maxSpeed = 0f;
             if (lastGates != null)
             {
-                bool walking = !lastGates.Finished;
+                bool walking = !lastGates.Finished && !outro;
                 keeperIdle = walking ? 0f : keeperIdle + dt;
-                offset = KeeperPath.OffsetAt(lastGates.Clock + keeperIdle, rules.Tuning.EffectiveKeeperAmplitude, rules.Tuning.KeeperSpeed);
+                offset = lastGates.Keeper.OffsetAt(lastGates.Clock + keeperIdle);
+                maxSpeed = lastGates.Keeper.MaxSpeed;
             }
-            keeperVelocity = dt > 0f ? Mathf.Clamp((offset - keeperOffset) / dt, -rules.Tuning.KeeperSpeed, rules.Tuning.KeeperSpeed) : 0f;
+            keeperVelocity = dt > 0f ? Mathf.Clamp((offset - keeperOffset) / dt, -maxSpeed, maxSpeed) : 0f;
             keeperOffset = offset;
             keeper.SetOffset(offset);
         }

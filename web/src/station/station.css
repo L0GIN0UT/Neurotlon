@@ -1248,6 +1248,37 @@ body:has(.station) {
   min-width: 0;
 }
 
+.setup-options > [data-testid='calibration-sound'] {
+  flex: 1 1 100%;
+}
+
+.setup-sound-row {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+}
+
+.setup-sound-row .setup-action {
+  margin-left: auto;
+}
+
+.setup-volume input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.setup-volume output {
+  min-width: 4.5rem;
+  text-align: right;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+
+.setup-ticks {
+  font-size: 1.3rem;
+}
+
 .setup-options > [data-testid='single-sensor'] {
   flex: 1 1 100%;
 }
